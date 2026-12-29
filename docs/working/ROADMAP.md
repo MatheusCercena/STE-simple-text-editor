@@ -36,7 +36,7 @@
 ## M3 — WebP Image Pipeline & Lazy Loading (`v0.3.0-alpha.1`)
 - [x] **M3.0-refactor:** Split `DatabaseRepository.cpp` (1449 lines) by subdomain (`DatabaseRepository_Schema.cpp`, `DatabaseRepository_Nodes.cpp`, `DatabaseRepository_Trash.cpp`, `DatabaseRepository_Images.cpp`, `DatabaseRepository_Search.cpp`) per `CONVENTIONS.md` §2.1 before M3 image persistence work.
 - [x] **M3.1:** Implement `ImagePipeline` (`libwebp` C API, max 1280px downscale, `use_sharp_yuv = 1`, adaptive heuristic + white background on dark transparency) with tests.
-- [ ] **M3.2-refactor:** Split `NoteEditor.cpp` (925 lines) by subdomain (`NoteEditor.cpp`, `NoteEditor_Formatting.cpp`, `NoteEditor_Zoom.cpp`) per `CONVENTIONS.md` §2.1 before adding async image insertion, lazy loading, and interactive resizing.
+- [x] **M3.2-refactor:** Split `NoteEditor.cpp` (925 lines) by subdomain (`NoteEditor.cpp`, `NoteEditor_Formatting.cpp`, `NoteEditor_Zoom.cpp`) per `CONVENTIONS.md` §2.1 before adding async image insertion, lazy loading, and interactive resizing.
 - [ ] **M3.2:** Implement asynchronous insertion (`QtConcurrent::run` + SHA-256 + deduplication NFR-13) via Ctrl+V, Drag-and-Drop, and context menu.
 - [ ] **M3.3:** Implement viewport-based lazy loading (`QScrollBar::valueChanged`), exact placeholders in `loadResource()`, and `QCache<ImageId, QImage>` (30–50 MB).
 - [ ] **M3.4:** Implement interactive handle-based resizing in `NoteEditor`, modal crop/aspect-ratio dialog (`QPainter`), and zoom viewer window (FR-22).
