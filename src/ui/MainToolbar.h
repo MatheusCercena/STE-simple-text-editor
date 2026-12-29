@@ -19,6 +19,8 @@ class QWidget;
 
 namespace ste {
 
+class SpecialCharPicker;
+
 class MainToolbar : public QToolBar {
     Q_OBJECT
 
@@ -75,6 +77,11 @@ public:
     QAction* numberedListAction() const noexcept { return m_numberedListAction; }
     QAction* removeListAction() const noexcept { return m_removeListAction; }
 
+    // FR-16: Curated special-character picker.
+    QToolButton* specialCharButton() const noexcept { return m_specialCharButton; }
+    QMenu* specialCharMenu() const noexcept { return m_specialCharMenu; }
+    SpecialCharPicker* specialCharPicker() const noexcept { return m_specialCharPicker; }
+
     // FR-13 Section 6: Text zoom.
     QToolButton* zoomOutButton() const noexcept { return m_zoomOutButton; }
     QToolButton* zoomResetButton() const noexcept { return m_zoomResetButton; }
@@ -125,6 +132,7 @@ signals:
 
     void listStyleSelected(ste::EditorListStyle style);
     void listToggleRequested(ste::EditorListStyle style);
+    void specialCharacterSelected(const QString& ch);
 
     void zoomOutRequested();
     void zoomResetRequested();
@@ -145,6 +153,7 @@ private:
     static QIcon makeAlignIcon(Qt::Alignment alignment);
     static QIcon makeIndentIcon(bool increase);
     static QIcon makeListIcon();
+    static QIcon makeSpecialCharIcon();
     static QIcon makeTextColorIcon(const QColor& color);
     static QIcon makeHighlightColorIcon(const QColor& color);
     static QToolButton* makeIconButton(QWidget* parent, const QString& objectName,
@@ -162,6 +171,7 @@ private:
     void buildCharacterStyleSection();
     void buildParagraphSection();
     void buildListSection();
+    void buildSpecialCharSection();
     void buildZoomSection();
 
     QToolButton* m_hamburgerButton = nullptr;
@@ -208,6 +218,10 @@ private:
     QAction* m_numberedListAction = nullptr;
     QAction* m_removeListAction = nullptr;
     EditorListStyle m_lastListStyle = EditorListStyle::Bullet;
+
+    QToolButton* m_specialCharButton = nullptr;
+    QMenu* m_specialCharMenu = nullptr;
+    SpecialCharPicker* m_specialCharPicker = nullptr;
 
     QToolButton* m_zoomOutButton = nullptr;
     QToolButton* m_zoomResetButton = nullptr;

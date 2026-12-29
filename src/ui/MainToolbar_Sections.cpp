@@ -1,4 +1,5 @@
 #include "ui/MainToolbar.h"
+#include "ui/SpecialCharPicker.h"
 #include "utils/FontRegistry.h"
 
 #include <QAction>
@@ -9,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 #include <QToolButton>
+#include <QWidgetAction>
 
 #include <array>
 #include <cstddef>
@@ -257,6 +259,32 @@ void MainToolbar::buildListSection() {
     connect(m_listButton, &QToolButton::clicked, this,
             [this]() { emit listToggleRequested(m_lastListStyle); });
     addWidget(m_listButton);
+}
+
+void MainToolbar::buildSpecialCharSection() {
+    m_specialCharMenu = new QMenu(this);
+    m_specialCharMenu->setObjectName(QStringLiteral("specialCharMenu"));
+    m_specialCharMenu->setPalette(palette());
+
+    m_specialCharPicker = new SpecialCharPicker(m_specialCharMenu);
+    auto* pickerAction = new QWidgetAction(m_specialCharMenu);
+    pickerAction->setDefaultWidget(m_specialCharPicker);
+    m_specialCharMenu->addAction(pickerAction);
+
+    connect(m_specialCharPicker, &SpecialCharPicker::characterSelected, this,
+            [this](const QString& ch) {
+                if (m_specialCharMenu != nullptr) {
+                    m_specialCharMenu->close();
+                }
+                emit specialCharacterSelected(ch);
+            });
+
+    m_specialCharButton =
+        makeIconButton(this, QStringLiteral("specialCharButton"), makeSpecialCharIcon(),
+                       QStringLiteral("Insert special character"));
+    m_specialCharButton->setPopupMode(QToolButton::InstantPopup);
+    m_specialCharButton->setMenu(m_specialCharMenu);
+    addWidget(m_specialCharButton);
 }
 
 void MainToolbar::buildZoomSection() {

@@ -77,7 +77,8 @@ MainToolbar::MainToolbar(QWidget* parent) : QToolBar(QStringLiteral("Main Toolba
                        "QToolBar#mainToolbar QToolButton:disabled {"
                        "  color: #555555;"
                        "}"
-                       "QToolBar#mainToolbar QToolButton#hamburgerButton::menu-indicator {"
+                       "QToolBar#mainToolbar QToolButton#hamburgerButton::menu-indicator,"
+                       "QToolBar#mainToolbar QToolButton#specialCharButton::menu-indicator {"
                        "  image: none;"
                        "  width: 0px;"
                        "}"
@@ -114,6 +115,12 @@ MainToolbar::MainToolbar(QWidget* parent) : QToolBar(QStringLiteral("Main Toolba
                        "  height: 1px;"
                        "  background-color: #222222;"
                        "  margin: 4px 8px;"
+                       "}"
+                       "QMenu#specialCharMenu {"
+                       "  background-color: #000000;"
+                       "  color: #FFFFFF;"
+                       "  border: 1px solid #2A2A2A;"
+                       "  padding: 0px;"
                        "}"));
 
     // Hamburger menu as the first button on the left (FR-02).
@@ -174,6 +181,8 @@ MainToolbar::MainToolbar(QWidget* parent) : QToolBar(QStringLiteral("Main Toolba
     buildParagraphSection();
     addSeparator();
     buildListSection();
+    addSeparator();
+    buildSpecialCharSection();
     addSeparator();
     buildZoomSection();
 

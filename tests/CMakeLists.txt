@@ -228,3 +228,17 @@ add_test(NAME test_heading_index COMMAND test_heading_index)
 set_tests_properties(test_heading_index PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_special_char_picker
+        test_special_char_picker.cpp
+)
+
+target_link_libraries(test_special_char_picker PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_special_char_picker COMMAND test_special_char_picker)
+set_tests_properties(test_special_char_picker PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

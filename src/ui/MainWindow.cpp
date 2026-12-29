@@ -575,6 +575,15 @@ void MainWindow::wireToolbarToEditor() {
     connect(m_mainToolbar, &MainToolbar::listToggleRequested, m_noteEditor,
             &NoteEditor::toggleListStyle);
 
+    // Special character insertion (FR-16).
+    connect(m_mainToolbar, &MainToolbar::specialCharacterSelected, this, [this](const QString& ch) {
+        if (m_noteEditor == nullptr || ch.isEmpty()) {
+            return;
+        }
+        m_noteEditor->setFocus();
+        m_noteEditor->insertPlainText(ch);
+    });
+
     // Section 6: Text zoom.
     connect(m_mainToolbar, &MainToolbar::zoomOutRequested, m_noteEditor, &NoteEditor::zoomOutStep);
     connect(m_mainToolbar, &MainToolbar::zoomResetRequested, m_noteEditor, &NoteEditor::resetZoom);

@@ -123,6 +123,8 @@ set(STE_UI_SOURCES
         src/ui/PasswordDialog.cpp
         src/ui/SidebarWidget.h
         src/ui/SidebarWidget.cpp
+        src/ui/SpecialCharPicker.h
+        src/ui/SpecialCharPicker.cpp
         src/ui/TrashDialog.h
         src/ui/TrashDialog.cpp
 )

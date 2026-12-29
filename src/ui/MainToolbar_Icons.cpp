@@ -178,6 +178,20 @@ QIcon MainToolbar::makeListIcon() {
     return QIcon(pixmap);
 }
 
+QIcon MainToolbar::makeSpecialCharIcon() {
+    QPixmap pixmap(kIconLogicalSize, kIconLogicalSize);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QFont font = p.font();
+    font.setPixelSize(13);
+    p.setFont(font);
+    p.setPen(QColor(Qt::white));
+    p.drawText(QRectF(0, 0, kIconLogicalSize, kIconLogicalSize), Qt::AlignCenter,
+               QStringLiteral("\u03A9"));
+    return QIcon(pixmap);
+}
+
 QIcon MainToolbar::makeTextColorIcon(const QColor& color) {
     QPixmap pixmap(kIconLogicalSize, kIconLogicalSize);
     pixmap.fill(Qt::transparent);
