@@ -2,17 +2,17 @@
 
 * **Date:** 2026-12-29
 * **Status:** READY
-* **Current milestone:** M1 — Encrypted Persistence & Hierarchical Tree
-* **Last green commit:** `ec5285c` (`feat(ui): add sidebar drag-and-drop, F2 rename, and FR-11 context menu`)
-* **Last completed task:** `M1.6a`: Implemented `NodeTreeModel` drag-and-drop/inline rename/level-move helpers and `MainWindow` FR-11 context menu, F2 rename, and expand/collapse all
+* **Current milestone:** M2 — Text Editor, Layout & Auto-Save
+* **Last green commit:** `625a728` (`feat(ui): add async tree/trash worker slots, TrashDialog, and MainWindow wiring`)
+* **Last completed task:** `M1.6b`: Added async tree/trash slots to `DatabaseWorker`, implemented `TrashDialog` (FR-12), and wired `MainWindow` persistence (milestone `v0.1.0-alpha.1`)
 
 ## Build and Test Status
-* **Build (`debug`):** Passing cleanly (`ste_core`, `simple-text-editor`, 9 test targets; 0 errors, 0 warnings)
+* **Build (`debug` & `debug-asan`):** Passing cleanly (`ste_core`, `simple-text-editor`, 10 test targets; 0 errors, 0 warnings)
 * **Format (`clang-format`):** Passing cleanly on all changed `.h`/`.cpp` files
-* **Tests (`ctest`):** Passing (`9/9`, including expanded `test_node_tree_model` and `test_sidebar_tree`, 2.68 s)
+* **Tests (`ctest`):** Passing (`10/10` in `debug`, 3.70 s; `10/10` in `debug-asan`, 3.30 s)
 
 ## Current Open Items / Blockers
 * None
 
 ## Next Task
-* `M1.6b`: Add async tree/trash mutation slots to `DatabaseWorker`, implement `TrashDialog` (FR-12), and wire `MainWindow` persistence (milestone end: `v0.1.0-alpha.1`)
+* `M2.1`: Implement 3-element layout (FR-08), responsive splitter (FR-06), `#000000` theme (FR-04), and single `MainToolbar` with hamburger menu and pin button (FR-01, FR-02, FR-05)
