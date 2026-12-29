@@ -24,7 +24,7 @@
 ## M2 — Text Editor, Layout & Auto-Save (`v0.2.0-alpha.1`)
 - [x] **M2.1:** Implement 3-element layout (FR-08), responsive splitter (FR-06), `#000000` theme (FR-04), and single toolbar with hamburger menu and pin button (FR-01, FR-02, FR-05).
 - [x] **M2.2:** Implement `NoteEditor` + `NoteDocument` (1.25x line spacing, bundled fonts FR-14, zoom 50–200%, page-scoped Undo/Redo).
-- [ ] **M2.3a:** Implement `HtmlSanitizer` and `NoteEditor` safe plain-text paste + optional sanitized HTML paste hook (FR-15, NFR-18).
+- [x] **M2.3a:** Implement `HtmlSanitizer` and `NoteEditor` safe plain-text paste + optional sanitized HTML paste hook (FR-15, NFR-18).
 - [ ] **M2.3b:** Wire essential formatting actions on `MainToolbar` and `NoteEditor` (FR-13: basic actions, typography, character style, paragraph, lists, zoom).
 - [ ] **M2.4:** Implement `NoteCache` (LRU 10 pages / 15 MB), dirty tracking (`isDirty`), 1-minute auto-save, status indicator (FR-07), and light hibernation on minimize (NFR-17).
 - [ ] **M2.5:** Implement `HeadingIndex` (300 ms debounce, lower half of the sidebar, FR-17) and curated special-character picker (FR-16).
