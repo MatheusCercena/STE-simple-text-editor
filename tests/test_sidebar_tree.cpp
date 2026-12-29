@@ -2,14 +2,42 @@
 #include "ui/MainWindow.h"
 
 #include <QAbstractItemView>
+#include <QAction>
 #include <QColor>
+#include <QLineEdit>
+#include <QMenu>
 #include <QPalette>
+#include <QSignalSpy>
 #include <QSplitter>
 #include <QTreeView>
 #include <QtTest>
 
+#include <memory>
 #include <optional>
 #include <vector>
+
+namespace {
+
+ste::NodeMeta makeNode(ste::NodeId id, std::optional<ste::NodeId> parentId, int sortOrder,
+                       const QString& title) {
+    ste::NodeMeta meta;
+    meta.id = id;
+    meta.parentId = parentId;
+    meta.sortOrder = sortOrder;
+    meta.title = title;
+    return meta;
+}
+
+QAction* findAction(QMenu* menu, const QString& objectName) {
+    for (QAction* action : menu->actions()) {
+        if (action->objectName() == objectName) {
+            return action;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
 
 class TestSidebarTree : public QObject {
     Q_OBJECT
@@ -17,6 +45,10 @@ class TestSidebarTree : public QObject {
 private slots:
     void mountsSidebarTreeViewWithDarkTheme();
     void displaysPopulatedHierarchy();
+    void dragDropAndExpandCollapseAll();
+    void contextMenuActionStatesAndSignals();
+    void f2TriggersInlineRename();
+    void deleteConfirmationsSingleAndDouble();
 };
 
 void TestSidebarTree::mountsSidebarTreeViewWithDarkTheme() {
@@ -38,28 +70,21 @@ void TestSidebarTree::mountsSidebarTreeViewWithDarkTheme() {
     QCOMPARE(treeView->model(), model);
     QVERIFY(treeView->isHeaderHidden());
     QCOMPARE(treeView->selectionMode(), QAbstractItemView::SingleSelection);
+    QVERIFY(treeView->dragEnabled());
+    QVERIFY(treeView->acceptDrops());
+    QVERIFY(treeView->showDropIndicator());
+    QCOMPARE(treeView->dragDropMode(), QAbstractItemView::InternalMove);
+    QCOMPARE(treeView->defaultDropAction(), Qt::MoveAction);
 }
 
 void TestSidebarTree::displaysPopulatedHierarchy() {
     ste::MainWindow window;
 
-    ste::NodeMeta rootA;
-    rootA.id = 1;
-    rootA.sortOrder = 0;
-    rootA.title = QStringLiteral("Work");
-
-    ste::NodeMeta childA1;
-    childA1.id = 2;
-    childA1.parentId = 1;
-    childA1.sortOrder = 0;
-    childA1.title = QStringLiteral("Specs");
-
-    ste::NodeMeta rootB;
-    rootB.id = 3;
-    rootB.sortOrder = 1;
-    rootB.title = QStringLiteral("Personal");
-
-    window.nodeTreeModel()->resetFromMetadata({rootA, childA1, rootB});
+    window.nodeTreeModel()->resetFromMetadata({
+        makeNode(1, std::nullopt, 0, QStringLiteral("Work")),
+        makeNode(2, 1, 0, QStringLiteral("Specs")),
+        makeNode(3, std::nullopt, 1, QStringLiteral("Personal")),
+    });
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
 
@@ -78,6 +103,230 @@ void TestSidebarTree::displaysPopulatedHierarchy() {
     QCOMPARE(treeView->model()->rowCount(rootAIdx), 1);
     QCOMPARE(treeView->model()->data(childA1Idx, Qt::DisplayRole).toString(),
              QStringLiteral("Specs"));
+}
+
+void TestSidebarTree::dragDropAndExpandCollapseAll() {
+    ste::MainWindow window;
+    window.nodeTreeModel()->resetFromMetadata({
+        makeNode(1, std::nullopt, 0, QStringLiteral("Root A")),
+        makeNode(2, 1, 0, QStringLiteral("Child A1")),
+        makeNode(3, 2, 0, QStringLiteral("Grandchild A1a")),
+        makeNode(4, std::nullopt, 1, QStringLiteral("Root B")),
+    });
+
+    QTreeView* treeView = window.sidebarTreeView();
+    const QModelIndex rootAIdx = window.nodeTreeModel()->indexForNodeId(1);
+    const QModelIndex childA1Idx = window.nodeTreeModel()->indexForNodeId(2);
+
+    window.expandAllNodes();
+    QVERIFY(treeView->isExpanded(rootAIdx));
+    QVERIFY(treeView->isExpanded(childA1Idx));
+
+    window.collapseAllNodes();
+    QVERIFY(!treeView->isExpanded(rootAIdx));
+    QVERIFY(!treeView->isExpanded(childA1Idx));
+}
+
+void TestSidebarTree::contextMenuActionStatesAndSignals() {
+    ste::MainWindow window;
+    window.nodeTreeModel()->resetFromMetadata({
+        makeNode(1, std::nullopt, 0, QStringLiteral("Root First")),
+        makeNode(2, std::nullopt, 1, QStringLiteral("Root Second")),
+        makeNode(3, 1, 0, QStringLiteral("Child First")),
+        makeNode(4, 1, 1, QStringLiteral("Child Second")),
+    });
+
+    // Root first sibling: cannot move up (root) and cannot move down (no preceding sibling).
+    {
+        auto menu = window.createSidebarContextMenu(window.nodeTreeModel()->indexForNodeId(1));
+        QVERIFY(menu != nullptr);
+        QVERIFY(findAction(menu.get(), QStringLiteral("addSiblingAction")) != nullptr);
+        QVERIFY(findAction(menu.get(), QStringLiteral("addChildAction")) != nullptr);
+        QVERIFY(findAction(menu.get(), QStringLiteral("renameNodeAction")) != nullptr);
+        QVERIFY(findAction(menu.get(), QStringLiteral("duplicateNodeAction")) != nullptr);
+        QVERIFY(findAction(menu.get(), QStringLiteral("moveToTrashAction")) != nullptr);
+        QVERIFY(findAction(menu.get(), QStringLiteral("deletePermanentlyAction")) != nullptr);
+
+        QAction* up = findAction(menu.get(), QStringLiteral("moveLevelUpAction"));
+        QAction* down = findAction(menu.get(), QStringLiteral("moveLevelDownAction"));
+        QVERIFY(up != nullptr && !up->isEnabled());
+        QVERIFY(down != nullptr && !down->isEnabled());
+    }
+
+    // Root second sibling: cannot move up (root), CAN move down (into Root First).
+    {
+        auto menu = window.createSidebarContextMenu(window.nodeTreeModel()->indexForNodeId(2));
+        QAction* up = findAction(menu.get(), QStringLiteral("moveLevelUpAction"));
+        QAction* down = findAction(menu.get(), QStringLiteral("moveLevelDownAction"));
+        QVERIFY(!up->isEnabled());
+        QVERIFY(down->isEnabled());
+
+        QSignalSpy moveSpy(&window, &ste::MainWindow::moveNodeRequested);
+        down->trigger();
+        QCOMPARE(moveSpy.count(), 1);
+        QCOMPARE(moveSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{2});
+        QCOMPARE(moveSpy.at(0).at(1).value<std::optional<ste::NodeId>>(),
+                 std::optional<ste::NodeId>{1});
+        QCOMPARE(moveSpy.at(0).at(2).toInt(), 2);
+    }
+
+    // First child: CAN move up, cannot move down.
+    {
+        auto menu = window.createSidebarContextMenu(window.nodeTreeModel()->indexForNodeId(3));
+        QAction* up = findAction(menu.get(), QStringLiteral("moveLevelUpAction"));
+        QAction* down = findAction(menu.get(), QStringLiteral("moveLevelDownAction"));
+        QVERIFY(up->isEnabled());
+        QVERIFY(!down->isEnabled());
+
+        QSignalSpy moveSpy(&window, &ste::MainWindow::moveNodeRequested);
+        up->trigger();
+        QCOMPARE(moveSpy.count(), 1);
+        QCOMPARE(moveSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{3});
+        QVERIFY(!moveSpy.at(0).at(1).value<std::optional<ste::NodeId>>().has_value());
+        QCOMPARE(moveSpy.at(0).at(2).toInt(), 1);
+    }
+
+    // Second child: CAN move up and CAN move down; also verify sibling/child/duplicate signals.
+    {
+        auto menu = window.createSidebarContextMenu(window.nodeTreeModel()->indexForNodeId(4));
+        QVERIFY(findAction(menu.get(), QStringLiteral("moveLevelUpAction"))->isEnabled());
+        QVERIFY(findAction(menu.get(), QStringLiteral("moveLevelDownAction"))->isEnabled());
+
+        QSignalSpy addSiblingSpy(&window, &ste::MainWindow::addSiblingRequested);
+        QSignalSpy addChildSpy(&window, &ste::MainWindow::addChildRequested);
+        QSignalSpy duplicateSpy(&window, &ste::MainWindow::duplicateNodeRequested);
+
+        findAction(menu.get(), QStringLiteral("addSiblingAction"))->trigger();
+        findAction(menu.get(), QStringLiteral("addChildAction"))->trigger();
+        findAction(menu.get(), QStringLiteral("duplicateNodeAction"))->trigger();
+
+        QCOMPARE(addSiblingSpy.count(), 1);
+        QCOMPARE(addSiblingSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{4});
+        QCOMPARE(addChildSpy.count(), 1);
+        QCOMPARE(addChildSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{4});
+        QCOMPARE(duplicateSpy.count(), 1);
+        QCOMPARE(duplicateSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{4});
+    }
+}
+
+void TestSidebarTree::f2TriggersInlineRename() {
+    ste::MainWindow window;
+    window.nodeTreeModel()->resetFromMetadata({
+        makeNode(1, std::nullopt, 0, QStringLiteral("Original")),
+    });
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    QTreeView* treeView = window.sidebarTreeView();
+    const QModelIndex idx = window.nodeTreeModel()->indexForNodeId(1);
+    treeView->setCurrentIndex(idx);
+    treeView->setFocus();
+    QApplication::processEvents();
+
+    QSignalSpy renameSpy(&window, &ste::MainWindow::renameNodeRequested);
+
+    QTest::keyClick(treeView, Qt::Key_F2);
+    QApplication::processEvents();
+
+    auto* editor = treeView->findChild<QLineEdit*>();
+    QVERIFY(editor != nullptr);
+    editor->setText(QStringLiteral("  Renamed via F2  "));
+    QTest::keyClick(editor, Qt::Key_Return);
+    QApplication::processEvents();
+
+    QCOMPARE(renameSpy.count(), 1);
+    QCOMPARE(renameSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{1});
+    QCOMPARE(renameSpy.at(0).at(1).toString(), QStringLiteral("Renamed via F2"));
+}
+
+void TestSidebarTree::deleteConfirmationsSingleAndDouble() {
+    ste::MainWindow window;
+    window.nodeTreeModel()->resetFromMetadata({
+        makeNode(10, std::nullopt, 0, QStringLiteral("Secret Note")),
+    });
+
+    const QModelIndex idx = window.nodeTreeModel()->indexForNodeId(10);
+    QSignalSpy trashSpy(&window, &ste::MainWindow::moveToTrashRequested);
+    QSignalSpy permSpy(&window, &ste::MainWindow::deletePermanentlyRequested);
+
+    // 1. Move to trash: declined -> no signal, 1 confirmation call.
+    int confirmCalls = 0;
+    window.setConfirmationCallback(
+        [&confirmCalls](const QString&, const QString&, bool isDestructive) {
+            ++confirmCalls;
+            Q_UNUSED(isDestructive);
+            return false;
+        });
+    {
+        auto menu = window.createSidebarContextMenu(idx);
+        findAction(menu.get(), QStringLiteral("moveToTrashAction"))->trigger();
+    }
+    QCOMPARE(confirmCalls, 1);
+    QCOMPARE(trashSpy.count(), 0);
+
+    // 2. Move to trash: accepted -> emits signal, 1 non-destructive call.
+    confirmCalls = 0;
+    bool sawDestructive = false;
+    window.setConfirmationCallback(
+        [&confirmCalls, &sawDestructive](const QString&, const QString&, bool isDestructive) {
+            ++confirmCalls;
+            sawDestructive = isDestructive;
+            return true;
+        });
+    {
+        auto menu = window.createSidebarContextMenu(idx);
+        findAction(menu.get(), QStringLiteral("moveToTrashAction"))->trigger();
+    }
+    QCOMPARE(confirmCalls, 1);
+    QVERIFY(!sawDestructive);
+    QCOMPARE(trashSpy.count(), 1);
+    QCOMPARE(trashSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{10});
+
+    // 3. Delete permanently: first confirmation declined -> stops after 1 call, no signal.
+    confirmCalls = 0;
+    window.setConfirmationCallback([&confirmCalls](const QString&, const QString&, bool) {
+        ++confirmCalls;
+        return false;
+    });
+    {
+        auto menu = window.createSidebarContextMenu(idx);
+        findAction(menu.get(), QStringLiteral("deletePermanentlyAction"))->trigger();
+    }
+    QCOMPARE(confirmCalls, 1);
+    QCOMPARE(permSpy.count(), 0);
+
+    // 4. Delete permanently: first accepted, second declined -> 2 calls, no signal.
+    confirmCalls = 0;
+    window.setConfirmationCallback([&confirmCalls](const QString&, const QString&, bool) {
+        ++confirmCalls;
+        return confirmCalls == 1;
+    });
+    {
+        auto menu = window.createSidebarContextMenu(idx);
+        findAction(menu.get(), QStringLiteral("deletePermanentlyAction"))->trigger();
+    }
+    QCOMPARE(confirmCalls, 2);
+    QCOMPARE(permSpy.count(), 0);
+
+    // 5. Delete permanently: both accepted -> 2 destructive calls, emits signal.
+    confirmCalls = 0;
+    int destructiveCalls = 0;
+    window.setConfirmationCallback(
+        [&confirmCalls, &destructiveCalls](const QString&, const QString&, bool isDestructive) {
+            ++confirmCalls;
+            if (isDestructive) {
+                ++destructiveCalls;
+            }
+            return true;
+        });
+    {
+        auto menu = window.createSidebarContextMenu(idx);
+        findAction(menu.get(), QStringLiteral("deletePermanentlyAction"))->trigger();
+    }
+    QCOMPARE(confirmCalls, 2);
+    QCOMPARE(destructiveCalls, 2);
+    QCOMPARE(permSpy.count(), 1);
+    QCOMPARE(permSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{10});
 }
 
 QTEST_MAIN(TestSidebarTree)

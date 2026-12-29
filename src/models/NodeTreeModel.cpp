@@ -1,5 +1,8 @@
 #include "models/NodeTreeModel.h"
 
+#include <QByteArray>
+#include <QMimeData>
+
 #include <algorithm>
 #include <cstddef>
 #include <utility>
@@ -103,6 +106,11 @@ QModelIndex NodeTreeModel::indexForNodeId(NodeId id) const {
     return createIndex(node->row, 0, node);
 }
 
+QString NodeTreeModel::titleForNodeId(NodeId id) const {
+    const TreeNode* node = findNodeById(id);
+    return node != nullptr ? node->meta.title : QString();
+}
+
 bool NodeTreeModel::wouldCreateCycle(NodeId sourceId, std::optional<NodeId> targetParentId) const {
     if (!targetParentId.has_value()) {
         return false;
@@ -126,6 +134,41 @@ bool NodeTreeModel::wouldCreateCycle(NodeId sourceId, std::optional<NodeId> targ
         current = current->parent;
     }
     return false;
+}
+
+bool NodeTreeModel::canMoveLevelUp(NodeId id) const {
+    const TreeNode* node = findNodeById(id);
+    return node != nullptr && node->parent != nullptr && node->parent != m_root.get();
+}
+
+bool NodeTreeModel::canMoveLevelDown(NodeId id) const {
+    const TreeNode* node = findNodeById(id);
+    return node != nullptr && node->parent != nullptr && node->row > 0;
+}
+
+std::optional<NodeTreeModel::MoveTarget> NodeTreeModel::moveLevelUpTarget(NodeId id) const {
+    if (!canMoveLevelUp(id)) {
+        return std::nullopt;
+    }
+    const TreeNode* node = findNodeById(id);
+    const TreeNode* parentNode = node->parent;
+    const TreeNode* grandParent = parentNode->parent;
+
+    std::optional<NodeId> targetParentId;
+    if (grandParent != nullptr && grandParent != m_root.get()) {
+        targetParentId = grandParent->meta.id;
+    }
+    return MoveTarget{targetParentId, parentNode->row + 1};
+}
+
+std::optional<NodeTreeModel::MoveTarget> NodeTreeModel::moveLevelDownTarget(NodeId id) const {
+    if (!canMoveLevelDown(id)) {
+        return std::nullopt;
+    }
+    const TreeNode* node = findNodeById(id);
+    const auto prevIndex = static_cast<std::size_t>(node->row - 1);
+    const TreeNode* prevSibling = node->parent->children[prevIndex].get();
+    return MoveTarget{prevSibling->meta.id, static_cast<int>(prevSibling->children.size())};
 }
 
 QModelIndex NodeTreeModel::index(int row, int column, const QModelIndex& parent) const {
@@ -188,11 +231,115 @@ QVariant NodeTreeModel::data(const QModelIndex& index, int role) const {
     return {};
 }
 
+bool NodeTreeModel::setData(const QModelIndex& index, const QVariant& value, int role) {
+    if (!index.isValid() || index.column() != 0 || role != Qt::EditRole || index.model() != this) {
+        return false;
+    }
+    auto* node = static_cast<TreeNode*>(index.internalPointer());
+    if (node == nullptr || node->meta.id == 0) {
+        return false;
+    }
+
+    const QString trimmed = value.toString().trimmed();
+    if (trimmed.isEmpty() || trimmed == node->meta.title) {
+        return false;
+    }
+
+    node->meta.title = trimmed;
+    emit dataChanged(index, index, {Qt::DisplayRole, Qt::EditRole});
+    emit nodeRenameRequested(node->meta.id, trimmed);
+    return true;
+}
+
 Qt::ItemFlags NodeTreeModel::flags(const QModelIndex& index) const {
     if (!index.isValid()) {
-        return Qt::NoItemFlags;
+        return Qt::ItemIsDropEnabled;
     }
-    return Qt::ItemIsEnabled | Qt::ItemIsSelectable;
+    return Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsDragEnabled |
+           Qt::ItemIsDropEnabled;
+}
+
+Qt::DropActions NodeTreeModel::supportedDropActions() const {
+    return Qt::MoveAction;
+}
+
+Qt::DropActions NodeTreeModel::supportedDragActions() const {
+    return Qt::MoveAction;
+}
+
+QStringList NodeTreeModel::mimeTypes() const {
+    return {QString::fromLatin1(kNodeIdMimeType)};
+}
+
+QMimeData* NodeTreeModel::mimeData(const QModelIndexList& indexes) const {
+    for (const QModelIndex& idx : indexes) {
+        if (!idx.isValid() || idx.column() != 0) {
+            continue;
+        }
+        const NodeId id = nodeIdForIndex(idx);
+        if (id != 0) {
+            auto* data = new QMimeData();
+            data->setData(QString::fromLatin1(kNodeIdMimeType),
+                          QByteArray::number(static_cast<qlonglong>(id)));
+            return data;
+        }
+    }
+    return nullptr;
+}
+
+bool NodeTreeModel::canDropMimeData(const QMimeData* data, Qt::DropAction action, int row,
+                                    int column, const QModelIndex& parent) const {
+    if (action != Qt::MoveAction || column > 0) {
+        return false;
+    }
+    if (parent.isValid() && (parent.model() != this || parent.column() != 0)) {
+        return false;
+    }
+
+    const std::optional<NodeId> sourceId = decodeNodeId(data);
+    if (!sourceId.has_value()) {
+        return false;
+    }
+
+    std::optional<NodeId> targetParentId;
+    if (parent.isValid()) {
+        const NodeId parentId = nodeIdForIndex(parent);
+        if (parentId == 0) {
+            return false;
+        }
+        targetParentId = parentId;
+    }
+
+    if (wouldCreateCycle(*sourceId, targetParentId)) {
+        return false;
+    }
+
+    if (row >= 0 && row > rowCount(parent)) {
+        return false;
+    }
+
+    return true;
+}
+
+bool NodeTreeModel::dropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
+                                 const QModelIndex& parent) {
+    if (!canDropMimeData(data, action, row, column, parent)) {
+        return false;
+    }
+
+    const std::optional<NodeId> sourceId = decodeNodeId(data);
+    if (!sourceId.has_value()) {
+        return false;
+    }
+
+    std::optional<NodeId> targetParentId;
+    if (parent.isValid()) {
+        targetParentId = nodeIdForIndex(parent);
+    }
+
+    const int targetRow = (row >= 0) ? row : rowCount(parent);
+    emit nodeMoveRequested(*sourceId, targetParentId, targetRow);
+    return true;
 }
 
 const NodeTreeModel::TreeNode*
@@ -201,6 +348,34 @@ NodeTreeModel::nodeFromIndex(const QModelIndex& index) const noexcept {
         return m_root.get();
     }
     return static_cast<const TreeNode*>(index.internalPointer());
+}
+
+const NodeTreeModel::TreeNode* NodeTreeModel::findNodeById(NodeId id) const noexcept {
+    const auto it = m_nodesById.find(id);
+    if (it == m_nodesById.end()) {
+        return nullptr;
+    }
+    return it->second;
+}
+
+std::optional<NodeId> NodeTreeModel::decodeNodeId(const QMimeData* data) const {
+    if (data == nullptr) {
+        return std::nullopt;
+    }
+    const QString mimeType = QString::fromLatin1(kNodeIdMimeType);
+    if (!data->hasFormat(mimeType)) {
+        return std::nullopt;
+    }
+    bool ok = false;
+    const qlonglong parsed = data->data(mimeType).trimmed().toLongLong(&ok);
+    if (!ok || parsed <= 0) {
+        return std::nullopt;
+    }
+    const auto id = static_cast<NodeId>(parsed);
+    if (!m_nodesById.contains(id)) {
+        return std::nullopt;
+    }
+    return id;
 }
 
 } // namespace ste
