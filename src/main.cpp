@@ -1,11 +1,123 @@
+#include "models/NodeTreeModel.h"
+#include "persistence/DatabaseRepository.h"
+#include "persistence/DatabaseWorker.h"
+#include "persistence/SqliteConnection.h"
 #include "ui/MainWindow.h"
+#include "utils/SecureBuffer.h"
 
 #include <QApplication>
+#include <QCommandLineOption>
+#include <QCommandLineParser>
+#include <QMetaObject>
+#include <QTemporaryDir>
+#include <QThread>
+
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+constexpr const char* kDemoPassphrase = "demo-session-pass";
+
+std::shared_ptr<ste::SecureBuffer> makePassphrase(const char* text) {
+    const std::string_view view(text);
+    auto buf = std::make_shared<ste::SecureBuffer>(view.size());
+    buf->assign(view);
+    return buf;
+}
+
+void seedDemoDatabase(const QString& dbPath) {
+    ste::SqliteConnection conn;
+    auto pass = makePassphrase(kDemoPassphrase);
+    if (!conn.open(dbPath, *pass).ok()) {
+        return;
+    }
+
+    ste::DatabaseRepository repo(conn);
+    if (!repo.initializeSchema().ok()) {
+        conn.close();
+        return;
+    }
+
+    if (const auto work = repo.createNode(std::nullopt, 0, QStringLiteral("Work")); work.ok()) {
+        if (const auto specs = repo.createNode(*work.value, 0, QStringLiteral("Specs"));
+            specs.ok()) {
+            (void)repo.createNode(*specs.value, 0, QStringLiteral("Architecture"));
+        }
+        (void)repo.createNode(*work.value, 1, QStringLiteral("Meeting Notes"));
+    }
+
+    if (const auto personal = repo.createNode(std::nullopt, 1, QStringLiteral("Personal"));
+        personal.ok()) {
+        (void)repo.createNode(*personal.value, 0, QStringLiteral("Journal"));
+        (void)repo.createNode(*personal.value, 1, QStringLiteral("Reading List"));
+    }
+
+    (void)repo.createNode(std::nullopt, 2, QStringLiteral("Ideas"));
+    conn.close();
+}
+
+} // namespace
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
 
+    QCommandLineParser parser;
+    parser.setApplicationDescription(
+        QStringLiteral("Ultra-lightweight encrypted hierarchical rich text editor"));
+    parser.addHelpOption();
+    const QCommandLineOption demoOption(
+        QStringLiteral("demo"),
+        QStringLiteral("Open an ephemeral encrypted database seeded with sample nodes."));
+    parser.addOption(demoOption);
+    parser.process(app);
+
     ste::MainWindow window;
+
+    QTemporaryDir tempDir;
+    QThread workerThread;
+    ste::DatabaseWorker worker;
+    bool demoActive = false;
+
+    if (parser.isSet(demoOption) && tempDir.isValid()) {
+        const QString dbPath = tempDir.filePath(QStringLiteral("demo-vault.db"));
+        seedDemoDatabase(dbPath);
+
+        worker.moveToThread(&workerThread);
+        workerThread.start();
+        window.bindDatabaseWorker(&worker);
+
+        QObject::connect(
+            &worker, &ste::DatabaseWorker::databaseOpened, &window,
+            [&window](bool ok, const QString&, std::vector<ste::NodeMeta> activeNodes) {
+                if (!ok) {
+                    return;
+                }
+                window.nodeTreeModel()->resetFromMetadata(std::move(activeNodes));
+                window.expandAllNodes();
+            },
+            Qt::QueuedConnection);
+
+        auto openPass = makePassphrase(kDemoPassphrase);
+        QMetaObject::invokeMethod(
+            &worker, [&worker, dbPath, openPass]() { worker.openDatabase(dbPath, openPass, 30); },
+            Qt::QueuedConnection);
+        demoActive = true;
+    }
+
     window.show();
-    return app.exec();
+    const int exitCode = app.exec();
+
+    if (demoActive) {
+        window.bindDatabaseWorker(nullptr);
+        QMetaObject::invokeMethod(
+            &worker, [&worker]() { worker.closeDatabase(false, 0, QString{}); },
+            Qt::BlockingQueuedConnection);
+        workerThread.quit();
+        workerThread.wait();
+    }
+
+    return exitCode;
 }
