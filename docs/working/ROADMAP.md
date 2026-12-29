@@ -11,7 +11,7 @@
 - [x] **M0.4:** Configure `tests/` with 1 minimal test running via `ctest` *(done: `tests/test_smoke.cpp` passing)* and create tag `v0.0.1-setup`.
 
 ## M1 — Encrypted Persistence & Hierarchical Tree (`v0.1.0-alpha.1`)
-- [ ] **M1.1:** Implement `SecureBuffer` (`OPENSSL_cleanse` + best-effort `mlock`) and `SingleInstanceLock` (`QLockFile`) with unit tests.
+- [x] **M1.1:** Implement `SecureBuffer` (`OPENSSL_cleanse` + best-effort `mlock`) and `SingleInstanceLock` (`QLockFile`) with unit tests.
 - [ ] **M1.2:** Implement `SqliteConnection` (RAII SQLCipher, mandatory PRAGMAs, `rekey`, `quick_check`, `releaseMemory`) with tests.
 - [ ] **M1.3:** Implement `DatabaseRepository` (schema v1, node CRUD, FTS5, trash with retention and purge) with tests.
 - [ ] **M1.4:** Implement `DatabaseWorker` (`QThread` Producer-Consumer) and `PasswordDialog` (create/open vault).

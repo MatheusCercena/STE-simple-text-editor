@@ -1,20 +1,18 @@
 # HANDOFF — Current Session State
 
-> **Rule:** Overwrite this file at the end of every task. Strict maximum of 25 lines. Do not use as a cumulative diary (history belongs in `git log`).
-
 * **Date:** 2026-12-29
 * **Status:** READY
 * **Current milestone:** M1 — Encrypted Persistence & Hierarchical Tree
-* **Last green commit:** `eb2545a` (`chore(format): rename clang config files to standard dotfiles`)
-* **Last completed task:** Renamed `.clang-format.yaml`/`.clang-tidy.yaml` to standard `.clang-format`/`.clang-tidy` dotfiles
+* **Last green commit:** `a82ca30` (`feat(app): implement SecureBuffer and SingleInstanceLock`)
+* **Last completed task:** `M1.1`: Implemented `SecureBuffer` (`OPENSSL_cleanse` + best-effort `mlock`) and `SingleInstanceLock` (`QLockFile`) with unit tests
 
 ## Build and Test Status
-* **Build (`debug`):** Passing cleanly (`simple-text-editor` + `test_smoke`, 0 warnings; GCC 16.2.1, Ninja)
-* **Format (`clang-format`):** Passing cleanly with auto-discovery across all `.h`/`.cpp` files (`clang-format --dry-run --Werror`)
-* **Tests (`ctest`):** Passing (`1/1 test_smoke`, 0.03 s) — Qt6::Core, SQLCipher 3.53.4, OpenSSL 4.1.1, libwebp 1.6.0, hunspell 1.7.6
+* **Build (`debug`):** Passing cleanly (`ste_core`, `simple-text-editor`, 3 test targets; 0 errors, 0 warnings)
+* **Format (`clang-format`):** Passing cleanly on all changed `.h`/`.cpp` files
+* **Tests (`ctest`):** Passing (`3/3`: `test_smoke`, `test_secure_buffer`, `test_single_instance_lock`, 0.05 s)
 
 ## Current Open Items / Blockers
 * None.
 
 ## Next Task
-* `M1.1`: Implement `SecureBuffer` and `SingleInstanceLock` with Unit Tests
+* `M1.2`: Implement `SqliteConnection` (RAII SQLCipher, Mandatory PRAGMAs, `rekey`, `quick_check`, `releaseMemory`) with Unit Tests
