@@ -16,7 +16,7 @@
 - [x] **M1.3:** Implement `DatabaseRepository` (schema v1, node CRUD, FTS5, trash with retention and purge) with tests.
 - [x] **M1.4:** Implement `DatabaseWorker` (`QThread` Producer-Consumer) and `PasswordDialog` (create/open vault).
 - [x] **M1.5:** Implement `NodeTreeModel` (`QAbstractItemModel`, lazy metadata loading, cycle protection) + `QTreeView` in the sidebar.
-- [ ] **M1.6a:** Implement `NodeTreeModel` drag-and-drop / inline rename and `MainWindow` sidebar context menu (FR-11), F2 rename, and expand/collapse all (FR-10).
+- [x] **M1.6a:** Implement `NodeTreeModel` drag-and-drop / inline rename and `MainWindow` sidebar context menu (FR-11), F2 rename, and expand/collapse all (FR-10).
 - [ ] **M1.6b:** Add async tree/trash mutation slots to `DatabaseWorker`, implement `TrashDialog` (FR-12), and wire `MainWindow` persistence + milestone tag `v0.1.0-alpha.1`.
 
 ## M2 — Text Editor, Layout & Auto-Save (`v0.2.0-alpha.1`)

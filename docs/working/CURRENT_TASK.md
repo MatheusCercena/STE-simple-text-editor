@@ -3,46 +3,49 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M1.6a`
-- **Title:** Implement `NodeTreeModel` drag-and-drop / inline rename and `MainWindow` sidebar context menu (FR-11), F2 rename, and expand/collapse all (FR-10)
+- **ID:** `M1.6b`
+- **Title:** Add async tree/trash mutation slots to `DatabaseWorker`, implement `TrashDialog` (FR-12), and wire `MainWindow` persistence
+- **Milestone end:** `v0.1.0-alpha.1`
 
 ## Allowed Reading (Strict)
-- **Docs:** `docs/living/CONVENTIONS.md`, `docs/living/ARCHITECTURE.md` (sections 2, 5.4) *(search `docs/living/SPEC.md` only for `FR-10`, `FR-11` if needed)*
-- **Code:** `src/models/NodeTreeModel.h`, `src/models/NodeTreeModel.cpp`, `src/ui/MainWindow.h`, `src/ui/MainWindow.cpp`, `src/utils/Types.h`, `tests/CMakeLists.txt`, `tests/test_node_tree_model.cpp`, `tests/test_sidebar_tree.cpp`
+- **Docs:** `docs/living/CONVENTIONS.md`, `docs/living/ARCHITECTURE.md` (sections 2, 3, 5.2, 5.4), `docs/living/DATA_MODEL.md` (section 3.3), `docs/living/adr/0004-trash-retention-infinite-mode.md` *(search `docs/living/SPEC.md` only for `FR-12` if needed)*
+- **Code:** `CMakeLists.txt`, `src/utils/Types.h`, `src/persistence/DatabaseRepository.h`, `src/persistence/DatabaseWorker.h`, `src/persistence/DatabaseWorker.cpp`, `src/models/NodeTreeModel.h`, `src/models/NodeTreeModel.cpp`, `src/ui/MainWindow.h`, `src/ui/MainWindow.cpp`, `tests/CMakeLists.txt`, `tests/test_database_worker.cpp`, `tests/test_sidebar_tree.cpp`
 
 ## Scope and Deliverables
-1. Extend `src/models/NodeTreeModel.h/.cpp`:
-   - Enable drag-and-drop (`Qt::MoveAction`) using a custom MIME type (`application/x-ste-node-id`): implement `supportedDropActions`, `mimeTypes`, `mimeData`, `canDropMimeData`, and `dropMimeData`.
-   - Enforce cycle protection (`wouldCreateCycle`) inside `canDropMimeData` and `dropMimeData`, rejecting invalid/cyclic drops and emitting `nodeMoveRequested(NodeId sourceId, std::optional<NodeId> targetParentId, int targetRow)` on valid drops.
-   - Enable inline rename (`Qt::ItemIsEditable` in `flags` and `setData` for `Qt::EditRole`): trim input, reject empty titles, and emit `nodeRenameRequested(NodeId id, const QString& newTitle)`.
-   - Provide tree hierarchy helpers for FR-11 level movement: `canMoveLevelUp(NodeId)`, `canMoveLevelDown(NodeId)`, and target computation (move 1 level up -> sibling of parent; move 1 level down -> child of immediately preceding sibling).
-2. Extend `src/ui/MainWindow.h/.cpp`:
-   - Configure `sidebarTreeView` for internal drag-and-drop (`setDragEnabled(true)`, `setAcceptDrops(true)`, `setDropIndicatorShown(true)`, `setDragDropMode(QAbstractItemView::InternalMove)`, `setDefaultDropAction(Qt::MoveAction)`).
-   - Add right-click context menu on `sidebarTreeView` with all 8 FR-11 actions:
-     - Add node (sibling)
-     - Add child (subnode)
-     - Rename node (also bound to `F2` on `sidebarTreeView`)
-     - Duplicate node and its subtrees
-     - Move 1 level up (disabled at root)
-     - Move 1 level down (disabled when there is no preceding sibling)
-     - Delete (move to trash, with simple confirmation)
-     - Delete permanently (irreversible deletion, with double confirmation)
-   - Add `expandAllNodes()` and `collapseAllNodes()` commands (FR-10) and expose signals for tree mutations (`addSiblingRequested`, `addChildRequested`, `renameNodeRequested`, `duplicateNodeRequested`, `moveNodeRequested`, `moveToTrashRequested`, `deletePermanentlyRequested`) so `M1.6b` wires them to `DatabaseWorker`.
-   - Keep confirmation dialogs cleanly testable in headless widget tests (e.g., injectable confirmation callback defaulting to `QMessageBox::question` / double `QMessageBox::warning`).
-3. Extend `tests/test_node_tree_model.cpp` and `tests/test_sidebar_tree.cpp`:
-   - Test MIME encode/decode, `canDropMimeData` (valid reorder/reparent, root drop, self/descendant cycle rejection), `dropMimeData` signal emission, `setData` rename validation, and `canMoveLevelUp` / `canMoveLevelDown` edge cases.
-   - Test `MainWindow` context menu action states (root vs. child vs. first sibling vs. second sibling), `F2` rename trigger, `expandAllNodes()` / `collapseAllNodes()`, and single/double confirmation paths for soft/permanent delete under `QT_QPA_PLATFORM=offscreen`.
+1. Extend `src/persistence/DatabaseWorker.h/.cpp` with async tree and trash mutation slots and signals:
+   - Slots: `createNode(std::optional<NodeId> parentId, int sortOrder, const QString& title)`, `renameNode(NodeId id, const QString& newTitle)`, `moveNode(NodeId id, std::optional<NodeId> newParentId, int newOrder)`, `duplicateNode(NodeId id)`, `moveToTrash(NodeId id)`, `fetchTrashNodes()`, `restoreFromTrash(NodeId id)`, `deletePermanently(NodeId id)`, `emptyTrash()`.
+   - Signals: `treeNodesUpdated(std::vector<NodeMeta> activeNodes, std::optional<NodeId> focusNodeId)`, `trashNodesLoaded(std::vector<NodeMeta> trashNodes)`, `operationFailed(const QString& operation, const QString& error)`.
+   - Ensure all operations execute on the worker thread via `DatabaseRepository`, never block the UI thread, and emit refreshed active/trash node lists after mutations.
+   - Update `docs/living/ARCHITECTURE.md` section 5.2 if `DatabaseWorker`'s public contract changes.
+2. Implement `src/ui/TrashDialog.h/.cpp` (FR-12) and register it in `CMakeLists.txt`:
+   - Pure-black themed modal dialog displaying trashed nodes (`title` + formatted deletion timestamp).
+   - Actions: Restore selected node, Delete selected permanently (with confirmation), Empty Trash (with confirmation), and Close; accurate enable/disable states.
+   - Signals: `restoreRequested(ste::NodeId id)`, `deletePermanentlyRequested(ste::NodeId id)`, `emptyTrashRequested()`.
+   - Injectable confirmation callback (defaulting to `QMessageBox::warning`) so offscreen widget tests never block on modal dialogs.
+3. Wire `MainWindow` (`src/ui/MainWindow.h/.cpp`) to `DatabaseWorker` and `TrashDialog`:
+   - Add `bindDatabaseWorker(DatabaseWorker* worker)` connecting all sidebar tree mutation signals (`addSiblingRequested`, `addChildRequested`, `renameNodeRequested`, `duplicateNodeRequested`, `moveNodeRequested`, `moveToTrashRequested`, `deletePermanentlyRequested`) to `DatabaseWorker` slots and connecting `treeNodesUpdated` back to `NodeTreeModel::resetFromMetadata` (selecting `focusNodeId` when present).
+   - Add `openTrashDialog()` (and a helper/action to launch it) wired to `fetchTrashNodes`, `trashNodesLoaded`, `restoreFromTrash`, `deletePermanently`, and `emptyTrash`.
+4. Tests (`tests/CMakeLists.txt`, `tests/test_database_worker.cpp`, `tests/test_trash_dialog.cpp`, `tests/test_sidebar_tree.cpp`):
+   - Extend `test_database_worker` to cover all new async tree/trash mutation slots and error handling on a real worker `QThread`.
+   - Add `test_trash_dialog` (with `QT_QPA_PLATFORM=offscreen`) testing list population, button states, restore, permanent delete confirmation, and empty trash confirmation.
+   - Extend `test_sidebar_tree` to verify end-to-end `MainWindow <-> DatabaseWorker` tree mutation and model refresh round-trips.
 
 ## Files Allowed to Create/Edit
-- `src/models/NodeTreeModel.h`
-- `src/models/NodeTreeModel.cpp`
+- `CMakeLists.txt`
+- `src/persistence/DatabaseWorker.h`
+- `src/persistence/DatabaseWorker.cpp`
+- `src/ui/TrashDialog.h`
+- `src/ui/TrashDialog.cpp`
 - `src/ui/MainWindow.h`
 - `src/ui/MainWindow.cpp`
-- `tests/test_node_tree_model.cpp`
+- `tests/CMakeLists.txt`
+- `tests/test_database_worker.cpp`
+- `tests/test_trash_dialog.cpp`
 - `tests/test_sidebar_tree.cpp`
+- `docs/living/ARCHITECTURE.md`
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `NodeTreeModel` supports drag-and-drop with cycle protection, inline rename validation, and level-up/level-down eligibility & target calculation.
-- [ ] `MainWindow` provides the full 8-item FR-11 sidebar context menu with accurate enable/disable state, `F2` rename, expand/collapse all (FR-10), and single/double confirmation for soft/permanent delete.
-- [ ] All unit and offscreen widget tests pass without hanging on modal dialogs.
-- [ ] Build has 0 errors and 0 warnings; all tests pass.
+- [ ] `DatabaseWorker` executes all tree and trash mutations asynchronously on the worker thread and emits updated active/trash node lists.
+- [ ] `TrashDialog` displays trashed nodes and supports restore, permanent delete, and empty trash with confirmations and accurate button states.
+- [ ] `MainWindow` wires sidebar mutations and `TrashDialog` to `DatabaseWorker`, refreshing `NodeTreeModel` and focusing newly created/duplicated nodes.
+- [ ] All unit and offscreen widget tests pass; `debug` and `debug-asan` (if configured) build with 0 errors and 0 warnings and pass all tests.
