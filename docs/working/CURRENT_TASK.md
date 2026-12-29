@@ -3,41 +3,40 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M1.4`
-- **Title:** Implement `DatabaseWorker` (`QThread` Producer-Consumer) and `PasswordDialog` (Create/Open Vault)
+- **ID:** `M1.5`
+- **Title:** Implement `NodeTreeModel` (`QAbstractItemModel`, lazy metadata loading, cycle protection) and sidebar `QTreeView` in `MainWindow`
 
 ## Allowed Reading (Strict)
-- **Docs:** `docs/living/CONVENTIONS.md`, `docs/living/ARCHITECTURE.md` (sections 3, 4.1, 4.3, 4.4, 5.2), `docs/living/DATA_MODEL.md` (sections 1, 3.3) *(search `docs/living/SPEC.md` only for `FR-12`, `FR-24`, `NFR-16`, `NFR-17`, `NFR-19` if needed)*
-- **Code:** `CMakeLists.txt`, `src/persistence/DatabaseWorker.h`, `src/persistence/SqliteConnection.h`, `src/persistence/DatabaseRepository.h`, `src/utils/Types.h`, `src/utils/SecureBuffer.h`, `tests/CMakeLists.txt`
+- **Docs:** `docs/living/CONVENTIONS.md`, `docs/living/ARCHITECTURE.md` (sections 2, 5.4) *(search `docs/living/SPEC.md` only for `FR-04`, `FR-08`, `FR-09`, `FR-10` if needed)*
+- **Code:** `CMakeLists.txt`, `src/models/NodeTreeModel.h`, `src/ui/MainWindow.h`, `src/main.cpp`, `src/utils/Types.h`, `tests/CMakeLists.txt`
 
 ## Scope and Deliverables
-1. Implement `src/persistence/DatabaseWorker.cpp` (and add private members/helpers in `src/persistence/DatabaseWorker.h` as needed, preserving the public contract in `ARCHITECTURE.md` section 5.2):
-   - Register metatypes if required for queued signals/slots across `QThread` (`std::vector<NodeMeta>`, `NodeContent`, `EncodedImage`, `std::vector<ImageId>`, `std::vector<SearchHit>`, `std::shared_ptr<SecureBuffer>`).
-   - `openDatabase(path, passphrase, trashRetentionDays)`: opens `SqliteConnection` with `passphrase` (wiping it afterward via `SecureBuffer::clear()`), initializes schema via `DatabaseRepository::initializeSchema()`, purges expired trash (per open decision on `trashRetentionDays`), loads active nodes, and emits `databaseOpened(ok, error, activeNodes)`.
-   - `closeDatabase(createBackup, maxBackups, backupDir)`: runs `quick_check`, `checkpointTruncate()`, and closes the connection cleanly (note: `BackupService` wiring is deferred to `M4.3`; keep the slot signature stable).
-   - `fetchNodeContent(id)`, `saveNodeContent(id, html, plainText, imageIds)` (saves content and calls `syncNodeImageRefs`), `storeImageAsync(nodeId, tempToken, img, dedup)`, `fetchImageBlob(imageId)`, `searchGlobal(query)`, and `releaseMemory()`.
-   - Guard all operations against a closed connection, never letting exceptions cross Qt slots.
-2. Implement `src/ui/PasswordDialog.h` and `src/ui/PasswordDialog.cpp`:
-   - Modal `QDialog` supporting `Open` and `Create` vault modes (with confirmation field in `Create` mode).
-   - Reads passphrase directly into a `std::shared_ptr<SecureBuffer>`, clears line edits immediately after acceptance/rejection, and applies the minimum password length decision from `HANDOFF.md`.
-   - Dark pure-black (`#000000`) styling consistent with `MainWindow`.
-3. Add `DatabaseWorker.h/.cpp` and `PasswordDialog.h/.cpp` to `STE_CORE_SOURCES` in `CMakeLists.txt`.
-4. Add unit/widget tests and register them in `tests/CMakeLists.txt`:
-   - `tests/test_database_worker.cpp`: exercises `DatabaseWorker` moved to a dedicated `QThread` with `QSignalSpy` (`openDatabase`, `saveNodeContent`, `fetchNodeContent`, `storeImageAsync`, `fetchImageBlob`, `searchGlobal`, `releaseMemory`, `closeDatabase`, wrong passphrase error, passphrase wiped after open).
-   - `tests/test_password_dialog.cpp`: widget test (`QT_QPA_PLATFORM=offscreen` in CTest `ENVIRONMENT`) validating Open/Create modes, confirmation mismatch rejection, minimum password rule, and `SecureBuffer` retrieval + `QLineEdit` wipe.
+1. Implement `src/models/NodeTreeModel.cpp` (and add required `QAbstractItemModel` overrides and private data structures in `src/models/NodeTreeModel.h`, preserving the public contract in `ARCHITECTURE.md` section 5.4):
+   - Full `QAbstractItemModel` implementation (`index`, `parent`, `rowCount`, `columnCount`, `data`, `flags`) backed strictly by lightweight `NodeMeta` records (no HTML/BLOB content in memory).
+   - `resetFromMetadata(std::vector<NodeMeta> nodes)`: rebuilds the tree deterministically sorted by `sortOrder` (with `id` tie-breaker), ignoring deleted nodes (`isDeleted == true`) and safely attaching any orphan node (missing parent) to root.
+   - `nodeIdForIndex(const QModelIndex& index)`, `indexForNodeId(NodeId id)`, and `wouldCreateCycle(NodeId sourceId, std::optional<NodeId> targetParentId)` (detects self-parenting and descendant cycles).
+   - Emit `beginResetModel()` / `endResetModel()` cleanly and maintain an `O(1)` lookup map (`NodeId` -> internal node pointer) so `indexForNodeId` and `wouldCreateCycle` scale cleanly to 10,000+ nodes.
+2. Implement `src/ui/MainWindow.cpp` (updating `src/ui/MainWindow.h` and `src/main.cpp` as needed):
+   - Pure-black (`#000000`) main window containing a horizontal `QSplitter` with a left sidebar `QTreeView` bound to `NodeTreeModel` (header hidden, single selection, dark styling) and a dark placeholder right pane (for `NoteEditor` in M2).
+   - Update `src/main.cpp` to instantiate `ste::MainWindow` instead of an inline placeholder `QMainWindow`.
+3. Add `src/models/NodeTreeModel.h/.cpp` and `src/ui/MainWindow.h/.cpp` to `STE_CORE_SOURCES` in `CMakeLists.txt`.
+4. Add unit and widget tests registered in `tests/CMakeLists.txt`:
+   - `tests/test_node_tree_model.cpp` (`QTEST_GUILESS_MAIN`): tests empty model, multi-level hierarchy, `sortOrder` ordering, orphan fallback to root, deleted node filtering, `nodeIdForIndex`/`indexForNodeId` round-trips, `wouldCreateCycle` (self, direct child, deep descendant, valid sibling/root), and `QAbstractItemModelTester` (if available) or structural invariants.
+   - `tests/test_sidebar_tree.cpp` (`QT_QPA_PLATFORM=offscreen` in CTest `ENVIRONMENT`): verifies `MainWindow` mounts the `QTreeView` bound to `NodeTreeModel` and displays populated hierarchy cleanly.
 
 ## Files Allowed to Create/Edit
-- `src/persistence/DatabaseWorker.h` *(private members/includes only if required)*
-- `src/persistence/DatabaseWorker.cpp`
-- `src/ui/PasswordDialog.h`
-- `src/ui/PasswordDialog.cpp`
+- `src/models/NodeTreeModel.h`
+- `src/models/NodeTreeModel.cpp`
+- `src/ui/MainWindow.h`
+- `src/ui/MainWindow.cpp`
+- `src/main.cpp`
 - `CMakeLists.txt`
 - `tests/CMakeLists.txt`
-- `tests/test_database_worker.cpp`
-- `tests/test_password_dialog.cpp`
+- `tests/test_node_tree_model.cpp`
+- `tests/test_sidebar_tree.cpp`
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `DatabaseWorker` executes all SQLCipher operations strictly on its worker thread, emits queued signals accurately, wipes `SecureBuffer` after open, and closes cleanly.
-- [ ] `PasswordDialog` supports Create and Open modes, validates inputs per the resolved decision, wipes `QLineEdit` contents, and returns the passphrase in `SecureBuffer`.
-- [ ] `test_database_worker` runs headless (`QTEST_GUILESS_MAIN`) and `test_password_dialog` sets `QT_QPA_PLATFORM=offscreen` in CTest.
+- [ ] `NodeTreeModel` accurately models multi-level hierarchies from `NodeMeta` only, resolves `NodeId` <-> `QModelIndex` cleanly, and rejects self/descendant cycles via `wouldCreateCycle`.
+- [ ] `MainWindow` displays the pure-black (`#000000`) sidebar `QTreeView` bound to `NodeTreeModel` inside a splitter, and `src/main.cpp` launches `ste::MainWindow`.
+- [ ] `test_node_tree_model` runs headless (`QTEST_GUILESS_MAIN`) and `test_sidebar_tree` runs with `QT_QPA_PLATFORM=offscreen`.
 - [ ] Build has 0 errors and 0 warnings; all tests pass.
