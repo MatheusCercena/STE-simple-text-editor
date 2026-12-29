@@ -7,8 +7,9 @@
 - **Title:** Implement `NoteEditor` + `NoteDocument` (1.25x line spacing, bundled fonts FR-14, zoom 50–200%, page-scoped Undo/Redo)
 
 ## Allowed Reading (Strict)
-- **Docs:** `docs/living/CONVENTIONS.md`, `docs/living/ARCHITECTURE.md` (sections 2, 5.4) *(search `docs/living/SPEC.md` only for `FR-13`, `FR-14`, `NFR-18`, `NFR-21` if needed)*
-- **Code:** `CMakeLists.txt`, `src/ui/NoteDocument.h`, `src/ui/NoteEditor.h`, `src/ui/MainWindow.h`, `src/ui/MainWindow.cpp`, `tests/CMakeLists.txt`, `tests/test_main_layout.cpp`
+- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/ui/NoteDocument.h`, `src/ui/NoteEditor.h`, `src/ui/MainWindow.h`, `src/ui/MainWindow.cpp`, `tests/test_main_layout.cpp`
+- **Header only (API contract — do NOT read `.cpp`):** `src/utils/Types.h`, `src/ui/MainToolbar.h`
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/living/SPEC.md` (`FR-13`, `FR-14`, `NFR-18`, `NFR-21`), `docs/living/ARCHITECTURE.md` (sections 2 and 5.4), `CMakeLists.txt` (`STE_CORE_SOURCES` block), `tests/CMakeLists.txt` (test target registration block)
 
 ## Scope and Deliverables
 1. Implement `src/ui/NoteDocument.h/.cpp` and register in `CMakeLists.txt`:

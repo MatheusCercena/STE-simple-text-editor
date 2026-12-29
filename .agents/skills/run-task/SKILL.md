@@ -21,7 +21,10 @@ Text typed after `/run-task` is optional: treat it as the user's answer to an op
    - **Otherwise:** continue.
 
 ## 2. Implement
-- Read only what `Allowed Reading` lists. For requirements, use `grep -A15 '^FR-12 ' docs/living/SPEC.md` (same for NFR).
+- Read strictly according to the 3 tiers listed in `Allowed Reading` in `CURRENT_TASK.md`:
+  1. **Read full:** files to edit or whose internal logic is strictly necessary.
+  2. **Header only:** `.h` API contracts of consumed dependencies — **do NOT read the corresponding `.cpp`**.
+  3. **Targeted search only:** large or aggregator files (`SPEC.md`, `DATA_MODEL.md`, `ARCHITECTURE.md`, `CMakeLists.txt`, `tests/CMakeLists.txt`) — use targeted search (`rg -n` / `grep`, e.g., `grep -A15 '^FR-12 ' docs/living/SPEC.md`) for the exact section, requirement ID, or registration block without reading the full file.
 - Edit only the files in `Files Allowed to Create/Edit`. If another file is strictly required, block (see Blocking).
 - Follow `docs/living/CONVENTIONS.md`. Every deliverable with testable behavior gets a test.
 - Widget tests must run headless: set `QT_QPA_PLATFORM=offscreen` in the test's CTest `ENVIRONMENT` property.
@@ -50,13 +53,13 @@ ctest --preset debug --output-on-failure
 1. In `ROADMAP.md`, check off the finished item. A split item (`M1.3a`) has its own line.
 2. Check whether any unchecked items remain in `ROADMAP.md`:
    - **None remain:** overwrite `CURRENT_TASK.md` with `# CURRENT_TASK — Active Task\n\nNo active task.` and overwrite `HANDOFF.md` with `Status: DONE`, `Last green commit` = the hash from step 4, and `Next Task: None (roadmap complete)`. Skip to step 7.
-   - **At least one remains:** take the first unchecked item. To plan it, and only now, you may read: `ROADMAP.md`; headings of `ARCHITECTURE.md` and `DATA_MODEL.md` (`grep -n '^#'`) plus only the relevant sections; the relevant `SPEC.md` IDs; `git ls-files src tests scripts CMakeLists.txt CMakePresets.json docs/living/adr` (names only, no `.cpp` contents; read an ADR only if directly relevant to the task).
+   - **At least one remains:** take the first unchecked item. To plan it, and only now, you may read: `ROADMAP.md`; headings of `ARCHITECTURE.md` and `DATA_MODEL.md` (`grep -n '^#'`) plus only the relevant sections; the relevant `SPEC.md` IDs; `git ls-files src tests scripts CMakeLists.txt CMakePresets.json docs/living/adr` (names only, no `.cpp` contents; read an ADR only if directly relevant to the task). Run a quick file-size check: `wc -l src/*/*.h src/*/*.cpp tests/*.cpp | sort -nr | head -n 15`. If any file violates the refactoring criterion in `docs/living/CONVENTIONS.md` (exceeds ~450–500 lines **and** combines multiple responsibilities with further edits expected in upcoming tasks), insert a dedicated `refactor` subtask into `ROADMAP.md` ahead of the next feature (e.g., extracting `SidebarWidget` or `SessionController`, splitting a `.cpp` by subdomain `ClassName_Subdomain.cpp`, or segmenting `CMakeLists.txt` source lists by layer) and plan that `refactor` subtask first.
 3. If the item needs more than 3 production components, split it in `ROADMAP.md` into `a`, `b`, ... items and plan only the first.
-4. Overwrite `CURRENT_TASK.md` using the template below. If this planned item is the last unchecked item under its `## M<n>` heading, include `- **Milestone end:** \`<tag>\`` under Identification.
+4. Overwrite `CURRENT_TASK.md` using the template below. Classify `Allowed Reading` strictly into the 3 tiers (`Read full`, `Header only`, `Targeted search only`), preferring the real `.h` files in `src/` for already-implemented modules instead of re-reading Section 5 of `ARCHITECTURE.md`. If this planned item is the last unchecked item under its `## M<n>` heading, include `- **Milestone end:** \`<tag>\`` under Identification.
 5. Never invent a product decision (default value, limit, user-visible behavior) that the docs do not define. List it under Open Items in `HANDOFF.md`, set Status BLOCKED, and ask the user in the final report.
 6. Overwrite `HANDOFF.md` using the template below, with `Last green commit` = the hash from step 4.
 7. Commit the working docs together: `git add docs/working/ROADMAP.md docs/working/CURRENT_TASK.md docs/working/HANDOFF.md` and `git commit -m "chore(handoff): record <hash> as last green commit"`.
-8. **Milestone end** (no unchecked items left under the finished `## M<n>` heading): if `debug-asan` was not already run in step 3, run the `debug-asan` configure, build, and test presets if they exist (a failure blocks the tag — report it and stop without tagging); otherwise create the annotated tag named in that heading (`git tag -a <tag> -m "<milestone>"`). Keep the current branch.
+8. **Milestone end** (no unchecked items left under the finished `## M<n>` heading): run the file-size audit (`wc -l src/*/*.h src/*/*.cpp tests/*.cpp | sort -nr | head -n 15`) and ensure any file meeting the `CONVENTIONS.md` refactoring criterion has a dedicated `refactor` task scheduled in `ROADMAP.md` before stacking features in the next milestone; if `debug-asan` was not already run in step 3, run the `debug-asan` configure, build, and test presets if they exist (a failure blocks the tag — report it and stop without tagging); otherwise create the annotated tag named in that heading (`git tag -a <tag> -m "<milestone>"`). Keep the current branch.
 
 Never `git push`.
 
@@ -78,8 +81,9 @@ Keep the changes uncommitted, do not advance `ROADMAP.md` or `CURRENT_TASK.md`, 
 - **Milestone end:** `<tag>` *(include only if this is the last unchecked item in its `## M<n>` section)*
 
 ## Allowed Reading (Strict)
-- **Docs:** `docs/living/CONVENTIONS.md`, <specific sections and FR/NFR IDs>
-- **Code:** <existing files needed to implement the task>
+- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, <files to edit or requiring full internal context>
+- **Header only (API contract — do NOT read `.cpp`):** <real `.h` contracts in `src/` for consumed dependencies, or `None`>
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** <specific `SPEC.md` FR/NFR IDs, `ARCHITECTURE.md` / `DATA_MODEL.md` sections, `CMakeLists.txt` / `tests/CMakeLists.txt` registration blocks>
 
 ## Scope and Deliverables
 <numbered, concrete deliverables, including tests>

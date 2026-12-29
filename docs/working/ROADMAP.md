@@ -1,6 +1,7 @@
 # ROADMAP — Milestones and Vertical Slices
 
 > **Rule:** Each subtask should cover at most 1–3 production components, keep the project compiling (`cmake --build`) and passing tests (`ctest`), and end in a clean commit followed by `/clear`.
+> **Size & Refactoring Rule:** Run a file-size audit (`wc -l`) at each milestone close (and when planning tasks) and insert a dedicated `refactor` task (e.g., `M2.x-refactor`) before new features whenever a file meets the refactoring criterion in `docs/living/CONVENTIONS.md` (extracting `SidebarWidget` / `SessionController`, splitting `.cpp` files by subdomain `ClassName_Subdomain.cpp`, or segmenting `CMakeLists.txt` source lists by layer). Natural checkpoints to evaluate without changing task scope: `SessionController` extraction before/during `M2.4`, `SidebarWidget` extraction before `M2.5`, and subdomain splits for `DatabaseRepository` / `NoteEditor` if triggered during `M3`–`M4`.
 
 ---
 

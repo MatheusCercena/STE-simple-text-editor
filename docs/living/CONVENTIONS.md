@@ -19,6 +19,7 @@
 * **Root namespace:** `ste` (*Simple Text Editor*). Avoid `using namespace` in `.h` files.
 * **Naming:**
   * Files: `PascalCase.h` / `PascalCase.cpp` mirroring the main class name (e.g., `DatabaseWorker.h`, `DatabaseWorker.cpp`), except `main.cpp`.
+    * **Subdomain `.cpp` split exception:** When a boundary or domain class grows, its implementation may be split across multiple `.cpp` files using the `ClassName_Subdomain.cpp` pattern (e.g., `DatabaseRepository_Schema.cpp`, `DatabaseRepository_Nodes.cpp`, `DatabaseRepository_Images.cpp`, `DatabaseRepository_Trash.cpp`, `DatabaseRepository_Search.cpp`) while sharing a single `ClassName.h`.
   * Classes, structs, and enums: `PascalCase`.
   * Methods and local variables: `camelCase`.
   * Private members: `m_camelCase`.
@@ -30,6 +31,13 @@
 * **Error Handling:** Avoid letting exceptions cross Qt boundaries; use `ste::Result<T>` for fallible I/O, database, and image operations.
 * **Zero UI Animations:** Cosmetic transition animations are forbidden (ADR 0005). Keep Qt global UI effects disabled at bootstrap, enforce `setAnimated(false)` on views (`QTreeView`, etc.) and `QMainWindow`, and do not add `QPropertyAnimation` or transition effects to UI widgets.
 * **Formatting:** Delegated to `.clang-format` at the repository root.
+
+### 2.1 File Modularity, Size Control & Refactoring Criteria
+
+* **Cohesion and target range:** Keep implementation files preferably within **~200–450 lines**, avoiding both monolithic files and over-fragmentation into micro-files (40–80 lines) that inflate indirection and include chains.
+* **Interface vs. implementation separation:** Keep `.h` files lean and self-descriptive (clear public contracts plus brief pre/post-condition comments where helpful) so consuming tasks only need to read the `.h` without inspecting the `.cpp`.
+* **Pragmatic refactoring criterion:** Line count alone does **not** trigger an automatic split. A stable file (~500 lines) with a single responsibility that is rarely edited does not need to be sliced. Refactor only when a file exceeds **~450–500 lines** **and** either combines multiple responsibilities or receives recurring edits across consecutive tasks. Never mix structural refactoring with a new feature in the same task; schedule a dedicated `refactor` task instead.
+* **Aggregator file segmentation (`CMakeLists.txt`):** Organize source lists by architectural layer (`STE_APP_SOURCES`, `STE_UI_SOURCES`, `STE_MODEL_SOURCES`, `STE_SERVICE_SOURCES`, `STE_PERSISTENCE_SOURCES`, `STE_UTIL_SOURCES`) rather than a single monolithic list, keeping build-file edits localized.
 
 ---
 

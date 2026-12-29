@@ -45,6 +45,8 @@ Dependencies flow strictly top-down (lower layers never include headers from `sr
 | `src/persistence/` | RAII wrapper over SQLCipher's native C API, dedicated Worker Thread, SQL/FTS5 queries, and atomic backups. |
 | `src/utils/` | Reusable secure primitives: `SecureBuffer` (`OPENSSL_cleanse`/`mlock`), HTML sanitizer, and typography constants. |
 
+> **Responsibility Extraction Rule:** As cross-cutting capabilities enter the codebase, extract them into their planned architectural classes—such as `SessionController` in `src/app/` for session orchestration, `SidebarWidget` in `src/ui/` for the sidebar subpanel, modal dialogs, sanitizers, and helper parsers—rather than letting `MainWindow` or `NoteEditor` accumulate unrelated responsibilities.
+
 ---
 
 ## 3. Concurrency and Threading Model
@@ -92,6 +94,8 @@ The application operates with exactly **3 execution domains**:
 ## 5. Core Class Contracts and Signatures (`.h` Blueprint)
 
 Root project namespace: `ste` (*Simple Text Editor*). Real headers reside alongside their `.cpp` files in `src/<module>/`.
+
+> **Canonical Source Rule:** Section 5 serves as a design blueprint for modules **not yet implemented**. Once a real header in `src/` has been implemented and verified, that `.h` file becomes the canonical source of truth for its signatures. Stabilized contracts may be pruned from Section 5 at milestone transitions to avoid token duplication and documentation drift.
 
 ### 5.1 Common Types (`src/utils/Types.h` & `src/utils/SecureBuffer.h`)
 
