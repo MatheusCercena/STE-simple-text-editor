@@ -21,7 +21,7 @@
 - [x] **M1.7:** Preserve sidebar tree expansion state across all mutations and context-menu actions, disable UI animations globally (ADR 0005), and add offscreen tests.
 
 ## M2 — Text Editor, Layout & Auto-Save (`v0.2.0-alpha.1`)
-- [ ] **M2.1:** Implement 3-element layout (FR-08), responsive splitter (FR-06), `#000000` theme (FR-04), and single toolbar with hamburger menu and pin button (FR-01, FR-02, FR-05).
+- [x] **M2.1:** Implement 3-element layout (FR-08), responsive splitter (FR-06), `#000000` theme (FR-04), and single toolbar with hamburger menu and pin button (FR-01, FR-02, FR-05).
 - [ ] **M2.2:** Implement `NoteEditor` + `NoteDocument` (1.25x line spacing, bundled fonts FR-14, zoom 50–200%, page-scoped Undo/Redo).
 - [ ] **M2.3:** Wire essential formatting actions on the toolbar (FR-13) and safe plain-text paste + optional HTML sanitizer (FR-15, NFR-18).
 - [ ] **M2.4:** Implement `NoteCache` (LRU 10 pages / 15 MB), dirty tracking (`isDirty`), 1-minute auto-save, status indicator (FR-07), and light hibernation on minimize (NFR-17).
