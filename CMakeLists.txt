@@ -114,6 +114,8 @@ set(STE_CORE_SOURCES
         src/persistence/DatabaseWorker.cpp
         src/models/NodeTreeModel.h
         src/models/NodeTreeModel.cpp
+        src/ui/MainToolbar.h
+        src/ui/MainToolbar.cpp
         src/ui/MainWindow.h
         src/ui/MainWindow.cpp
         src/ui/PasswordDialog.h

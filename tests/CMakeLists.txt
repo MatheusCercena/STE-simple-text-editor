@@ -89,6 +89,20 @@ target_link_libraries(test_node_tree_model PRIVATE
 
 add_test(NAME test_node_tree_model COMMAND test_node_tree_model)
 
+add_executable(test_main_layout
+        test_main_layout.cpp
+)
+
+target_link_libraries(test_main_layout PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_main_layout COMMAND test_main_layout)
+set_tests_properties(test_main_layout PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
+
 add_executable(test_sidebar_tree
         test_sidebar_tree.cpp
 )

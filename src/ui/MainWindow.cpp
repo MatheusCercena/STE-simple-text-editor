@@ -2,6 +2,7 @@
 
 #include "models/NodeTreeModel.h"
 #include "persistence/DatabaseWorker.h"
+#include "ui/MainToolbar.h"
 #include "ui/TrashDialog.h"
 
 #include <QAbstractItemView>
@@ -9,15 +10,22 @@
 #include <QCloseEvent>
 #include <QColor>
 #include <QEvent>
+#include <QIcon>
 #include <QKeySequence>
 #include <QMenu>
-#include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPalette>
+#include <QPen>
+#include <QPixmap>
 #include <QPoint>
+#include <QResizeEvent>
 #include <QShortcut>
+#include <QShowEvent>
+#include <QSize>
 #include <QSplitter>
 #include <QString>
+#include <QToolButton>
 #include <QTreeView>
 #include <QWidget>
 
@@ -30,6 +38,28 @@ constexpr int kDefaultWindowWidth = 1024;
 constexpr int kDefaultWindowHeight = 640;
 constexpr int kDefaultSidebarWidth = 260;
 constexpr int kMinimumSidebarWidth = 180;
+constexpr int kRevealButtonSize = 24;
+constexpr int kRevealButtonMargin = 6;
+
+QIcon makeRevealToolbarIcon() {
+    constexpr int kIconSize = 14;
+    QPixmap pixmap(kIconSize, kIconSize);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    QPen pen(QColor(Qt::white));
+    pen.setWidthF(1.5);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    painter.setPen(pen);
+
+    // Subtle downward chevron signaling toolbar reveal.
+    painter.drawLine(QPointF(3.0, 5.0), QPointF(7.0, 9.0));
+    painter.drawLine(QPointF(7.0, 9.0), QPointF(11.0, 5.0));
+
+    return QIcon(pixmap);
+}
 } // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
@@ -49,47 +79,66 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setPalette(darkPalette);
     setAutoFillBackground(true);
 
-    setStyleSheet(QStringLiteral(
-        "QMainWindow, QWidget#editorPlaceholder { background-color: #000000; color: #FFFFFF; }"
-        "QSplitter::handle { background-color: #1F1F1F; width: 2px; }"
-        "QTreeView#sidebarTreeView {"
-        "  background-color: #000000;"
-        "  color: #FFFFFF;"
-        "  border: none;"
-        "  outline: 0;"
-        "}"
-        "QTreeView#sidebarTreeView::item { padding: 3px 6px; }"
-        "QTreeView#sidebarTreeView::item:selected {"
-        "  background-color: #222222;"
-        "  color: #FFFFFF;"
-        "}"
-        "QTreeView#sidebarTreeView::item:hover {"
-        "  background-color: #141414;"
-        "}"
-        "QMenuBar { background-color: #000000; color: #FFFFFF; border-bottom: 1px solid #1F1F1F; }"
-        "QMenuBar::item { background-color: #000000; color: #FFFFFF; padding: 4px 8px; }"
-        "QMenuBar::item:selected { background-color: #222222; }"
-        "QMenu {"
-        "  background-color: #0D0D0D;"
-        "  color: #FFFFFF;"
-        "  border: 1px solid #2A2A2A;"
-        "}"
-        "QMenu::item:selected { background-color: #222222; }"
-        "QMenu::item:disabled { color: #666666; }"));
+    setStyleSheet(
+        QStringLiteral("QMainWindow,"
+                       "QSplitter#sidebarSplitter,"
+                       "QWidget#headingIndexContainer,"
+                       "QWidget#editorPlaceholder { background-color: #000000; color: #FFFFFF; }"
+                       "QSplitter::handle:horizontal { background-color: #1F1F1F; width: 2px; }"
+                       "QSplitter::handle:vertical { background-color: #1F1F1F; height: 2px; }"
+                       "QTreeView#sidebarTreeView {"
+                       "  background-color: #000000;"
+                       "  color: #FFFFFF;"
+                       "  border: none;"
+                       "  outline: 0;"
+                       "}"
+                       "QTreeView#sidebarTreeView::item { padding: 3px 6px; }"
+                       "QTreeView#sidebarTreeView::item:selected {"
+                       "  background-color: #222222;"
+                       "  color: #FFFFFF;"
+                       "}"
+                       "QTreeView#sidebarTreeView::item:hover {"
+                       "  background-color: #141414;"
+                       "}"
+                       "QToolButton#toolbarRevealButton {"
+                       "  background-color: #0D0D0D;"
+                       "  color: #FFFFFF;"
+                       "  border: 1px solid #2A2A2A;"
+                       "  border-radius: 3px;"
+                       "}"
+                       "QToolButton#toolbarRevealButton:hover {"
+                       "  background-color: #222222;"
+                       "  border-color: #444444;"
+                       "}"
+                       "QMenu {"
+                       "  background-color: #0D0D0D;"
+                       "  color: #FFFFFF;"
+                       "  border: 1px solid #2A2A2A;"
+                       "}"
+                       "QMenu::item:selected { background-color: #222222; }"
+                       "QMenu::item:disabled { color: #666666; }"));
 
-    QMenu* toolsMenu = menuBar()->addMenu(QStringLiteral("Tools"));
-    toolsMenu->setObjectName(QStringLiteral("toolsMenu"));
-    m_openTrashAction = toolsMenu->addAction(QStringLiteral("Open Trash..."));
-    m_openTrashAction->setObjectName(QStringLiteral("openTrashAction"));
-    connect(m_openTrashAction, &QAction::triggered, this, &MainWindow::openTrashDialog);
+    // Single top toolbar without any traditional menu bar (FR-01, FR-02, FR-05, FR-08).
+    m_mainToolbar = new MainToolbar(this);
+    addToolBar(Qt::TopToolBarArea, m_mainToolbar);
+    connect(m_mainToolbar, &MainToolbar::trashRequested, this, &MainWindow::openTrashDialog);
+    connect(m_mainToolbar, &MainToolbar::pinToggled, this, &MainWindow::setToolbarPinned);
 
     m_splitter = new QSplitter(Qt::Horizontal, this);
     m_splitter->setObjectName(QStringLiteral("mainSplitter"));
     m_splitter->setChildrenCollapsible(false);
 
+    // Left sidebar: upper node tree + hidden-by-default lower heading container (FR-08).
+    m_sidebarSplitter = new QSplitter(Qt::Vertical, m_splitter);
+    m_sidebarSplitter->setObjectName(QStringLiteral("sidebarSplitter"));
+    m_sidebarSplitter->setChildrenCollapsible(false);
+    m_sidebarSplitter->setMinimumWidth(kMinimumSidebarWidth);
+    m_sidebarSplitter->setPalette(darkPalette);
+    m_sidebarSplitter->setAutoFillBackground(true);
+
     m_nodeTreeModel = new NodeTreeModel(this);
 
-    m_sidebarTreeView = new QTreeView(m_splitter);
+    m_sidebarTreeView = new QTreeView(m_sidebarSplitter);
     m_sidebarTreeView->setObjectName(QStringLiteral("sidebarTreeView"));
     m_sidebarTreeView->setModel(m_nodeTreeModel);
     m_sidebarTreeView->setHeaderHidden(true);
@@ -98,7 +147,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_sidebarTreeView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_sidebarTreeView->setUniformRowHeights(true);
     m_sidebarTreeView->setAnimated(false);
-    m_sidebarTreeView->setMinimumWidth(kMinimumSidebarWidth);
     m_sidebarTreeView->setPalette(darkPalette);
     m_sidebarTreeView->setDragEnabled(true);
     m_sidebarTreeView->setAcceptDrops(true);
@@ -106,6 +154,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_sidebarTreeView->setDragDropMode(QAbstractItemView::InternalMove);
     m_sidebarTreeView->setDefaultDropAction(Qt::MoveAction);
     m_sidebarTreeView->setContextMenuPolicy(Qt::CustomContextMenu);
+
+    m_headingIndexContainer = new QWidget(m_sidebarSplitter);
+    m_headingIndexContainer->setObjectName(QStringLiteral("headingIndexContainer"));
+    m_headingIndexContainer->setPalette(darkPalette);
+    m_headingIndexContainer->setAutoFillBackground(true);
+    m_headingIndexContainer->setVisible(false);
+
+    m_sidebarSplitter->addWidget(m_sidebarTreeView);
+    m_sidebarSplitter->addWidget(m_headingIndexContainer);
+    m_sidebarSplitter->setStretchFactor(0, 1);
+    m_sidebarSplitter->setStretchFactor(1, 0);
 
     m_renameShortcut = new QShortcut(QKeySequence(Qt::Key_F2), m_sidebarTreeView, nullptr, nullptr,
                                      Qt::WidgetShortcut);
@@ -123,13 +182,42 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_editorPlaceholder->setPalette(darkPalette);
     m_editorPlaceholder->setAutoFillBackground(true);
 
-    m_splitter->addWidget(m_sidebarTreeView);
+    m_splitter->addWidget(m_sidebarSplitter);
     m_splitter->addWidget(m_editorPlaceholder);
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
     m_splitter->setSizes({kDefaultSidebarWidth, kDefaultWindowWidth - kDefaultSidebarWidth});
 
     setCentralWidget(m_splitter);
+
+    // Discreet corner button shown only when the toolbar is unpinned/hidden (FR-05).
+    m_toolbarRevealButton = new QToolButton(this);
+    m_toolbarRevealButton->setObjectName(QStringLiteral("toolbarRevealButton"));
+    m_toolbarRevealButton->setIcon(makeRevealToolbarIcon());
+    m_toolbarRevealButton->setIconSize(QSize(14, 14));
+    m_toolbarRevealButton->setFixedSize(kRevealButtonSize, kRevealButtonSize);
+    m_toolbarRevealButton->setToolTip(QStringLiteral("Show toolbar"));
+    m_toolbarRevealButton->setAccessibleName(QStringLiteral("Show toolbar"));
+    m_toolbarRevealButton->setVisible(false);
+    connect(m_toolbarRevealButton, &QToolButton::clicked, this,
+            [this]() { setToolbarPinned(true); });
+    updateRevealButtonGeometry();
+}
+
+MainToolbar* MainWindow::mainToolbar() const noexcept {
+    return m_mainToolbar;
+}
+
+QToolButton* MainWindow::toolbarRevealButton() const noexcept {
+    return m_toolbarRevealButton;
+}
+
+QSplitter* MainWindow::sidebarSplitter() const noexcept {
+    return m_sidebarSplitter;
+}
+
+QWidget* MainWindow::headingIndexContainer() const noexcept {
+    return m_headingIndexContainer;
 }
 
 NodeTreeModel* MainWindow::nodeTreeModel() const noexcept {
@@ -141,11 +229,30 @@ QTreeView* MainWindow::sidebarTreeView() const noexcept {
 }
 
 QAction* MainWindow::openTrashAction() const noexcept {
-    return m_openTrashAction;
+    return m_mainToolbar != nullptr ? m_mainToolbar->trashAction() : nullptr;
 }
 
 TrashDialog* MainWindow::trashDialog() const noexcept {
     return m_trashDialog;
+}
+
+bool MainWindow::isToolbarPinned() const noexcept {
+    return m_toolbarPinned;
+}
+
+void MainWindow::setToolbarPinned(bool pinned) {
+    m_toolbarPinned = pinned;
+    if (m_mainToolbar != nullptr) {
+        m_mainToolbar->setPinned(pinned);
+        m_mainToolbar->setVisible(pinned);
+    }
+    if (m_toolbarRevealButton != nullptr) {
+        m_toolbarRevealButton->setVisible(!pinned);
+        if (!pinned) {
+            updateRevealButtonGeometry();
+            m_toolbarRevealButton->raise();
+        }
+    }
 }
 
 void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
@@ -389,6 +496,25 @@ void MainWindow::changeEvent(QEvent* event) {
 
 void MainWindow::closeEvent(QCloseEvent* event) {
     QMainWindow::closeEvent(event);
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    updateRevealButtonGeometry();
+}
+
+void MainWindow::showEvent(QShowEvent* event) {
+    QMainWindow::showEvent(event);
+    updateRevealButtonGeometry();
+}
+
+void MainWindow::updateRevealButtonGeometry() {
+    if (m_toolbarRevealButton == nullptr) {
+        return;
+    }
+    const int x = width() - m_toolbarRevealButton->width() - kRevealButtonMargin;
+    const int y = kRevealButtonMargin;
+    m_toolbarRevealButton->move(x > 0 ? x : 0, y);
 }
 
 void MainWindow::showSidebarContextMenu(const QPoint& pos) {

@@ -82,9 +82,12 @@ void TestSidebarTree::mountsSidebarTreeViewWithDarkTheme() {
 
     QTreeView* treeView = window.sidebarTreeView();
     ste::NodeTreeModel* model = window.nodeTreeModel();
+    QSplitter* sidebarSplitter = window.sidebarSplitter();
     QVERIFY(treeView != nullptr);
     QVERIFY(model != nullptr);
-    QCOMPARE(splitter->widget(0), treeView);
+    QVERIFY(sidebarSplitter != nullptr);
+    QCOMPARE(splitter->widget(0), sidebarSplitter);
+    QCOMPARE(sidebarSplitter->widget(0), treeView);
     QCOMPARE(treeView->model(), model);
     QVERIFY(treeView->isHeaderHidden());
     QVERIFY(!treeView->isAnimated());
