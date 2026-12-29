@@ -27,7 +27,7 @@
 - [x] **M2.3a:** Implement `HtmlSanitizer` and `NoteEditor` safe plain-text paste + optional sanitized HTML paste hook (FR-15, NFR-18).
 - [x] **M2.3b:** Wire essential formatting actions on `MainToolbar` and `NoteEditor` (FR-13: basic actions, typography, character style, paragraph, lists, zoom).
 - [x] **M2.4-refactor:** Extract `SidebarWidget` (`src/ui/`) from `MainWindow` (sidebar tree view, context menu, F2 rename, expansion-state preservation, heading index container) and segment `CMakeLists.txt` source lists by layer (CONVENTIONS.md §2.1).
-- [ ] **M2.4a:** Implement `NoteCache` (LRU 10 pages / 15 MB) and `SessionController` (`src/app/`: note switching, `isDirty` tracking, 1-minute auto-save timer, FR-07 save status state machine, and NFR-17 minimize/restore hibernation hooks) with unit tests.
+- [x] **M2.4a:** Implement `NoteCache` (LRU 10 pages / 15 MB) and `SessionController` (`src/app/`: note switching, `isDirty` tracking, 1-minute auto-save timer, FR-07 save status state machine, and NFR-17 minimize/restore hibernation hooks) with unit tests.
 - [ ] **M2.4b:** Wire `SessionController` into `MainWindow` (node selection, `changeEvent` light hibernation NFR-17, `closeEvent` flush) and add the discreet save status indicator (FR-07) with offscreen tests.
 - [ ] **M2.5:** Implement `HeadingIndex` (300 ms debounce, lower half of the sidebar, FR-17) and curated special-character picker (FR-16).
 
