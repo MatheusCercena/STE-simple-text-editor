@@ -3,41 +3,31 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M3.1`
-- **Title:** Implement `ImagePipeline` (`libwebp` C API, max 1280px downscale, `use_sharp_yuv = 1`, adaptive heuristic, white background on dark transparency) with tests
+- **ID:** `M3.2-refactor`
+- **Title:** Split `NoteEditor.cpp` (925 lines) by subdomain (`NoteEditor.cpp`, `NoteEditor_Formatting.cpp`, `NoteEditor_Zoom.cpp`) with zero behavior change
 
 ## Allowed Reading (Strict)
-- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `docs/living/adr/0003-libwebp-sharp-yuv.md`, `src/services/ImagePipeline.h`
-- **Header only (API contract — do NOT read `.cpp`):** `src/utils/Types.h`
-- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/living/SPEC.md` (`NFR-10`, `NFR-13`, `NFR-14`), `CMakeLists.txt` (`STE_SERVICE_SOURCES`, `webp`), `tests/CMakeLists.txt`
+- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/ui/NoteEditor.h`, `src/ui/NoteEditor.cpp`
+- **Header only (API contract — do NOT read `.cpp`):** `src/ui/NoteDocument.h`, `src/utils/FontRegistry.h`, `src/utils/HtmlSanitizer.h`
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `CMakeLists.txt` (`STE_UI_SOURCES`)
 
 ## Scope and Deliverables
-1. Implement `src/services/ImagePipeline.cpp` matching the public API in `src/services/ImagePipeline.h`:
-   - **Validation & normalization:** Reject null/empty `QImage`; convert to `QImage::Format_RGBA8888` for deterministic pixel/alpha processing and `libwebp` import.
-   - **Downscaling (NFR-10):** When `input.width() > opts.maxWidth` (and `opts.maxWidth > 0`), scale using `QImage::scaledToWidth(opts.maxWidth, Qt::SmoothTransformation)` (preserving aspect ratio, never upscaling smaller images).
-   - **Transparency & dark-content heuristic (`needsWhiteBackground`):** Detect whether the image has meaningful transparency (`alpha < 255`); when transparent pixels are present, analyze opaque/semi-opaque foreground pixel luminance and composite onto an opaque white (`#FFFFFF`) background if the visible content is predominantly dark so dark diagrams/icons remain legible on `#000000`.
-   - **Adaptive `libwebp` C API encoding (ADR 0003, NFR-10):**
-     - Manage `WebPPicture` and `WebPMemoryWriter` with C++ RAII wrappers (zero leaks on error paths).
-     - Small images (`width < opts.smallThresholdPx`): lossless / near-lossless encoding (`config.lossless = 1`, `config.near_lossless = opts.nearLosslessLevel`, `config.exact = 0`).
-     - Large images (`width >= opts.smallThresholdPx`): lossy encoding with `config.quality = static_cast<float>(opts.lossyQuality)` and `config.use_sharp_yuv = 1`.
-   - **SHA-256 hash (NFR-13):** Compute the 32-byte SHA-256 digest of the resulting `webpBlob` (via `QCryptographicHash::Sha256`) and populate `EncodedImage{webpBlob, sha256, width, height}`.
-   - **Decoding (`decodeWebP`):** Decode a WebP BLOB using `libwebp` (`WebPGetInfo` + `WebPDecodeRGBAInto` directly into a `QImage(w, h, QImage::Format_RGBA8888)`), returning `Result<QImage>` with descriptive errors on empty/corrupt input.
-2. Register `src/services/ImagePipeline.h` and `src/services/ImagePipeline.cpp` under `STE_SERVICE_SOURCES` in `CMakeLists.txt`.
-3. Add unit tests in `tests/test_image_pipeline.cpp` (registered in `tests/CMakeLists.txt`) covering:
-   - Null/empty image rejection and invalid/corrupt WebP decode errors.
-   - Downscaling (`> 1280px` -> `1280px` width, aspect ratio preserved) and no upscaling (`< 1280px` preserved).
-   - `needsWhiteBackground()` heuristic: opaque image -> `false`, light transparent image -> `false`, dark transparent image -> `true`, and verification that dark transparent images encode with a white background.
-   - Adaptive encoding paths: small image (`< 600px`, near-lossless/lossless) vs. large image (`>= 600px`, lossy + sharp YUV) round-trip through `decodeWebP()` with matching dimensions and non-empty 32-byte SHA-256 hash.
-   - Determinism of SHA-256 hash for identical inputs.
+1. Split `src/ui/NoteEditor.cpp` (currently 925 lines) into cohesive subdomain translation units sharing the existing `src/ui/NoteEditor.h` public contract (zero behavior change, zero public API changes):
+   - `src/ui/NoteEditor.cpp`: constructor, document lifecycle (`noteDocument`, `setActiveNoteDocument`), paste/rich-paste settings (`setPromptForRichPasteEnabled`, `promptForRichPasteEnabled`, `setRichPasteConfirmCallback`, `insertFromMimeData`), navigation/events (`jumpToBlock`, `triggerVisibleImagesLoad`, `mouse*Event`, `paintEvent`, `contextMenuEvent`), and `emitFormatStateChanged`.
+   - `src/ui/NoteEditor_Formatting.cpp`: typography and formatting methods (`setCuratedFontCategory`, `applyFontCategory`, `applyFontPointSize`, `applyHeadingLevel`, `toggleBold`, `toggleItalic`, `toggleUnderline`, `setTextColorValue`, `setHighlightColorValue`, `toggleSelectionCase`, `setParagraphAlignment`, `increaseIndent`, `decreaseIndent`, `setListStyle`, `toggleListStyle`, `currentFormatState`, `applyCharFormat`, `logicalPointSizeForFormat`, `fontCategoryForFormat`).
+   - `src/ui/NoteEditor_Zoom.cpp`: logical HTML serialization and zoom scaling (`loadLogicalHtml`, `toLogicalHtml`, `zoomPercent`, `setZoomPercent`, `zoomInStep`, `zoomOutStep`, `resetZoom`, `applyScaledFont`, `rescaleDocumentFontSizes`).
+   - Optional internal header `src/ui/NoteEditor_Internal.h` (private to `src/ui/`) if helper functions/constants are shared across the split `.cpp` files.
+2. Register the new `.cpp` (and optional `_Internal.h`) files under `STE_UI_SOURCES` in `CMakeLists.txt`.
+3. Verify all existing tests pass without modification (`test_note_editor`, `test_toolbar_formatting`, `test_heading_index`, `test_special_char_picker`, and full `ctest` suite).
 
 ## Files Allowed to Create/Edit
-- `src/services/ImagePipeline.h` (only if minor doc comments or includes are needed; preserve existing public API)
-- `src/services/ImagePipeline.cpp`
+- `src/ui/NoteEditor.cpp`
+- `src/ui/NoteEditor_Formatting.cpp`
+- `src/ui/NoteEditor_Zoom.cpp`
+- `src/ui/NoteEditor_Internal.h` (optional, only if shared internal helpers are needed)
 - `CMakeLists.txt`
-- `tests/test_image_pipeline.cpp`
-- `tests/CMakeLists.txt`
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `ImagePipeline::processAndEncode`, `decodeWebP`, and `needsWhiteBackground` use `libwebp` C API with RAII wrappers and pass all unit tests.
-- [ ] Downscaling caps width at `opts.maxWidth` (1280px default) without upscaling; dark transparent images are composited on `#FFFFFF`; SHA-256 is 32 bytes.
-- [ ] Build has 0 errors and 0 warnings; all tests pass.
+- [ ] `src/ui/NoteEditor.h` public API is unchanged and behavior is 100% preserved.
+- [ ] Each split `.cpp` file (`NoteEditor.cpp`, `NoteEditor_Formatting.cpp`, `NoteEditor_Zoom.cpp`) sits within the `CONVENTIONS.md` §2.1 target range (~200–450 lines).
+- [ ] Build has 0 errors and 0 warnings; all tests pass (`ctest --preset debug --output-on-failure`).
