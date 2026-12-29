@@ -26,7 +26,7 @@ cmake --build --preset debug
 # Run tests
 ctest --preset debug --output-on-failure
 
-# Format changed files
+# Format changed files (if clang-format is installed)
 clang-format -i <files>
 ```
 
@@ -34,17 +34,20 @@ clang-format -i <files>
 * **NEVER** use `QtSql`, `QVariant` for database BLOBs, Qt Quick/QML, Qt WebEngine, or OpenCV.
 * **NEVER** add network calls, telemetry, or external resource loading (`loadResource` accepts only `db://img/...`).
 * **NEVER** block the UI Thread with SQLCipher, WebP compression/decoding, backups, or heavy exports.
-* **NEVER** modify files outside the scope listed in `docs/working/CURRENT_TASK.md`.
-* **NEVER** run `git commit` automatically without human review and approval.
+* **NEVER** modify files outside the scope listed in `docs/working/CURRENT_TASK.md` (except `docs/working/HANDOFF.md`, `docs/working/ROADMAP.md`, and advancing `docs/working/CURRENT_TASK.md`).
+* **NEVER** run `git commit` if the build or tests fail, and **NEVER** run `git push` automatically without explicit user request.
 * **2-attempt rule:** if a compile/linker error (CMake, `AUTOMOC`, symbols) persists after 2 attempts, **stop immediately**, document the exact error in `docs/working/HANDOFF.md`, and request human intervention.
 
 ## 5. Session Protocol
 1. Read `AGENTS.md`, `HANDOFF.md`, and `CURRENT_TASK.md`.
 2. Read only the files listed under `Allowed Reading`.
 3. Implement strictly the scope of the active task following `docs/living/CONVENTIONS.md`.
-4. Run `cmake --build --preset debug` and `ctest --preset debug --output-on-failure`.
-5. Update `docs/working/HANDOFF.md` (overwrite keeping **<= 25 lines**) and check off completed items in `docs/working/ROADMAP.md`.
-6. Report a short summary + `git status` + suggested git commit per `docs/living/CONVENTIONS.md` and wait for human review before committing and running `/clear`.
+4. Format changed C++ files with `clang-format -i <files>` when installed; otherwise follow `.clang-format.yaml` manually.
+5. Run `cmake --build --preset debug` and `ctest --preset debug --output-on-failure`.
+6. After build and tests pass, check off completed items in `docs/working/ROADMAP.md` and advance `docs/working/CURRENT_TASK.md` to the next task.
+7. Run `git add` and `git commit` automatically with a Conventional Commit message per `docs/living/CONVENTIONS.md`.
+8. Read `git rev-parse --short HEAD`, overwrite `docs/working/HANDOFF.md` (keeping **<= 25 lines**) with that exact value in `Last green commit`, and commit it (`chore(handoff): record <hash> as last green commit`).
+9. Report a short summary, both commit hashes, `git status`, and remind the user to run `/clear`.
 
 ## 6. Pointer Index (`docs/living/`) — Consult On Demand Only
 | Topic | File |
