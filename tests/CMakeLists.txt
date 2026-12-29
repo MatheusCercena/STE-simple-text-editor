@@ -214,3 +214,17 @@ set_tests_properties(test_session_wiring PROPERTIES
 set_tests_properties(test_session_controller PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_heading_index
+        test_heading_index.cpp
+)
+
+target_link_libraries(test_heading_index PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_heading_index COMMAND test_heading_index)
+set_tests_properties(test_heading_index PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

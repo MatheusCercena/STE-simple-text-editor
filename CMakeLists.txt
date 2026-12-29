@@ -128,6 +128,8 @@ set(STE_UI_SOURCES
 )
 
 set(STE_MODEL_SOURCES
+        src/models/HeadingIndex.h
+        src/models/HeadingIndex.cpp
         src/models/NodeTreeModel.h
         src/models/NodeTreeModel.cpp
 )

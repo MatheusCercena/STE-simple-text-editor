@@ -4,6 +4,7 @@
 #include "models/NodeTreeModel.h"
 #include "persistence/DatabaseWorker.h"
 #include "ui/MainToolbar.h"
+#include "ui/NoteDocument.h"
 #include "ui/NoteEditor.h"
 #include "ui/SidebarWidget.h"
 #include "ui/TrashDialog.h"
@@ -105,6 +106,31 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         "QTreeView#sidebarTreeView::item:hover {"
         "  background-color: #141414;"
         "}"
+        "QLabel#headingIndexHeader {"
+        "  background-color: #000000;"
+        "  color: #888888;"
+        "  padding: 4px 8px;"
+        "  border-bottom: 1px solid #1F1F1F;"
+        "  font-weight: bold;"
+        "}"
+        "QLabel#headingIndexEmptyLabel {"
+        "  background-color: #000000;"
+        "  color: #666666;"
+        "  padding: 6px 8px;"
+        "}"
+        "QListWidget#headingIndexList {"
+        "  background-color: #000000;"
+        "  color: #FFFFFF;"
+        "  border: none;"
+        "  outline: 0;"
+        "}"
+        "QListWidget#headingIndexList::item:selected {"
+        "  background-color: #222222;"
+        "  color: #FFFFFF;"
+        "}"
+        "QListWidget#headingIndexList::item:hover {"
+        "  background-color: #141414;"
+        "}"
         "QToolButton#toolbarRevealButton {"
         "  background-color: #0D0D0D;"
         "  color: #FFFFFF;"
@@ -152,6 +178,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(m_sidebarWidget, &SidebarWidget::deletePermanentlyRequested, this, [this](NodeId id) {
         handleNodeInvalidated(id);
         emit deletePermanentlyRequested(id);
+    });
+    connect(m_sidebarWidget, &SidebarWidget::headingActivated, this, [this](int blockNumber) {
+        if (m_noteEditor != nullptr) {
+            m_noteEditor->jumpToBlock(blockNumber);
+            m_noteEditor->setFocus();
+        }
     });
 
     m_noteEditor = new NoteEditor(m_splitter);
@@ -590,11 +622,18 @@ void MainWindow::wireSessionController() {
                 }
             });
 
-    if (m_noteEditor != nullptr && m_noteEditor->document() != nullptr) {
-        connect(m_noteEditor->document(), &QTextDocument::contentsChanged, this, [this]() {
-            if (!m_loadingNoteContent && m_sessionController != nullptr &&
-                m_sessionController->activeNodeId().has_value()) {
+    if (m_noteEditor != nullptr && m_noteEditor->noteDocument() != nullptr) {
+        connect(m_noteEditor->noteDocument(), &QTextDocument::contentsChanged, this, [this]() {
+            if (m_loadingNoteContent) {
+                return;
+            }
+            if (m_sessionController != nullptr && m_sessionController->activeNodeId().has_value()) {
                 m_sessionController->markDirty();
+                if (m_sidebarWidget != nullptr) {
+                    m_sidebarWidget->scheduleHeadingIndexRebuild(m_noteEditor->noteDocument());
+                }
+            } else if (m_sidebarWidget != nullptr) {
+                m_sidebarWidget->clearHeadingIndex();
             }
         });
     }
@@ -631,6 +670,9 @@ void MainWindow::applyNoteContent(NodeId id, const NodeContent& content) {
     }
 
     m_noteEditor->triggerVisibleImagesLoad();
+    if (m_sidebarWidget != nullptr) {
+        m_sidebarWidget->rebuildHeadingIndexNow(m_noteEditor->noteDocument());
+    }
     if (m_mainToolbar != nullptr) {
         m_mainToolbar->syncFormatState(m_noteEditor->currentFormatState());
     }
@@ -641,9 +683,15 @@ void MainWindow::clearEditorContent() {
         return;
     }
 
-    const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
-    m_noteEditor->clear();
-    m_noteEditor->document()->setModified(false);
+    {
+        const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
+        m_noteEditor->clear();
+        m_noteEditor->document()->setModified(false);
+    }
+
+    if (m_sidebarWidget != nullptr) {
+        m_sidebarWidget->clearHeadingIndex();
+    }
 }
 
 void MainWindow::handleNodeInvalidated(NodeId id) {

@@ -1,8 +1,10 @@
 #pragma once
 
+#include "models/HeadingIndex.h"
 #include "utils/Types.h"
 
 #include <QModelIndex>
+#include <QPointer>
 #include <QSplitter>
 #include <QString>
 
@@ -11,9 +13,14 @@
 #include <optional>
 #include <vector>
 
+class QLabel;
+class QListWidget;
+class QListWidgetItem;
 class QMenu;
 class QPoint;
 class QShortcut;
+class QTextDocument;
+class QTimer;
 class QTreeView;
 class QWidget;
 
@@ -25,13 +32,17 @@ class NodeTreeModel;
  * @brief Left sidebar panel combining the hierarchical node tree and heading index container.
  *
  * Owns the NodeTreeModel, sidebar QTreeView (with F2 rename, internal drag/drop, and zero
- * animations), context menu construction (FR-11), and expansion-state preservation across tree
- * metadata reloads.
+ * animations), debounced HeadingIndex list view (FR-17), context menu construction (FR-11),
+ * and expansion-state preservation across tree metadata reloads.
  */
 class SidebarWidget : public QSplitter {
     Q_OBJECT
 
 public:
+    static constexpr int kHeadingRebuildDebounceMs = 300;
+    static constexpr int kHeadingBlockNumberRole = Qt::UserRole;
+    static constexpr int kHeadingLevelRole = Qt::UserRole + 1;
+
     using ConfirmationCallback =
         std::function<bool(const QString& title, const QString& message, bool isDestructive)>;
 
@@ -40,6 +51,8 @@ public:
     NodeTreeModel* nodeTreeModel() const noexcept;
     QTreeView* treeView() const noexcept;
     QWidget* headingIndexContainer() const noexcept;
+    QListWidget* headingListWidget() const noexcept;
+    const HeadingIndex& headingIndex() const noexcept;
 
     void setConfirmationCallback(ConfirmationCallback callback);
     std::unique_ptr<QMenu> createContextMenu(const QModelIndex& index);
@@ -49,6 +62,9 @@ public slots:
     void collapseAllNodes();
     void applyTreeNodesUpdate(std::vector<ste::NodeMeta> activeNodes,
                               std::optional<ste::NodeId> focusNodeId);
+    void scheduleHeadingIndexRebuild(const QTextDocument* doc);
+    void rebuildHeadingIndexNow(const QTextDocument* doc);
+    void clearHeadingIndex();
 
 signals:
     void addSiblingRequested(ste::NodeId referenceNodeId);
@@ -59,18 +75,30 @@ signals:
                            int targetRow);
     void moveToTrashRequested(ste::NodeId id);
     void deletePermanentlyRequested(ste::NodeId id);
+    void headingActivated(int blockNumber);
 
 private slots:
     void showContextMenu(const QPoint& pos);
     void triggerRenameCurrentNode();
+    void onHeadingDebounceTimeout();
+    void onHeadingItemClicked(QListWidgetItem* item);
+    void onHeadingItemActivated(QListWidgetItem* item);
 
 private:
     bool confirmAction(const QString& title, const QString& message, bool isDestructive);
     std::vector<NodeId> collectExpandedNodeIds() const;
+    void syncHeadingListWidget();
 
     NodeTreeModel* m_nodeTreeModel = nullptr;
     QTreeView* m_treeView = nullptr;
     QWidget* m_headingIndexContainer = nullptr;
+    QLabel* m_headingHeaderLabel = nullptr;
+    QLabel* m_headingEmptyLabel = nullptr;
+    QListWidget* m_headingListWidget = nullptr;
+    QTimer* m_headingDebounceTimer = nullptr;
+    QPointer<const QTextDocument> m_pendingHeadingDocument;
+    HeadingIndex m_headingIndex;
+    bool m_suppressNextHeadingActivate = false;
     QShortcut* m_renameShortcut = nullptr;
     ConfirmationCallback m_confirmationCallback;
 };

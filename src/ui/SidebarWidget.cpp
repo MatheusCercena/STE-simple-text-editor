@@ -4,23 +4,94 @@
 
 #include <QAbstractItemView>
 #include <QAction>
+#include <QApplication>
 #include <QColor>
+#include <QFont>
+#include <QFontMetrics>
+#include <QFrame>
 #include <QKeySequence>
+#include <QLabel>
+#include <QListWidget>
+#include <QListWidgetItem>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMetaObject>
+#include <QPainter>
 #include <QPalette>
 #include <QPoint>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QString>
+#include <QStyle>
+#include <QStyleOptionViewItem>
+#include <QStyledItemDelegate>
+#include <QTextDocument>
+#include <QTimer>
 #include <QTreeView>
+#include <QVBoxLayout>
 #include <QWidget>
 
+#include <algorithm>
 #include <utility>
 
 namespace ste {
 
 namespace {
 constexpr int kMinimumSidebarWidth = 180;
+constexpr int kHeadingBaseIndentPx = 8;
+constexpr int kHeadingLevelIndentStepPx = 14;
+constexpr int kHeadingRightPaddingPx = 8;
+constexpr int kHeadingRowVerticalPaddingPx = 6;
+
+class HeadingItemDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override {
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+
+        const QWidget* widget = opt.widget;
+        QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
+        style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter, widget);
+
+        const int level = std::clamp(index.data(SidebarWidget::kHeadingLevelRole).toInt(), 1, 3);
+        const int leftIndent = kHeadingBaseIndentPx + (level - 1) * kHeadingLevelIndentStepPx;
+
+        QFont font = opt.font;
+        QColor textColor(Qt::white);
+        if (level == 1) {
+            font.setBold(true);
+            textColor = QColor(Qt::white);
+        } else if (level == 2) {
+            textColor = QColor(0xDD, 0xDD, 0xDD);
+        } else {
+            textColor = QColor(0xB0, 0xB0, 0xB0);
+        }
+
+        if (opt.state.testFlag(QStyle::State_Selected)) {
+            textColor = opt.palette.color(QPalette::HighlightedText);
+        }
+
+        const QRect textRect = opt.rect.adjusted(leftIndent, 0, -kHeadingRightPaddingPx, 0);
+        const QFontMetrics metrics(font);
+        const QString elided = metrics.elidedText(opt.text, Qt::ElideRight, textRect.width());
+
+        painter->save();
+        painter->setFont(font);
+        painter->setPen(textColor);
+        painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, elided);
+        painter->restore();
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+        const QFontMetrics metrics(opt.font);
+        return QSize(opt.rect.width(), metrics.height() + kHeadingRowVerticalPaddingPx);
+    }
+};
 } // namespace
 
 SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) {
@@ -59,12 +130,43 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) 
     m_treeView->setDefaultDropAction(Qt::MoveAction);
     m_treeView->setContextMenuPolicy(Qt::CustomContextMenu);
 
-    // Hidden-by-default lower heading index container (FR-08).
+    // Hidden-by-default lower heading index container (FR-08, FR-17).
     m_headingIndexContainer = new QWidget(this);
     m_headingIndexContainer->setObjectName(QStringLiteral("headingIndexContainer"));
     m_headingIndexContainer->setPalette(darkPalette);
     m_headingIndexContainer->setAutoFillBackground(true);
     m_headingIndexContainer->setVisible(false);
+
+    auto* headingLayout = new QVBoxLayout(m_headingIndexContainer);
+    headingLayout->setContentsMargins(0, 0, 0, 0);
+    headingLayout->setSpacing(0);
+
+    m_headingHeaderLabel = new QLabel(QStringLiteral("Headings"), m_headingIndexContainer);
+    m_headingHeaderLabel->setObjectName(QStringLiteral("headingIndexHeader"));
+    m_headingHeaderLabel->setPalette(darkPalette);
+    headingLayout->addWidget(m_headingHeaderLabel);
+
+    m_headingEmptyLabel = new QLabel(QStringLiteral("No headings"), m_headingIndexContainer);
+    m_headingEmptyLabel->setObjectName(QStringLiteral("headingIndexEmptyLabel"));
+    m_headingEmptyLabel->setPalette(darkPalette);
+    headingLayout->addWidget(m_headingEmptyLabel);
+
+    m_headingListWidget = new QListWidget(m_headingIndexContainer);
+    m_headingListWidget->setObjectName(QStringLiteral("headingIndexList"));
+    m_headingListWidget->setFrameShape(QFrame::NoFrame);
+    m_headingListWidget->setUniformItemSizes(true);
+    m_headingListWidget->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_headingListWidget->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_headingListWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_headingListWidget->setTextElideMode(Qt::ElideRight);
+    m_headingListWidget->setPalette(darkPalette);
+    m_headingListWidget->setAutoFillBackground(true);
+    m_headingListWidget->setItemDelegate(new HeadingItemDelegate(m_headingListWidget));
+    headingLayout->addWidget(m_headingListWidget, 1);
+
+    m_headingDebounceTimer = new QTimer(this);
+    m_headingDebounceTimer->setSingleShot(true);
+    m_headingDebounceTimer->setInterval(kHeadingRebuildDebounceMs);
 
     addWidget(m_treeView);
     addWidget(m_headingIndexContainer);
@@ -82,6 +184,12 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) 
             &SidebarWidget::moveNodeRequested);
     connect(m_nodeTreeModel, &NodeTreeModel::nodeRenameRequested, this,
             &SidebarWidget::renameNodeRequested);
+    connect(m_headingDebounceTimer, &QTimer::timeout, this,
+            &SidebarWidget::onHeadingDebounceTimeout);
+    connect(m_headingListWidget, &QListWidget::itemClicked, this,
+            &SidebarWidget::onHeadingItemClicked);
+    connect(m_headingListWidget, &QListWidget::itemActivated, this,
+            &SidebarWidget::onHeadingItemActivated);
 }
 
 NodeTreeModel* SidebarWidget::nodeTreeModel() const noexcept {
@@ -94,6 +202,14 @@ QTreeView* SidebarWidget::treeView() const noexcept {
 
 QWidget* SidebarWidget::headingIndexContainer() const noexcept {
     return m_headingIndexContainer;
+}
+
+QListWidget* SidebarWidget::headingListWidget() const noexcept {
+    return m_headingListWidget;
+}
+
+const HeadingIndex& SidebarWidget::headingIndex() const noexcept {
+    return m_headingIndex;
 }
 
 void SidebarWidget::setConfirmationCallback(ConfirmationCallback callback) {
@@ -235,6 +351,110 @@ void SidebarWidget::applyTreeNodesUpdate(std::vector<NodeMeta> activeNodes,
 
     m_treeView->setCurrentIndex(targetIdx);
     m_treeView->scrollTo(targetIdx);
+}
+
+void SidebarWidget::scheduleHeadingIndexRebuild(const QTextDocument* doc) {
+    if (doc == nullptr) {
+        clearHeadingIndex();
+        return;
+    }
+
+    m_pendingHeadingDocument = doc;
+    m_headingDebounceTimer->start(kHeadingRebuildDebounceMs);
+}
+
+void SidebarWidget::rebuildHeadingIndexNow(const QTextDocument* doc) {
+    m_headingDebounceTimer->stop();
+    m_pendingHeadingDocument = doc;
+
+    if (doc == nullptr) {
+        m_headingIndex.clear();
+        syncHeadingListWidget();
+        return;
+    }
+
+    m_headingIndex.rebuildFromDocument(*doc);
+    syncHeadingListWidget();
+}
+
+void SidebarWidget::clearHeadingIndex() {
+    m_headingDebounceTimer->stop();
+    m_pendingHeadingDocument.clear();
+    m_headingIndex.clear();
+    syncHeadingListWidget();
+}
+
+void SidebarWidget::onHeadingDebounceTimeout() {
+    if (m_pendingHeadingDocument.isNull()) {
+        clearHeadingIndex();
+        return;
+    }
+
+    rebuildHeadingIndexNow(m_pendingHeadingDocument.data());
+}
+
+void SidebarWidget::onHeadingItemClicked(QListWidgetItem* item) {
+    if (item == nullptr) {
+        return;
+    }
+
+    const int blockNumber = item->data(kHeadingBlockNumberRole).toInt();
+    emit headingActivated(blockNumber);
+
+    if (m_headingListWidget->style()->styleHint(QStyle::SH_ItemView_ActivateItemOnSingleClick,
+                                                nullptr, m_headingListWidget) != 0) {
+        m_suppressNextHeadingActivate = true;
+        QMetaObject::invokeMethod(
+            this, [this]() { m_suppressNextHeadingActivate = false; }, Qt::QueuedConnection);
+    }
+}
+
+void SidebarWidget::onHeadingItemActivated(QListWidgetItem* item) {
+    if (item == nullptr) {
+        return;
+    }
+
+    if (m_suppressNextHeadingActivate) {
+        m_suppressNextHeadingActivate = false;
+        return;
+    }
+
+    emit headingActivated(item->data(kHeadingBlockNumberRole).toInt());
+}
+
+void SidebarWidget::syncHeadingListWidget() {
+    if (m_headingListWidget == nullptr) {
+        return;
+    }
+
+    std::optional<int> selectedBlockNumber;
+    if (const QListWidgetItem* current = m_headingListWidget->currentItem(); current != nullptr) {
+        selectedBlockNumber = current->data(kHeadingBlockNumberRole).toInt();
+    }
+
+    const QSignalBlocker blocker(m_headingListWidget);
+    m_headingListWidget->clear();
+
+    const auto& entries = m_headingIndex.entries();
+    int restoreRow = -1;
+    for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
+        const HeadingEntry& entry = entries[static_cast<std::size_t>(i)];
+        auto* item = new QListWidgetItem(entry.text, m_headingListWidget);
+        item->setData(kHeadingBlockNumberRole, entry.blockNumber);
+        item->setData(kHeadingLevelRole, entry.level);
+        item->setToolTip(entry.text);
+        if (selectedBlockNumber.has_value() && *selectedBlockNumber == entry.blockNumber) {
+            restoreRow = i;
+        }
+    }
+
+    if (restoreRow >= 0) {
+        m_headingListWidget->setCurrentRow(restoreRow);
+    }
+
+    if (m_headingEmptyLabel != nullptr) {
+        m_headingEmptyLabel->setVisible(entries.empty());
+    }
 }
 
 void SidebarWidget::showContextMenu(const QPoint& pos) {
