@@ -3,40 +3,46 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M1.5`
-- **Title:** Implement `NodeTreeModel` (`QAbstractItemModel`, lazy metadata loading, cycle protection) and sidebar `QTreeView` in `MainWindow`
+- **ID:** `M1.6a`
+- **Title:** Implement `NodeTreeModel` drag-and-drop / inline rename and `MainWindow` sidebar context menu (FR-11), F2 rename, and expand/collapse all (FR-10)
 
 ## Allowed Reading (Strict)
-- **Docs:** `docs/living/CONVENTIONS.md`, `docs/living/ARCHITECTURE.md` (sections 2, 5.4) *(search `docs/living/SPEC.md` only for `FR-04`, `FR-08`, `FR-09`, `FR-10` if needed)*
-- **Code:** `CMakeLists.txt`, `src/models/NodeTreeModel.h`, `src/ui/MainWindow.h`, `src/main.cpp`, `src/utils/Types.h`, `tests/CMakeLists.txt`
+- **Docs:** `docs/living/CONVENTIONS.md`, `docs/living/ARCHITECTURE.md` (sections 2, 5.4) *(search `docs/living/SPEC.md` only for `FR-10`, `FR-11` if needed)*
+- **Code:** `src/models/NodeTreeModel.h`, `src/models/NodeTreeModel.cpp`, `src/ui/MainWindow.h`, `src/ui/MainWindow.cpp`, `src/utils/Types.h`, `tests/CMakeLists.txt`, `tests/test_node_tree_model.cpp`, `tests/test_sidebar_tree.cpp`
 
 ## Scope and Deliverables
-1. Implement `src/models/NodeTreeModel.cpp` (and add required `QAbstractItemModel` overrides and private data structures in `src/models/NodeTreeModel.h`, preserving the public contract in `ARCHITECTURE.md` section 5.4):
-   - Full `QAbstractItemModel` implementation (`index`, `parent`, `rowCount`, `columnCount`, `data`, `flags`) backed strictly by lightweight `NodeMeta` records (no HTML/BLOB content in memory).
-   - `resetFromMetadata(std::vector<NodeMeta> nodes)`: rebuilds the tree deterministically sorted by `sortOrder` (with `id` tie-breaker), ignoring deleted nodes (`isDeleted == true`) and safely attaching any orphan node (missing parent) to root.
-   - `nodeIdForIndex(const QModelIndex& index)`, `indexForNodeId(NodeId id)`, and `wouldCreateCycle(NodeId sourceId, std::optional<NodeId> targetParentId)` (detects self-parenting and descendant cycles).
-   - Emit `beginResetModel()` / `endResetModel()` cleanly and maintain an `O(1)` lookup map (`NodeId` -> internal node pointer) so `indexForNodeId` and `wouldCreateCycle` scale cleanly to 10,000+ nodes.
-2. Implement `src/ui/MainWindow.cpp` (updating `src/ui/MainWindow.h` and `src/main.cpp` as needed):
-   - Pure-black (`#000000`) main window containing a horizontal `QSplitter` with a left sidebar `QTreeView` bound to `NodeTreeModel` (header hidden, single selection, dark styling) and a dark placeholder right pane (for `NoteEditor` in M2).
-   - Update `src/main.cpp` to instantiate `ste::MainWindow` instead of an inline placeholder `QMainWindow`.
-3. Add `src/models/NodeTreeModel.h/.cpp` and `src/ui/MainWindow.h/.cpp` to `STE_CORE_SOURCES` in `CMakeLists.txt`.
-4. Add unit and widget tests registered in `tests/CMakeLists.txt`:
-   - `tests/test_node_tree_model.cpp` (`QTEST_GUILESS_MAIN`): tests empty model, multi-level hierarchy, `sortOrder` ordering, orphan fallback to root, deleted node filtering, `nodeIdForIndex`/`indexForNodeId` round-trips, `wouldCreateCycle` (self, direct child, deep descendant, valid sibling/root), and `QAbstractItemModelTester` (if available) or structural invariants.
-   - `tests/test_sidebar_tree.cpp` (`QT_QPA_PLATFORM=offscreen` in CTest `ENVIRONMENT`): verifies `MainWindow` mounts the `QTreeView` bound to `NodeTreeModel` and displays populated hierarchy cleanly.
+1. Extend `src/models/NodeTreeModel.h/.cpp`:
+   - Enable drag-and-drop (`Qt::MoveAction`) using a custom MIME type (`application/x-ste-node-id`): implement `supportedDropActions`, `mimeTypes`, `mimeData`, `canDropMimeData`, and `dropMimeData`.
+   - Enforce cycle protection (`wouldCreateCycle`) inside `canDropMimeData` and `dropMimeData`, rejecting invalid/cyclic drops and emitting `nodeMoveRequested(NodeId sourceId, std::optional<NodeId> targetParentId, int targetRow)` on valid drops.
+   - Enable inline rename (`Qt::ItemIsEditable` in `flags` and `setData` for `Qt::EditRole`): trim input, reject empty titles, and emit `nodeRenameRequested(NodeId id, const QString& newTitle)`.
+   - Provide tree hierarchy helpers for FR-11 level movement: `canMoveLevelUp(NodeId)`, `canMoveLevelDown(NodeId)`, and target computation (move 1 level up -> sibling of parent; move 1 level down -> child of immediately preceding sibling).
+2. Extend `src/ui/MainWindow.h/.cpp`:
+   - Configure `sidebarTreeView` for internal drag-and-drop (`setDragEnabled(true)`, `setAcceptDrops(true)`, `setDropIndicatorShown(true)`, `setDragDropMode(QAbstractItemView::InternalMove)`, `setDefaultDropAction(Qt::MoveAction)`).
+   - Add right-click context menu on `sidebarTreeView` with all 8 FR-11 actions:
+     - Add node (sibling)
+     - Add child (subnode)
+     - Rename node (also bound to `F2` on `sidebarTreeView`)
+     - Duplicate node and its subtrees
+     - Move 1 level up (disabled at root)
+     - Move 1 level down (disabled when there is no preceding sibling)
+     - Delete (move to trash, with simple confirmation)
+     - Delete permanently (irreversible deletion, with double confirmation)
+   - Add `expandAllNodes()` and `collapseAllNodes()` commands (FR-10) and expose signals for tree mutations (`addSiblingRequested`, `addChildRequested`, `renameNodeRequested`, `duplicateNodeRequested`, `moveNodeRequested`, `moveToTrashRequested`, `deletePermanentlyRequested`) so `M1.6b` wires them to `DatabaseWorker`.
+   - Keep confirmation dialogs cleanly testable in headless widget tests (e.g., injectable confirmation callback defaulting to `QMessageBox::question` / double `QMessageBox::warning`).
+3. Extend `tests/test_node_tree_model.cpp` and `tests/test_sidebar_tree.cpp`:
+   - Test MIME encode/decode, `canDropMimeData` (valid reorder/reparent, root drop, self/descendant cycle rejection), `dropMimeData` signal emission, `setData` rename validation, and `canMoveLevelUp` / `canMoveLevelDown` edge cases.
+   - Test `MainWindow` context menu action states (root vs. child vs. first sibling vs. second sibling), `F2` rename trigger, `expandAllNodes()` / `collapseAllNodes()`, and single/double confirmation paths for soft/permanent delete under `QT_QPA_PLATFORM=offscreen`.
 
 ## Files Allowed to Create/Edit
 - `src/models/NodeTreeModel.h`
 - `src/models/NodeTreeModel.cpp`
 - `src/ui/MainWindow.h`
 - `src/ui/MainWindow.cpp`
-- `src/main.cpp`
-- `CMakeLists.txt`
-- `tests/CMakeLists.txt`
 - `tests/test_node_tree_model.cpp`
 - `tests/test_sidebar_tree.cpp`
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `NodeTreeModel` accurately models multi-level hierarchies from `NodeMeta` only, resolves `NodeId` <-> `QModelIndex` cleanly, and rejects self/descendant cycles via `wouldCreateCycle`.
-- [ ] `MainWindow` displays the pure-black (`#000000`) sidebar `QTreeView` bound to `NodeTreeModel` inside a splitter, and `src/main.cpp` launches `ste::MainWindow`.
-- [ ] `test_node_tree_model` runs headless (`QTEST_GUILESS_MAIN`) and `test_sidebar_tree` runs with `QT_QPA_PLATFORM=offscreen`.
+- [ ] `NodeTreeModel` supports drag-and-drop with cycle protection, inline rename validation, and level-up/level-down eligibility & target calculation.
+- [ ] `MainWindow` provides the full 8-item FR-11 sidebar context menu with accurate enable/disable state, `F2` rename, expand/collapse all (FR-10), and single/double confirmation for soft/permanent delete.
+- [ ] All unit and offscreen widget tests pass without hanging on modal dialogs.
 - [ ] Build has 0 errors and 0 warnings; all tests pass.
