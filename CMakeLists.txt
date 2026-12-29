@@ -145,7 +145,12 @@ set(STE_PERSISTENCE_SOURCES
         src/persistence/SqliteConnection.h
         src/persistence/SqliteConnection.cpp
         src/persistence/DatabaseRepository.h
-        src/persistence/DatabaseRepository.cpp
+        src/persistence/DatabaseRepository_Internal.h
+        src/persistence/DatabaseRepository_Schema.cpp
+        src/persistence/DatabaseRepository_Nodes.cpp
+        src/persistence/DatabaseRepository_Trash.cpp
+        src/persistence/DatabaseRepository_Images.cpp
+        src/persistence/DatabaseRepository_Search.cpp
         src/persistence/DatabaseWorker.h
         src/persistence/DatabaseWorker.cpp
 )
