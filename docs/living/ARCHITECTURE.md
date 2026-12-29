@@ -8,6 +8,7 @@ A 100% offline, locally encrypted hierarchical note editor focused on zero UI la
 * **Stack:** C++20, Qt 6 **strictly Qt Widgets** (CPU-first raster rendering via `QPainter`), CMake + Ninja.
 * **Forbidden:** Qt Quick/QML, Qt WebEngine, `QtSql`/`QVariant` for database access, heavy libraries (e.g., OpenCV), any network calls or telemetry.
 * **Theme:** Fixed dark mode (`#000000`), with no theme switching.
+* **Zero UI animations:** All UI transitions must be instant, with Qt global UI effects disabled at bootstrap and `setAnimated(false)` enforced on views and main windows (ADR 0005).
 * **Zero UI Thread blocking:** All SQLCipher operations, WebP compression/decoding, backups, and heavy exports run off the main thread.
 
 ---

@@ -47,7 +47,7 @@ FR-09 - Hierarchical node organization:
   The left sidebar must display notes organized in a hierarchical tree structure (parent nodes, siblings, and subnodes across multiple levels).
 
 FR-10 - Direct tree operations:
-  The tree must support drag-and-drop to reorder or reparent nodes (with cycle protection), plus commands to expand all and collapse all.
+  The tree must support drag-and-drop to reorder or reparent nodes (with cycle protection), plus commands to expand all and collapse all. All tree mutations must preserve the expansion state of all unaffected nodes without automatically collapsing expanded branches.
 
 FR-11 - Node context menu (sidebar):
   Right-clicking a node in the tree must open a menu with:
@@ -59,6 +59,7 @@ FR-11 - Node context menu (sidebar):
   - Move 1 level down (make it a child of the immediately preceding sibling; disabled if there is no sibling above)
   - Delete (move to trash, with simple confirmation)
   - Delete permanently (irreversible deletion, with double confirmation)
+  Executing any context menu action or tree mutation must preserve the expansion state of all unaffected nodes (no automatic collapsing).
 
 FR-12 - Trash with configurable retention:
   Soft-deleted nodes must go to an internal trash with a configurable retention period of X days. The trash must be accessible from the menu to restore nodes or empty it manually. After X days, permanent deletion occurs automatically when opening the database.
@@ -156,6 +157,7 @@ NFR-04 - Extreme lightness and zero micro-stutters (Primary Requirement):
   - Minimal CPU (~0% idle), RAM, VRAM, and disk I/O usage.
   - Zero UI Thread blocking during app startup, node navigation, typing, image pasting/compression, and auto-saves.
   - Debouncing for continuous operations (incremental search: ~150-200 ms; heading index rebuild: ~300 ms; spell checking restricted to visible/modified blocks).
+  - Instant UI transitions with animations disabled globally across the Qt 6 Widgets interface (including tree expand/collapse, menus, tooltips, combo boxes, and window/widget transitions).
 
 NFR-05 - Dirty Tracking (incremental saving):
   - Track changes via per-node state flags (isDirty) and structural tree flags (connected to QTextDocument::contentsChanged).

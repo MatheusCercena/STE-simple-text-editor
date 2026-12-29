@@ -28,6 +28,7 @@
   * Non-Qt resources (`sqlite3*`, `sqlite3_stmt*`, `WebPPicture`, sensitive buffers) **must** be wrapped in RAII classes or `std::unique_ptr` with a custom deleter. Zero raw `new`/`delete`.
 * **Signals & Slots:** Use exclusively the modern function-pointer syntax (`connect(sender, &Sender::sig, receiver, &Receiver::slot)`), never `SIGNAL()`/`SLOT()`.
 * **Error Handling:** Avoid letting exceptions cross Qt boundaries; use `ste::Result<T>` for fallible I/O, database, and image operations.
+* **Zero UI Animations:** Cosmetic transition animations are forbidden (ADR 0005). Keep Qt global UI effects disabled at bootstrap, enforce `setAnimated(false)` on views (`QTreeView`, etc.) and `QMainWindow`, and do not add `QPropertyAnimation` or transition effects to UI widgets.
 * **Formatting:** Delegated to `.clang-format` at the repository root.
 
 ---
