@@ -3,47 +3,37 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M2.2`
-- **Title:** Implement `NoteEditor` + `NoteDocument` (1.25x line spacing, bundled fonts FR-14, zoom 50–200%, page-scoped Undo/Redo)
+- **ID:** `M2.3a`
+- **Title:** Implement `HtmlSanitizer` and `NoteEditor` safe plain-text paste + optional sanitized HTML paste hook (FR-15, NFR-18)
 
 ## Allowed Reading (Strict)
-- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/ui/NoteDocument.h`, `src/ui/NoteEditor.h`, `src/ui/MainWindow.h`, `src/ui/MainWindow.cpp`, `tests/test_main_layout.cpp`
-- **Header only (API contract — do NOT read `.cpp`):** `src/utils/Types.h`, `src/ui/MainToolbar.h`
-- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/living/SPEC.md` (`FR-13`, `FR-14`, `NFR-18`, `NFR-21`), `docs/living/ARCHITECTURE.md` (sections 2 and 5.4), `CMakeLists.txt` (`STE_CORE_SOURCES` block), `tests/CMakeLists.txt` (test target registration block)
+- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/ui/NoteEditor.h`, `src/ui/NoteEditor.cpp`, `tests/test_note_editor.cpp`
+- **Header only (API contract — do NOT read `.cpp`):** `src/utils/FontRegistry.h`, `src/ui/NoteDocument.h`
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/living/SPEC.md` (`FR-15`, `NFR-18`), `CMakeLists.txt` (`STE_CORE_SOURCES` block), `tests/CMakeLists.txt` (test target registration block)
 
 ## Scope and Deliverables
-1. Implement `src/ui/NoteDocument.h/.cpp` and register in `CMakeLists.txt`:
-   - Enforce default 1.25x proportional line spacing (`kDefaultLineHeightPercent = 125`, NFR-21) on document blocks.
-   - Maintain an image cache limit API (`setImageCacheLimitBytes`, `clearImageCache`, `registerDecodedImage`, `registerPendingImage`) and strict `loadResource()` allowing only `db://img/...` (blocking `http`, `https`, `file`, and any other external scheme per NFR-18).
-   - Keep page-scoped Undo/Redo history isolated per `NoteDocument` instance (FR-13).
-2. Implement `src/ui/NoteEditor.h/.cpp` and register in `CMakeLists.txt`:
-   - Subclass `QTextEdit` using `NoteDocument`, pure-black `#000000` background with high-contrast text (FR-04), and zero animations (ADR 0005).
-   - Support bundled fonts curated per FR-14 *(exact font families, files, and default family/size pending user decision in `HANDOFF.md`)*.
-   - Support `setZoomPercent(int percent)` clamped to `50..200` (with `zoomPercent()` accessor and `zoomPercentChanged(int)` signal) and `jumpToBlock(int blockNumber)`.
-   - Keep Undo/Redo (`Ctrl+Z` / `Ctrl+Y`) scoped strictly to the active editor document (excluding sidebar tree hierarchy).
-   - Provide safe stub overrides for `insertFromMimeData`, mouse handlers, `paintEvent`, `contextMenuEvent`, and `triggerVisibleImagesLoad` ready for M2.3/M3.x.
-3. Replace `m_editorPlaceholder` in `MainWindow` with `NoteEditor` (keeping `objectName` compatibility or updating `test_main_layout.cpp`).
-4. Add unit/widget tests in `tests/test_note_editor.cpp` (`QT_QPA_PLATFORM=offscreen`) covering:
-   - Strict `db://img/...` filtering in `NoteDocument::loadResource()` (rejecting external schemes).
-   - Default 1.25x proportional line spacing (`NFR-21`).
-   - Zoom clamping to `50..200%`.
-   - Page-scoped Undo/Redo isolated from sidebar tree operations.
-   - Curated font registration/selection per confirmed FR-14 decision.
+1. Implement `src/utils/HtmlSanitizer.h/.cpp` and register in `CMakeLists.txt`:
+   - Strip `<script>`, `<style>`, `<iframe>`, `<object>`, `<embed>`, comments, event-handler attributes (`on*`), and external resource URLs (`http`, `https`, `file`, `ftp`, `data`, etc.), allowing only safe formatting tags supported by the editor (headings, paragraphs, bold/italic/underline, lists, alignment, indent, `db://img/...` image sources) and stripping background/text styles incompatible with the `#000000` pure-black theme.
+   - Return clean sanitized HTML without modifying plain text content unexpectedly.
+2. Extend `NoteEditor` (`src/ui/NoteEditor.h/.cpp`):
+   - Add `setPromptForRichPasteEnabled(bool enabled)` / `promptForRichPasteEnabled() const noexcept` (default `false` per FR-15).
+   - Add injectable callback `setRichPasteConfirmCallback(std::function<bool()> callback)` for headless testing and future Settings wiring.
+   - Update `insertFromMimeData(const QMimeData* source)` to paste plain text by default; when rich-paste prompting is enabled and `source->hasHtml()`, ask the confirmation callback and, if accepted, insert `HtmlSanitizer::sanitize(source->html())` (otherwise fall back to plain text).
+3. Add unit/widget tests in `tests/test_html_sanitizer.cpp` (`QT_QPA_PLATFORM=offscreen`) covering:
+   - Stripping `<script>`, `<style>`, `on*` handlers, external CSS/background colors incompatible with `#000000`, and non-`db://img/...` `src` attributes while preserving supported formatting tags.
+   - Safe plain-text-only paste by default even when clipboard carries HTML.
+   - Optional rich-paste prompt callback accepting sanitized HTML vs. declining to plain text.
 
 ## Files Allowed to Create/Edit
 - `CMakeLists.txt`
-- `src/ui/NoteDocument.h`
-- `src/ui/NoteDocument.cpp`
+- `src/utils/HtmlSanitizer.h`
+- `src/utils/HtmlSanitizer.cpp`
 - `src/ui/NoteEditor.h`
 - `src/ui/NoteEditor.cpp`
-- `src/ui/MainWindow.h`
-- `src/ui/MainWindow.cpp`
 - `tests/CMakeLists.txt`
-- `tests/test_note_editor.cpp`
-- `tests/test_main_layout.cpp`
+- `tests/test_html_sanitizer.cpp`
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `NoteDocument` enforces 1.25x default line spacing and blocks all non-`db://img/...` schemes in `loadResource()`.
-- [ ] `NoteEditor` mounts inside `MainWindow`, uses pure-black `#000000` theme, clamps zoom to `50..200%`, and keeps Undo/Redo scoped to the current page.
-- [ ] FR-14 curated font decision is recorded and applied (bundled fonts or agreed fallback).
+- [ ] `HtmlSanitizer` removes scripts, external CSS/URLs, event handlers, and dark-mode-breaking background styles while preserving allowed rich formatting.
+- [ ] `NoteEditor::insertFromMimeData()` pastes plain text by default and only inserts sanitized HTML when prompting is enabled and confirmed.
 - [ ] Build has 0 errors and 0 warnings; all tests pass.

@@ -23,8 +23,9 @@
 
 ## M2 — Text Editor, Layout & Auto-Save (`v0.2.0-alpha.1`)
 - [x] **M2.1:** Implement 3-element layout (FR-08), responsive splitter (FR-06), `#000000` theme (FR-04), and single toolbar with hamburger menu and pin button (FR-01, FR-02, FR-05).
-- [ ] **M2.2:** Implement `NoteEditor` + `NoteDocument` (1.25x line spacing, bundled fonts FR-14, zoom 50–200%, page-scoped Undo/Redo).
-- [ ] **M2.3:** Wire essential formatting actions on the toolbar (FR-13) and safe plain-text paste + optional HTML sanitizer (FR-15, NFR-18).
+- [x] **M2.2:** Implement `NoteEditor` + `NoteDocument` (1.25x line spacing, bundled fonts FR-14, zoom 50–200%, page-scoped Undo/Redo).
+- [ ] **M2.3a:** Implement `HtmlSanitizer` and `NoteEditor` safe plain-text paste + optional sanitized HTML paste hook (FR-15, NFR-18).
+- [ ] **M2.3b:** Wire essential formatting actions on `MainToolbar` and `NoteEditor` (FR-13: basic actions, typography, character style, paragraph, lists, zoom).
 - [ ] **M2.4:** Implement `NoteCache` (LRU 10 pages / 15 MB), dirty tracking (`isDirty`), 1-minute auto-save, status indicator (FR-07), and light hibernation on minimize (NFR-17).
 - [ ] **M2.5:** Implement `HeadingIndex` (300 ms debounce, lower half of the sidebar, FR-17) and curated special-character picker (FR-16).
 
@@ -42,6 +43,6 @@
 - [ ] **M4.5:** Implement Settings dialog (strict <= 4 clicks limit, FR-03), Change Password, and Lock Session.
 
 ## M5 — Portable Mode, Packaging & Profiling (`v1.0.0`)
-- [ ] **M5.1:** Implement `AppPaths` (`portable.flag`, local INI vs. XDG) and portable packaging (`scripts/` + `$ORIGIN/lib` RPATH, FR-29).
+- [ ] **M5.1:** Implement `AppPaths` (`portable.flag`, local INI vs. XDG), Arch `PKGBUILD` system font deps, and portable packaging (`scripts/` + `$ORIGIN/lib` RPATH + adjacent `fonts/` with Noto `.ttf` and `OFL.txt`, FR-14/ADR 0006, FR-29).
 - [ ] **M5.2:** Run profiling (ASan/UBSan, Heaptrack, `perf`, `strace`, `radeontop`) and microbenchmarks (10,000+ nodes, FTS5, WebP, NFR-22).
 - [ ] **M5.3:** Final requirements review, `README.md` documentation, and tag `v1.0.0`.
