@@ -1,0 +1,171 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(simple-text-editor
+        VERSION 0.0.1
+        DESCRIPTION "Ultra-lightweight encrypted hierarchical rich text editor (Qt 6 Widgets)"
+        LANGUAGES CXX
+)
+
+# ------------------------------------------------------------------------------
+# C++20 standard and build options
+# ------------------------------------------------------------------------------
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_AUTOUIC OFF)
+
+option(STE_BUILD_TESTS "Build unit tests (CTest / QtTest)" ON)
+option(STE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(STE_ENABLE_LTO "Enable Link-Time Optimization (IPO/LTO) in Release" OFF)
+option(STE_PORTABLE_BUILD "Configure relative RPATH ($ORIGIN/lib) for portable mode" OFF)
+
+# ------------------------------------------------------------------------------
+# Dependencies (strictly Qt 6 Widgets + native C/C++ libraries)
+# ------------------------------------------------------------------------------
+find_package(Qt6 REQUIRED COMPONENTS
+        Core
+        Gui
+        Widgets
+        PrintSupport
+        Concurrent
+        Svg
+)
+
+if(STE_BUILD_TESTS)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+endif()
+
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(PkgConfig REQUIRED)
+
+pkg_check_modules(SQLCIPHER REQUIRED IMPORTED_TARGET sqlcipher)
+pkg_check_modules(LIBWEBP REQUIRED IMPORTED_TARGET libwebp)
+pkg_check_modules(HUNSPELL REQUIRED IMPORTED_TARGET hunspell)
+pkg_check_modules(LIBZIP QUIET IMPORTED_TARGET libzip)
+
+# ------------------------------------------------------------------------------
+# Shared dependencies and compiler flags target (app + lib + tests)
+# ------------------------------------------------------------------------------
+add_library(ste_deps INTERFACE)
+
+target_include_directories(ste_deps INTERFACE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+
+target_link_libraries(ste_deps INTERFACE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::PrintSupport
+        Qt6::Concurrent
+        Qt6::Svg
+        OpenSSL::Crypto
+        PkgConfig::SQLCIPHER
+        PkgConfig::LIBWEBP
+        PkgConfig::HUNSPELL
+)
+
+if(LIBZIP_FOUND)
+    target_link_libraries(ste_deps INTERFACE PkgConfig::LIBZIP)
+    target_compile_definitions(ste_deps INTERFACE STE_HAS_LIBZIP=1)
+endif()
+
+target_compile_definitions(ste_deps INTERFACE
+        SQLITE_HAS_CODEC=1
+        SQLITE_TEMP_STORE=2
+        QT_NO_CAST_FROM_ASCII
+        QT_NO_CAST_TO_ASCII
+        QT_NO_URL_CAST_FROM_STRING
+        $<$<BOOL:${STE_PORTABLE_BUILD}>:STE_PORTABLE_BUILD=1>
+)
+
+target_compile_options(ste_deps INTERFACE
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Wshadow
+        -Wnon-virtual-dtor
+        -Woverloaded-virtual
+        -Wconversion
+        -Wsign-conversion
+        $<$<CONFIG:Release>:-O3>
+)
+
+if(STE_ENABLE_SANITIZERS)
+    target_compile_options(ste_deps INTERFACE
+            -fsanitize=address,undefined
+            -fno-omit-frame-pointer
+    )
+    target_link_options(ste_deps INTERFACE
+            -fsanitize=address,undefined
+    )
+endif()
+
+# ------------------------------------------------------------------------------
+# Internal library (populated starting in Milestone 0/1)
+# ------------------------------------------------------------------------------
+set(STE_CORE_SOURCES
+        # Add .h and .cpp files from src/utils/, src/persistence/,
+        # src/services/, src/models/, src/app/, and src/ui/ as milestones progress.
+)
+
+if(STE_CORE_SOURCES)
+    add_library(ste_core STATIC ${STE_CORE_SOURCES})
+    target_link_libraries(ste_core PUBLIC ste_deps)
+endif()
+
+# ------------------------------------------------------------------------------
+# Main executable
+# ------------------------------------------------------------------------------
+set(STE_APP_SOURCES
+        src/main.cpp
+)
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/resources.qrc")
+    list(APPEND STE_APP_SOURCES resources/resources.qrc)
+endif()
+
+add_executable(simple-text-editor ${STE_APP_SOURCES})
+
+if(TARGET ste_core)
+    target_link_libraries(simple-text-editor PRIVATE ste_core)
+else()
+    target_link_libraries(simple-text-editor PRIVATE ste_deps)
+endif()
+
+# ------------------------------------------------------------------------------
+# Release optimizations (LTO) and Portable Mode ($ORIGIN/lib)
+# ------------------------------------------------------------------------------
+if(STE_ENABLE_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT STE_IPO_SUPPORTED OUTPUT STE_IPO_ERROR)
+    if(STE_IPO_SUPPORTED)
+        set_property(TARGET simple-text-editor PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+        if(TARGET ste_core)
+            set_property(TARGET ste_core PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+        endif()
+    else()
+        message(WARNING "LTO/IPO is not supported by the current compiler: ${STE_IPO_ERROR}")
+    endif()
+endif()
+
+if(STE_PORTABLE_BUILD)
+    set_target_properties(simple-text-editor PROPERTIES
+            BUILD_RPATH "$ORIGIN/lib"
+            INSTALL_RPATH "$ORIGIN/lib"
+            INSTALL_RPATH_USE_LINK_PATH FALSE
+    )
+endif()
+
+# ------------------------------------------------------------------------------
+# Unit tests (CTest)
+# ------------------------------------------------------------------------------
+if(STE_BUILD_TESTS)
+    enable_testing()
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
+        add_subdirectory(tests)
+    endif()
+endif()

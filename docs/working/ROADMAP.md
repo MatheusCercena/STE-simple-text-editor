@@ -1,0 +1,44 @@
+# ROADMAP — Milestones and Vertical Slices
+
+> **Rule:** Each subtask should touch at most 1–3 files, keep the project compiling (`cmake --build`) and passing tests (`ctest`), and end in a clean commit followed by `/clear`.
+
+---
+
+## M0 — Walking Skeleton & Infrastructure (`v0.0.1-setup`)
+- [ ] **M0.1:** Configure `CMakeLists.txt`, `CMakePresets.json` (`debug`, `release`, `portable`), `.gitignore`, `.clang-format.yaml`, `.clang-tidy.yaml`, and `.editorconfig`.
+- [ ] **M0.2:** Create base headers (`.h`) in `src/utils/`, `src/persistence/`, `src/services/`, `src/models/`, and `src/ui/` per the contracts in `ARCHITECTURE.md`.
+- [ ] **M0.3:** Create `src/main.cpp` with a pure-black `MainWindow` (`#000000`) linking Qt 6 Widgets + SQLCipher + OpenSSL + `libwebp` + `libhunspell`.
+- [ ] **M0.4:** Configure `tests/` with 1 minimal test running via `ctest` and create tag `v0.0.1-setup`.
+
+## M1 — Encrypted Persistence & Hierarchical Tree (`v0.1.0-alpha.1`)
+- [ ] **M1.1:** Implement `SecureBuffer` (`OPENSSL_cleanse` + best-effort `mlock`) and `SingleInstanceLock` (`QLockFile`) with unit tests.
+- [ ] **M1.2:** Implement `SqliteConnection` (RAII SQLCipher, mandatory PRAGMAs, `rekey`, `quick_check`, `releaseMemory`) with tests.
+- [ ] **M1.3:** Implement `DatabaseRepository` (schema v1, node CRUD, FTS5, trash with retention and purge) with tests.
+- [ ] **M1.4:** Implement `DatabaseWorker` (`QThread` Producer-Consumer) and `PasswordDialog` (create/open vault).
+- [ ] **M1.5:** Implement `NodeTreeModel` (`QAbstractItemModel`, lazy metadata loading, cycle protection) + `QTreeView` in the sidebar.
+- [ ] **M1.6:** Implement node context menu (FR-11), Drag-and-Drop, expand/collapse all, and Trash dialog (FR-12).
+
+## M2 — Text Editor, Layout & Auto-Save (`v0.2.0-alpha.1`)
+- [ ] **M2.1:** Implement 3-element layout (FR-08), responsive splitter (FR-06), `#000000` theme (FR-04), and single toolbar with hamburger menu and pin button (FR-01, FR-02, FR-05).
+- [ ] **M2.2:** Implement `NoteEditor` + `NoteDocument` (1.25x line spacing, bundled fonts FR-14, zoom 50–200%, page-scoped Undo/Redo).
+- [ ] **M2.3:** Wire essential formatting actions on the toolbar (FR-13) and safe plain-text paste + optional HTML sanitizer (FR-15, NFR-18).
+- [ ] **M2.4:** Implement `NoteCache` (LRU 10 pages / 15 MB), dirty tracking (`isDirty`), 1-minute auto-save, status indicator (FR-07), and light hibernation on minimize (NFR-17).
+- [ ] **M2.5:** Implement `HeadingIndex` (300 ms debounce, lower half of the sidebar, FR-17) and curated special-character picker (FR-16).
+
+## M3 — WebP Image Pipeline & Lazy Loading (`v0.3.0-alpha.1`)
+- [ ] **M3.1:** Implement `ImagePipeline` (`libwebp` C API, max 1280px downscale, `use_sharp_yuv = 1`, adaptive heuristic + white background on dark transparency) with tests.
+- [ ] **M3.2:** Implement asynchronous insertion (`QtConcurrent::run` + SHA-256 + deduplication NFR-13) via Ctrl+V, Drag-and-Drop, and context menu.
+- [ ] **M3.3:** Implement viewport-based lazy loading (`QScrollBar::valueChanged`), exact placeholders in `loadResource()`, and `QCache<ImageId, QImage>` (30–50 MB).
+- [ ] **M3.4:** Implement interactive handle-based resizing in `NoteEditor`, modal crop/aspect-ratio dialog (`QPainter`), and zoom viewer window (FR-22).
+
+## M4 — FTS5 Search, Spell Check, Backups & Export (`v0.4.0-alpha.1`)
+- [ ] **M4.1:** Implement integrated toolbar search (150–200 ms debounce, current node vs. all nodes via FTS5, next/previous buttons, FR-20).
+- [ ] **M4.2:** Implement `SpellChecker` (`libhunspell` via on-demand `QSyntaxHighlighter` + toolbar toggle button, FR-19).
+- [ ] **M4.3:** Implement `BackupService` (Online Backup API, up to 2 rotated copies, `.tmp` + atomic `rename()`, FR-26/NFR-19).
+- [ ] **M4.4:** Implement `PdfExporter` (white background / dark text conversion, FR-27) and `DatabaseExporter` (WAL checkpoint + export, FR-28).
+- [ ] **M4.5:** Implement Settings dialog (strict <= 4 clicks limit, FR-03), Change Password, and Lock Session.
+
+## M5 — Portable Mode, Packaging & Profiling (`v1.0.0`)
+- [ ] **M5.1:** Implement `AppPaths` (`portable.flag`, local INI vs. XDG) and portable packaging (`scripts/` + `$ORIGIN/lib` RPATH, FR-29).
+- [ ] **M5.2:** Run profiling (ASan/UBSan, Heaptrack, `perf`, `strace`, `radeontop`) and microbenchmarks (10,000+ nodes, FTS5, WebP, NFR-22).
+- [ ] **M5.3:** Final requirements review, `README.md` documentation, and tag `v1.0.0`.
