@@ -1,13 +1,17 @@
 #pragma once
 
+#include "app/SessionController.h"
 #include "ui/NoteEditor.h"
 
 #include <QColor>
+#include <QDateTime>
+#include <QString>
 #include <QToolBar>
 #include <Qt>
 
 class QAction;
 class QComboBox;
+class QLabel;
 class QMenu;
 class QToolButton;
 class QWidget;
@@ -75,10 +79,16 @@ public:
     QToolButton* zoomResetButton() const noexcept;
     QToolButton* zoomInButton() const noexcept;
 
+    // FR-07: Discreet save status indicator.
+    QLabel* saveStatusLabel() const noexcept;
+
     bool isPinned() const noexcept;
     void setPinned(bool pinned);
     void setZoomPercent(int percent);
     void syncFormatState(const EditorFormatState& state);
+    void setSaveStatus(ste::SessionController::SaveState state,
+                       const QDateTime& timestamp = QDateTime{},
+                       const QString& errorMessage = QString{});
 
 signals:
     void newFileRequested();
@@ -177,6 +187,8 @@ private:
     QToolButton* m_zoomOutButton = nullptr;
     QToolButton* m_zoomResetButton = nullptr;
     QToolButton* m_zoomInButton = nullptr;
+
+    QLabel* m_saveStatusLabel = nullptr;
 };
 
 } // namespace ste

@@ -1,5 +1,6 @@
 #include "ui/MainWindow.h"
 
+#include "app/SessionController.h"
 #include "models/NodeTreeModel.h"
 #include "persistence/DatabaseWorker.h"
 #include "ui/MainToolbar.h"
@@ -12,19 +13,26 @@
 #include <QColor>
 #include <QColorDialog>
 #include <QEvent>
+#include <QEventLoop>
 #include <QIcon>
+#include <QItemSelectionModel>
 #include <QMenu>
 #include <QPainter>
 #include <QPalette>
 #include <QPen>
 #include <QPixmap>
 #include <QResizeEvent>
+#include <QScopedValueRollback>
 #include <QShowEvent>
 #include <QSize>
 #include <QSplitter>
 #include <QString>
+#include <QTextDocument>
+#include <QTimer>
 #include <QToolButton>
+#include <QTreeView>
 #include <QWidget>
+#include <QWindowStateChangeEvent>
 
 #include <utility>
 
@@ -36,6 +44,7 @@ constexpr int kDefaultWindowHeight = 640;
 constexpr int kDefaultSidebarWidth = 260;
 constexpr int kRevealButtonSize = 24;
 constexpr int kRevealButtonMargin = 6;
+constexpr int kCloseFlushTimeoutMs = 2000;
 
 QIcon makeRevealToolbarIcon() {
     constexpr int kIconSize = 14;
@@ -136,12 +145,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             &MainWindow::duplicateNodeRequested);
     connect(m_sidebarWidget, &SidebarWidget::moveNodeRequested, this,
             &MainWindow::moveNodeRequested);
-    connect(m_sidebarWidget, &SidebarWidget::moveToTrashRequested, this,
-            &MainWindow::moveToTrashRequested);
-    connect(m_sidebarWidget, &SidebarWidget::deletePermanentlyRequested, this,
-            &MainWindow::deletePermanentlyRequested);
+    connect(m_sidebarWidget, &SidebarWidget::moveToTrashRequested, this, [this](NodeId id) {
+        handleNodeInvalidated(id);
+        emit moveToTrashRequested(id);
+    });
+    connect(m_sidebarWidget, &SidebarWidget::deletePermanentlyRequested, this, [this](NodeId id) {
+        handleNodeInvalidated(id);
+        emit deletePermanentlyRequested(id);
+    });
 
     m_noteEditor = new NoteEditor(m_splitter);
+    m_sessionController = new SessionController(nullptr, this);
 
     m_splitter->addWidget(m_sidebarWidget);
     m_splitter->addWidget(m_noteEditor);
@@ -165,6 +179,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     updateRevealButtonGeometry();
 
     wireToolbarToEditor();
+    wireSessionController();
     m_mainToolbar->syncFormatState(m_noteEditor->currentFormatState());
 }
 
@@ -194,6 +209,10 @@ QTreeView* MainWindow::sidebarTreeView() const noexcept {
 
 NoteEditor* MainWindow::noteEditor() const noexcept {
     return m_noteEditor;
+}
+
+SessionController* MainWindow::sessionController() const noexcept {
+    return m_sessionController;
 }
 
 QAction* MainWindow::openTrashAction() const noexcept {
@@ -228,10 +247,18 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
         return;
     }
 
+    const bool hadWorker = (m_databaseWorker != nullptr);
     for (const QMetaObject::Connection& conn : m_workerConnections) {
         QObject::disconnect(conn);
     }
     m_workerConnections.clear();
+
+    if (m_sessionController != nullptr) {
+        m_sessionController->clearSession();
+    }
+    if (hadWorker) {
+        clearEditorContent();
+    }
 
     m_databaseWorker = worker;
     if (worker == nullptr) {
@@ -312,6 +339,25 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
     m_workerConnections.push_back(connect(worker, &DatabaseWorker::operationFailed, this,
                                           &MainWindow::handleWorkerOperationFailed,
                                           Qt::QueuedConnection));
+
+    if (m_sessionController != nullptr) {
+        m_workerConnections.push_back(
+            connect(m_sessionController, &SessionController::requestFetchNodeContent, worker,
+                    &DatabaseWorker::fetchNodeContent, Qt::QueuedConnection));
+        m_workerConnections.push_back(
+            connect(m_sessionController, &SessionController::requestSaveNodeContent, worker,
+                    &DatabaseWorker::saveNodeContent, Qt::QueuedConnection));
+        m_workerConnections.push_back(
+            connect(m_sessionController, &SessionController::requestReleaseMemory, worker,
+                    &DatabaseWorker::releaseMemory, Qt::QueuedConnection));
+        m_workerConnections.push_back(
+            connect(worker, &DatabaseWorker::nodeContentLoaded, m_sessionController,
+                    &SessionController::onNodeContentLoaded, Qt::QueuedConnection));
+        m_workerConnections.push_back(connect(worker, &DatabaseWorker::nodeSaved,
+                                              m_sessionController, &SessionController::onNodeSaved,
+                                              Qt::QueuedConnection));
+        m_sessionController->startSession();
+    }
 }
 
 void MainWindow::setConfirmationCallback(ConfirmationCallback callback) {
@@ -352,6 +398,7 @@ void MainWindow::openTrashDialog() {
                 target, [target, id]() { target->restoreFromTrash(id); }, Qt::QueuedConnection);
         });
         connect(m_trashDialog, &TrashDialog::deletePermanentlyRequested, this, [this](NodeId id) {
+            handleNodeInvalidated(id);
             if (!m_databaseWorker) {
                 return;
             }
@@ -380,9 +427,40 @@ void MainWindow::openTrashDialog() {
 
 void MainWindow::changeEvent(QEvent* event) {
     QMainWindow::changeEvent(event);
+    if (event == nullptr || event->type() != QEvent::WindowStateChange ||
+        m_sessionController == nullptr) {
+        return;
+    }
+
+    const auto* stateEvent = static_cast<QWindowStateChangeEvent*>(event);
+    if (windowState().testFlag(Qt::WindowMinimized)) {
+        m_sessionController->handleMinimized();
+    } else if (stateEvent->oldState().testFlag(Qt::WindowMinimized) ||
+               m_sessionController->isMinimized()) {
+        m_sessionController->handleRestored();
+    }
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (m_sessionController != nullptr) {
+        m_sessionController->flushNow();
+        if (m_sessionController->isSaveInFlight() && m_databaseWorker != nullptr) {
+            QEventLoop loop;
+            QTimer timeoutTimer;
+            timeoutTimer.setSingleShot(true);
+            const QMetaObject::Connection savedConn =
+                connect(m_sessionController, &SessionController::nodeSaveCompleted, &loop,
+                        &QEventLoop::quit);
+            const QMetaObject::Connection timerConn =
+                connect(&timeoutTimer, &QTimer::timeout, &loop, &QEventLoop::quit);
+            timeoutTimer.start(kCloseFlushTimeoutMs);
+            if (m_sessionController->isSaveInFlight()) {
+                loop.exec(QEventLoop::ExcludeUserInputEvents);
+            }
+            QObject::disconnect(savedConn);
+            QObject::disconnect(timerConn);
+        }
+    }
     QMainWindow::closeEvent(event);
 }
 
@@ -475,6 +553,108 @@ void MainWindow::wireToolbarToEditor() {
             &MainToolbar::setZoomPercent);
     connect(m_noteEditor, &NoteEditor::formatStateChanged, m_mainToolbar,
             &MainToolbar::syncFormatState);
+}
+
+void MainWindow::wireSessionController() {
+    if (m_sessionController == nullptr) {
+        return;
+    }
+
+    m_sessionController->setSnapshotProvider([this]() -> DocumentSnapshot {
+        DocumentSnapshot snapshot;
+        if (m_noteEditor != nullptr && m_noteEditor->document() != nullptr) {
+            snapshot.html = m_noteEditor->toHtml();
+            snapshot.plainText = m_noteEditor->toPlainText();
+        }
+        return snapshot;
+    });
+
+    connect(m_sessionController, &SessionController::statusChanged, m_mainToolbar,
+            &MainToolbar::setSaveStatus);
+    connect(m_sessionController, &SessionController::noteContentReady, this,
+            &MainWindow::applyNoteContent);
+    connect(m_sessionController, &SessionController::noteLoadFailed, this,
+            [this](NodeId, const QString& error) {
+                emit databaseErrorOccurred(QStringLiteral("loadNodeContent"), error);
+            });
+    connect(m_sessionController, &SessionController::saveFailed, this,
+            [this](NodeId, const QString& error) {
+                emit databaseErrorOccurred(QStringLiteral("saveNodeContent"), error);
+            });
+    connect(m_sessionController, &SessionController::nodeSaveCompleted, this,
+            [this](NodeId id, bool ok, const QString&) {
+                if (ok && m_sessionController != nullptr && !m_sessionController->isDirty() &&
+                    m_sessionController->activeNodeId() == id && m_noteEditor != nullptr &&
+                    m_noteEditor->document() != nullptr) {
+                    m_noteEditor->document()->setModified(false);
+                }
+            });
+
+    if (m_noteEditor != nullptr && m_noteEditor->document() != nullptr) {
+        connect(m_noteEditor->document(), &QTextDocument::contentsChanged, this, [this]() {
+            if (!m_loadingNoteContent && m_sessionController != nullptr &&
+                m_sessionController->activeNodeId().has_value()) {
+                m_sessionController->markDirty();
+            }
+        });
+    }
+
+    if (QTreeView* treeView = m_sidebarWidget->treeView();
+        treeView != nullptr && treeView->selectionModel() != nullptr) {
+        connect(treeView->selectionModel(), &QItemSelectionModel::currentChanged, this,
+                [this](const QModelIndex& current, const QModelIndex&) {
+                    if (!current.isValid() || m_sessionController == nullptr) {
+                        return;
+                    }
+                    NodeTreeModel* model = nodeTreeModel();
+                    if (model == nullptr) {
+                        return;
+                    }
+                    const NodeId id = model->nodeIdForIndex(current);
+                    if (id > 0) {
+                        m_sessionController->selectNode(id);
+                    }
+                });
+    }
+}
+
+void MainWindow::applyNoteContent(NodeId id, const NodeContent& content) {
+    Q_UNUSED(id);
+    if (m_noteEditor == nullptr || m_noteEditor->document() == nullptr) {
+        return;
+    }
+
+    {
+        const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
+        m_noteEditor->setHtml(content.html);
+        m_noteEditor->document()->setModified(false);
+    }
+
+    m_noteEditor->triggerVisibleImagesLoad();
+    if (m_mainToolbar != nullptr) {
+        m_mainToolbar->syncFormatState(m_noteEditor->currentFormatState());
+    }
+}
+
+void MainWindow::clearEditorContent() {
+    if (m_noteEditor == nullptr || m_noteEditor->document() == nullptr) {
+        return;
+    }
+
+    const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
+    m_noteEditor->clear();
+    m_noteEditor->document()->setModified(false);
+}
+
+void MainWindow::handleNodeInvalidated(NodeId id) {
+    if (m_sessionController == nullptr) {
+        return;
+    }
+    const bool wasActive = (m_sessionController->activeNodeId() == id);
+    m_sessionController->invalidateNode(id);
+    if (wasActive && !m_sessionController->activeNodeId().has_value()) {
+        clearEditorContent();
+    }
 }
 
 void MainWindow::handleWorkerOperationFailed(const QString& operation, const QString& error) {

@@ -197,6 +197,20 @@ target_link_libraries(test_session_controller PRIVATE
 )
 
 add_test(NAME test_session_controller COMMAND test_session_controller)
+
+add_executable(test_session_wiring
+        test_session_wiring.cpp
+)
+
+target_link_libraries(test_session_wiring PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_session_wiring COMMAND test_session_wiring)
+set_tests_properties(test_session_wiring PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
 set_tests_properties(test_session_controller PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )

@@ -8,6 +8,7 @@
 #include <QComboBox>
 #include <QFont>
 #include <QIcon>
+#include <QLabel>
 #include <QMenu>
 #include <QPainter>
 #include <QPalette>
@@ -416,13 +417,23 @@ MainToolbar::MainToolbar(QWidget* parent) : QToolBar(QStringLiteral("Main Toolba
     addSeparator();
     buildZoomSection();
 
-    // Expanding spacer keeps the pin/unpin button aligned to the right edge when space allows
-    // while shrinking cleanly to zero before native QToolBar overflow activates (FR-06).
+    // Expanding spacer keeps the save status indicator and pin/unpin button aligned to the
+    // right edge when space allows while shrinking cleanly to zero before native QToolBar
+    // overflow activates (FR-06, FR-07).
     auto* spacer = new QWidget(this);
     spacer->setObjectName(QStringLiteral("toolbarSpacer"));
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     spacer->setMinimumWidth(0);
     addWidget(spacer);
+
+    // Discreet save status indicator (FR-07).
+    m_saveStatusLabel = new QLabel(this);
+    m_saveStatusLabel->setObjectName(QStringLiteral("saveStatusLabel"));
+    m_saveStatusLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_saveStatusLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    m_saveStatusLabel->setAccessibleName(QStringLiteral("Save status"));
+    setSaveStatus(SessionController::SaveState::Clean);
+    addWidget(m_saveStatusLabel);
 
     // Pin/unpin toggle button (FR-05).
     m_pinButton = makeIconButton(this, QStringLiteral("pinButton"), makePinIcon(),
@@ -845,6 +856,10 @@ QToolButton* MainToolbar::zoomInButton() const noexcept {
     return m_zoomInButton;
 }
 
+QLabel* MainToolbar::saveStatusLabel() const noexcept {
+    return m_saveStatusLabel;
+}
+
 bool MainToolbar::isPinned() const noexcept {
     return m_pinButton != nullptr && m_pinButton->isChecked();
 }
@@ -952,6 +967,72 @@ void MainToolbar::syncFormatState(const EditorFormatState& state) {
     m_decreaseIndentButton->setEnabled(state.indent > 0);
 
     setZoomPercent(state.zoomPercent);
+}
+
+void MainToolbar::setSaveStatus(SessionController::SaveState state, const QDateTime& timestamp,
+                                const QString& errorMessage) {
+    if (m_saveStatusLabel == nullptr) {
+        return;
+    }
+
+    QString text;
+    QString toolTip;
+    QString accessibleName;
+    QString colorHex = QStringLiteral("#666666");
+    QString padding = QStringLiteral("0px");
+
+    switch (state) {
+    case SessionController::SaveState::Clean:
+        accessibleName = QStringLiteral("Save status: clean");
+        break;
+    case SessionController::SaveState::Dirty:
+        text = QStringLiteral("Unsaved");
+        toolTip = QStringLiteral("Pending changes");
+        accessibleName = QStringLiteral("Save status: unsaved changes");
+        colorHex = QStringLiteral("#D4A72C");
+        padding = QStringLiteral("0px 6px");
+        break;
+    case SessionController::SaveState::Saving:
+        text = QStringLiteral("Saving...");
+        toolTip = QStringLiteral("Saving changes...");
+        accessibleName = QStringLiteral("Save status: saving");
+        colorHex = QStringLiteral("#AAAAAA");
+        padding = QStringLiteral("0px 6px");
+        break;
+    case SessionController::SaveState::Saved:
+        if (timestamp.isValid()) {
+            const QString timeStr = timestamp.toLocalTime().toString(QStringLiteral("HH:mm:ss"));
+            text = QStringLiteral("Saved %1").arg(timeStr);
+            toolTip = QStringLiteral("Last saved at %1").arg(timeStr);
+        } else {
+            text = QStringLiteral("Saved");
+            toolTip = QStringLiteral("All changes saved");
+        }
+        accessibleName = QStringLiteral("Save status: saved");
+        colorHex = QStringLiteral("#7A7A7A");
+        padding = QStringLiteral("0px 6px");
+        break;
+    case SessionController::SaveState::Error:
+        text = QStringLiteral("Save error");
+        toolTip = errorMessage.isEmpty() ? QStringLiteral("Failed to save changes")
+                                         : QStringLiteral("Save error: %1").arg(errorMessage);
+        accessibleName = QStringLiteral("Save status: error");
+        colorHex = QStringLiteral("#E05252");
+        padding = QStringLiteral("0px 6px");
+        break;
+    }
+
+    m_saveStatusLabel->setText(text);
+    m_saveStatusLabel->setToolTip(toolTip);
+    m_saveStatusLabel->setAccessibleName(accessibleName);
+    m_saveStatusLabel->setStyleSheet(QStringLiteral("QLabel#saveStatusLabel {"
+                                                    "  color: %1;"
+                                                    "  background: transparent;"
+                                                    "  border: none;"
+                                                    "  font-size: 10px;"
+                                                    "  padding: %2;"
+                                                    "}")
+                                         .arg(colorHex, padding));
 }
 
 void MainToolbar::updatePinButtonVisuals(bool pinned) {

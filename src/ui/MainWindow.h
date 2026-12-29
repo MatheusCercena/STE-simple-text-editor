@@ -31,6 +31,7 @@ class DatabaseWorker;
 class MainToolbar;
 class NodeTreeModel;
 class NoteEditor;
+class SessionController;
 class SidebarWidget;
 class TrashDialog;
 
@@ -52,6 +53,7 @@ public:
     NodeTreeModel* nodeTreeModel() const noexcept;
     QTreeView* sidebarTreeView() const noexcept;
     NoteEditor* noteEditor() const noexcept;
+    SessionController* sessionController() const noexcept;
     QAction* openTrashAction() const noexcept;
     TrashDialog* trashDialog() const noexcept;
     bool isToolbarPinned() const noexcept;
@@ -87,6 +89,10 @@ protected:
 private:
     QColor pickColor(const QColor& initialColor, const QString& title);
     void wireToolbarToEditor();
+    void wireSessionController();
+    void applyNoteContent(NodeId id, const NodeContent& content);
+    void clearEditorContent();
+    void handleNodeInvalidated(NodeId id);
     void updateRevealButtonGeometry();
     void handleWorkerOperationFailed(const QString& operation, const QString& error);
 
@@ -96,10 +102,12 @@ private:
     SidebarWidget* m_sidebarWidget = nullptr;
     NoteEditor* m_noteEditor = nullptr;
     TrashDialog* m_trashDialog = nullptr;
+    SessionController* m_sessionController = nullptr;
     QPointer<DatabaseWorker> m_databaseWorker;
     std::vector<QMetaObject::Connection> m_workerConnections;
     ColorPickerCallback m_colorPickerCallback;
     bool m_toolbarPinned = true;
+    bool m_loadingNoteContent = false;
 };
 
 } // namespace ste
