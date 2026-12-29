@@ -35,6 +35,7 @@ constexpr int kMinimumSidebarWidth = 180;
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("Simple Text Editor"));
     resize(kDefaultWindowWidth, kDefaultWindowHeight);
+    setAnimated(false);
 
     // Fixed pure-black theme (#000000) with high-contrast foreground text (FR-04).
     QPalette darkPalette = palette();
@@ -96,6 +97,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_sidebarTreeView->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_sidebarTreeView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_sidebarTreeView->setUniformRowHeights(true);
+    m_sidebarTreeView->setAnimated(false);
     m_sidebarTreeView->setMinimumWidth(kMinimumSidebarWidth);
     m_sidebarTreeView->setPalette(darkPalette);
     m_sidebarTreeView->setDragEnabled(true);
@@ -422,9 +424,47 @@ bool MainWindow::confirmAction(const QString& title, const QString& message, boo
     return choice == QMessageBox::Yes;
 }
 
+std::vector<NodeId> MainWindow::collectExpandedNodeIds() const {
+    std::vector<NodeId> expanded;
+    std::vector<QModelIndex> stack;
+    stack.emplace_back();
+
+    while (!stack.empty()) {
+        const QModelIndex parentIdx = stack.back();
+        stack.pop_back();
+        const int rows = m_nodeTreeModel->rowCount(parentIdx);
+        for (int row = 0; row < rows; ++row) {
+            const QModelIndex childIdx = m_nodeTreeModel->index(row, 0, parentIdx);
+            if (!childIdx.isValid()) {
+                continue;
+            }
+            if (m_sidebarTreeView->isExpanded(childIdx)) {
+                const NodeId id = m_nodeTreeModel->nodeIdForIndex(childIdx);
+                if (id != 0) {
+                    expanded.push_back(id);
+                }
+            }
+            if (m_nodeTreeModel->rowCount(childIdx) > 0) {
+                stack.push_back(childIdx);
+            }
+        }
+    }
+
+    return expanded;
+}
+
 void MainWindow::applyTreeNodesUpdate(std::vector<NodeMeta> activeNodes,
                                       std::optional<NodeId> focusNodeId) {
+    const std::vector<NodeId> expandedNodeIds = collectExpandedNodeIds();
+
     m_nodeTreeModel->resetFromMetadata(std::move(activeNodes));
+
+    for (const NodeId id : expandedNodeIds) {
+        const QModelIndex idx = m_nodeTreeModel->indexForNodeId(id);
+        if (idx.isValid()) {
+            m_sidebarTreeView->expand(idx);
+        }
+    }
 
     if (!focusNodeId.has_value()) {
         return;

@@ -11,6 +11,7 @@
 #include <QMetaObject>
 #include <QTemporaryDir>
 #include <QThread>
+#include <Qt>
 
 #include <memory>
 #include <optional>
@@ -63,6 +64,14 @@ void seedDemoDatabase(const QString& dbPath) {
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
+
+    // Disable all Qt UI transition effects globally (NFR-04, ADR 0005).
+    QApplication::setEffectEnabled(Qt::UI_AnimateMenu, false);
+    QApplication::setEffectEnabled(Qt::UI_FadeMenu, false);
+    QApplication::setEffectEnabled(Qt::UI_AnimateCombo, false);
+    QApplication::setEffectEnabled(Qt::UI_AnimateTooltip, false);
+    QApplication::setEffectEnabled(Qt::UI_FadeTooltip, false);
+    QApplication::setEffectEnabled(Qt::UI_AnimateToolBox, false);
 
     QCommandLineParser parser;
     parser.setApplicationDescription(

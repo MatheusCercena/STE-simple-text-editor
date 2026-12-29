@@ -64,6 +64,7 @@ private slots:
     void contextMenuActionStatesAndSignals();
     void f2TriggersInlineRename();
     void deleteConfirmationsSingleAndDouble();
+    void preservesExpandedBranchesAcrossMutations();
     void endToEndWorkerPersistenceAndTrashRoundTrip();
 };
 
@@ -72,6 +73,7 @@ void TestSidebarTree::mountsSidebarTreeViewWithDarkTheme() {
 
     QCOMPARE(window.palette().color(QPalette::Window), QColor(Qt::black));
     QCOMPARE(window.palette().color(QPalette::Base), QColor(Qt::black));
+    QVERIFY(!window.isAnimated());
 
     auto* splitter = qobject_cast<QSplitter*>(window.centralWidget());
     QVERIFY(splitter != nullptr);
@@ -85,6 +87,7 @@ void TestSidebarTree::mountsSidebarTreeViewWithDarkTheme() {
     QCOMPARE(splitter->widget(0), treeView);
     QCOMPARE(treeView->model(), model);
     QVERIFY(treeView->isHeaderHidden());
+    QVERIFY(!treeView->isAnimated());
     QCOMPARE(treeView->selectionMode(), QAbstractItemView::SingleSelection);
     QVERIFY(treeView->dragEnabled());
     QVERIFY(treeView->acceptDrops());
@@ -343,6 +346,173 @@ void TestSidebarTree::deleteConfirmationsSingleAndDouble() {
     QCOMPARE(destructiveCalls, 2);
     QCOMPARE(permSpy.count(), 1);
     QCOMPARE(permSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{10});
+}
+
+void TestSidebarTree::preservesExpandedBranchesAcrossMutations() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString dbPath = tempDir.filePath(QStringLiteral("expand_state.db"));
+
+    QThread workerThread;
+    ste::DatabaseWorker worker;
+    worker.moveToThread(&workerThread);
+    workerThread.start();
+
+    ste::MainWindow window;
+    window.setConfirmationCallback([](const QString&, const QString&, bool) { return true; });
+    window.bindDatabaseWorker(&worker);
+
+    {
+        QSignalSpy openedSpy(&worker, &ste::DatabaseWorker::databaseOpened);
+        auto pass = makePassphrase("expandkey123");
+        QVERIFY(QMetaObject::invokeMethod(
+            &worker, "openDatabase", Qt::QueuedConnection, Q_ARG(QString, dbPath),
+            Q_ARG(std::shared_ptr<ste::SecureBuffer>, pass), Q_ARG(int, 30)));
+        QVERIFY(openedSpy.wait(5000));
+        QCOMPARE(openedSpy.at(0).at(0).toBool(), true);
+    }
+
+    QSignalSpy treeSpy(&worker, &ste::DatabaseWorker::treeNodesUpdated);
+    QSignalSpy trashSpy(&worker, &ste::DatabaseWorker::trashNodesLoaded);
+
+    auto createSeedNode = [&](std::optional<ste::NodeId> parentId, int sortOrder,
+                              const QString& title) -> ste::NodeId {
+        ste::NodeId createdId = 0;
+        const bool invoked =
+            QMetaObject::invokeMethod(&worker, "createNode", Qt::QueuedConnection,
+                                      Q_ARG(std::optional<ste::NodeId>, parentId),
+                                      Q_ARG(int, sortOrder), Q_ARG(QString, title));
+        if (!invoked || !treeSpy.wait(5000)) {
+            return 0;
+        }
+        createdId = *treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>();
+        treeSpy.clear();
+        return createdId;
+    };
+
+    const ste::NodeId workId = createSeedNode(std::nullopt, 0, QStringLiteral("Work"));
+    const ste::NodeId specsId = createSeedNode(workId, 0, QStringLiteral("Specs"));
+    const ste::NodeId archId = createSeedNode(specsId, 0, QStringLiteral("Architecture"));
+    const ste::NodeId meetingNotesId = createSeedNode(workId, 1, QStringLiteral("Meeting Notes"));
+    const ste::NodeId personalId = createSeedNode(std::nullopt, 1, QStringLiteral("Personal"));
+    const ste::NodeId journalId = createSeedNode(personalId, 0, QStringLiteral("Journal"));
+    const ste::NodeId archiveId = createSeedNode(std::nullopt, 2, QStringLiteral("Archive"));
+    const ste::NodeId oldNoteId = createSeedNode(archiveId, 0, QStringLiteral("Old Note"));
+    QVERIFY(workId != 0 && specsId != 0 && archId != 0 && meetingNotesId != 0);
+    QVERIFY(personalId != 0 && journalId != 0 && archiveId != 0 && oldNoteId != 0);
+
+    QTRY_VERIFY(window.nodeTreeModel()->indexForNodeId(oldNoteId).isValid());
+
+    QTreeView* treeView = window.sidebarTreeView();
+    ste::NodeTreeModel* model = window.nodeTreeModel();
+
+    // Expand Work, Specs, and Personal; keep Archive deliberately collapsed.
+    treeView->expand(model->indexForNodeId(workId));
+    treeView->expand(model->indexForNodeId(specsId));
+    treeView->expand(model->indexForNodeId(personalId));
+    treeView->collapse(model->indexForNodeId(archiveId));
+
+    auto verifyExpansionState = [&](bool expectMeetingNotesExpanded) {
+        QVERIFY(treeView->isExpanded(model->indexForNodeId(workId)));
+        QVERIFY(treeView->isExpanded(model->indexForNodeId(specsId)));
+        QVERIFY(treeView->isExpanded(model->indexForNodeId(personalId)));
+        QVERIFY(!treeView->isExpanded(model->indexForNodeId(archiveId)));
+        QCOMPARE(treeView->isExpanded(model->indexForNodeId(meetingNotesId)),
+                 expectMeetingNotesExpanded);
+    };
+
+    verifyExpansionState(false);
+
+    // 1. Add sibling to Meeting Notes -> Specs (above) and Personal (below) stay expanded.
+    ste::NodeId siblingId = 0;
+    {
+        emit window.addSiblingRequested(meetingNotesId);
+        QVERIFY(treeSpy.wait(5000));
+        siblingId = *treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>();
+        treeSpy.clear();
+        QTRY_COMPARE(model->rowCount(model->indexForNodeId(workId)), 3);
+        verifyExpansionState(false);
+        QCOMPARE(model->nodeIdForIndex(treeView->currentIndex()), siblingId);
+    }
+
+    // 2. Add child to Meeting Notes -> Meeting Notes expands, unaffected branches stay expanded.
+    ste::NodeId childId = 0;
+    {
+        emit window.addChildRequested(meetingNotesId);
+        QVERIFY(treeSpy.wait(5000));
+        childId = *treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>();
+        treeSpy.clear();
+        QTRY_COMPARE(model->rowCount(model->indexForNodeId(meetingNotesId)), 1);
+        verifyExpansionState(true);
+        QCOMPARE(model->nodeIdForIndex(treeView->currentIndex()), childId);
+    }
+
+    // 3. Rename Meeting Notes -> all expanded branches stay expanded.
+    {
+        emit window.renameNodeRequested(meetingNotesId, QStringLiteral("Weekly Sync"));
+        QVERIFY(treeSpy.wait(5000));
+        treeSpy.clear();
+        QTRY_COMPARE(model->titleForNodeId(meetingNotesId), QStringLiteral("Weekly Sync"));
+        verifyExpansionState(true);
+    }
+
+    // 4. Duplicate Meeting Notes -> all expanded branches stay expanded.
+    ste::NodeId dupId = 0;
+    {
+        emit window.duplicateNodeRequested(meetingNotesId);
+        QVERIFY(treeSpy.wait(5000));
+        dupId = *treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>();
+        treeSpy.clear();
+        QTRY_COMPARE(model->rowCount(model->indexForNodeId(workId)), 4);
+        verifyExpansionState(true);
+        QCOMPARE(model->nodeIdForIndex(treeView->currentIndex()), dupId);
+    }
+
+    // 5. Move sibling 1 level up to root -> all expanded branches stay expanded.
+    {
+        const auto target = model->moveLevelUpTarget(siblingId);
+        QVERIFY(target.has_value());
+        emit window.moveNodeRequested(siblingId, target->parentId, target->row);
+        QVERIFY(treeSpy.wait(5000));
+        treeSpy.clear();
+        QTRY_COMPARE(model->rowCount(), 4);
+        verifyExpansionState(true);
+    }
+
+    // 6. Move sibling node to trash -> all expanded branches stay expanded.
+    {
+        emit window.moveToTrashRequested(siblingId);
+        QVERIFY(trashSpy.wait(5000));
+        treeSpy.clear();
+        trashSpy.clear();
+        QTRY_COMPARE(model->rowCount(), 3);
+        verifyExpansionState(true);
+    }
+
+    // 7. Restore sibling node from TrashDialog -> all expanded branches stay expanded.
+    {
+        window.openTrashAction()->trigger();
+        QVERIFY(trashSpy.wait(5000));
+        ste::TrashDialog* trashDialog = window.trashDialog();
+        QVERIFY(trashDialog != nullptr);
+        QTRY_COMPARE(trashDialog->itemCount(), 1);
+        trashSpy.clear();
+
+        auto* trashList = trashDialog->findChild<QTreeWidget*>(QStringLiteral("trashListWidget"));
+        QVERIFY(trashList != nullptr);
+        trashList->setCurrentItem(trashList->topLevelItem(0));
+        trashDialog->findChild<QPushButton*>(QStringLiteral("restoreButton"))->click();
+        QVERIFY(trashSpy.wait(5000));
+        QTRY_COMPARE(model->rowCount(), 4);
+        verifyExpansionState(true);
+    }
+
+    window.bindDatabaseWorker(nullptr);
+    QVERIFY(QMetaObject::invokeMethod(&worker, "closeDatabase", Qt::BlockingQueuedConnection,
+                                      Q_ARG(bool, false), Q_ARG(int, 0),
+                                      Q_ARG(QString, QString{})));
+    workerThread.quit();
+    QVERIFY(workerThread.wait(5000));
 }
 
 void TestSidebarTree::endToEndWorkerPersistenceAndTrashRoundTrip() {

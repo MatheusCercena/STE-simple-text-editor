@@ -73,6 +73,7 @@ private slots:
 
 private:
     bool confirmAction(const QString& title, const QString& message, bool isDestructive);
+    std::vector<NodeId> collectExpandedNodeIds() const;
     void applyTreeNodesUpdate(std::vector<NodeMeta> activeNodes, std::optional<NodeId> focusNodeId);
     void handleWorkerOperationFailed(const QString& operation, const QString& error);
 
