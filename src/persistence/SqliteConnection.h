@@ -28,6 +28,12 @@ public:
     Result<bool> checkpointTruncate();
     void releaseMemory() noexcept; // sqlite3_db_release_memory
     sqlite3* raw() const noexcept;
+
+private:
+    Result<bool> execSimple(const char* sql);
+    Result<bool> runPragmaCheck(const char* pragmaSql, const char* checkName);
+
+    sqlite3* m_db = nullptr;
 };
 
 } // namespace ste

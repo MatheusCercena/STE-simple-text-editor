@@ -106,6 +106,8 @@ set(STE_CORE_SOURCES
         src/utils/SecureBuffer.cpp
         src/app/SingleInstanceLock.h
         src/app/SingleInstanceLock.cpp
+        src/persistence/SqliteConnection.h
+        src/persistence/SqliteConnection.cpp
 )
 
 if(STE_CORE_SOURCES)

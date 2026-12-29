@@ -30,3 +30,14 @@ target_link_libraries(test_single_instance_lock PRIVATE
 )
 
 add_test(NAME test_single_instance_lock COMMAND test_single_instance_lock)
+
+add_executable(test_sqlite_connection
+        test_sqlite_connection.cpp
+)
+
+target_link_libraries(test_sqlite_connection PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_sqlite_connection COMMAND test_sqlite_connection)
