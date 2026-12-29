@@ -2,6 +2,7 @@
 
 #include "utils/Types.h"
 
+#include <QColor>
 #include <QMainWindow>
 #include <QMetaObject>
 #include <QModelIndex>
@@ -40,6 +41,8 @@ class MainWindow : public QMainWindow {
 public:
     using ConfirmationCallback =
         std::function<bool(const QString& title, const QString& message, bool isDestructive)>;
+    using ColorPickerCallback =
+        std::function<QColor(const QColor& initialColor, const QString& title)>;
 
     explicit MainWindow(QWidget* parent = nullptr);
 
@@ -56,6 +59,7 @@ public:
 
     void bindDatabaseWorker(DatabaseWorker* worker);
     void setConfirmationCallback(ConfirmationCallback callback);
+    void setColorPickerCallback(ColorPickerCallback callback);
     std::unique_ptr<QMenu> createSidebarContextMenu(const QModelIndex& index);
 
 public slots:
@@ -87,6 +91,8 @@ private slots:
 
 private:
     bool confirmAction(const QString& title, const QString& message, bool isDestructive);
+    QColor pickColor(const QColor& initialColor, const QString& title);
+    void wireToolbarToEditor();
     void updateRevealButtonGeometry();
     std::vector<NodeId> collectExpandedNodeIds() const;
     void applyTreeNodesUpdate(std::vector<NodeMeta> activeNodes, std::optional<NodeId> focusNodeId);
@@ -105,6 +111,7 @@ private:
     QPointer<DatabaseWorker> m_databaseWorker;
     std::vector<QMetaObject::Connection> m_workerConnections;
     ConfirmationCallback m_confirmationCallback;
+    ColorPickerCallback m_colorPickerCallback;
     bool m_toolbarPinned = true;
 };
 

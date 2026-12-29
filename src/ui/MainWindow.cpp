@@ -10,6 +10,7 @@
 #include <QAction>
 #include <QCloseEvent>
 #include <QColor>
+#include <QColorDialog>
 #include <QEvent>
 #include <QIcon>
 #include <QKeySequence>
@@ -200,6 +201,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(m_toolbarRevealButton, &QToolButton::clicked, this,
             [this]() { setToolbarPinned(true); });
     updateRevealButtonGeometry();
+
+    wireToolbarToEditor();
+    m_mainToolbar->syncFormatState(m_noteEditor->currentFormatState());
 }
 
 MainToolbar* MainWindow::mainToolbar() const noexcept {
@@ -347,6 +351,10 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
 
 void MainWindow::setConfirmationCallback(ConfirmationCallback callback) {
     m_confirmationCallback = std::move(callback);
+}
+
+void MainWindow::setColorPickerCallback(ColorPickerCallback callback) {
+    m_colorPickerCallback = std::move(callback);
 }
 
 std::unique_ptr<QMenu> MainWindow::createSidebarContextMenu(const QModelIndex& index) {
@@ -550,6 +558,78 @@ bool MainWindow::confirmAction(const QString& title, const QString& message, boo
                       : QMessageBox::question(this, title, message,
                                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     return choice == QMessageBox::Yes;
+}
+
+QColor MainWindow::pickColor(const QColor& initialColor, const QString& title) {
+    if (m_colorPickerCallback) {
+        return m_colorPickerCallback(initialColor, title);
+    }
+    return QColorDialog::getColor(initialColor.isValid() ? initialColor : QColor(Qt::white), this,
+                                  title, QColorDialog::ShowAlphaChannel);
+}
+
+void MainWindow::wireToolbarToEditor() {
+    // Section 1: Basic actions.
+    connect(m_mainToolbar, &MainToolbar::cutRequested, m_noteEditor, &QTextEdit::cut);
+    connect(m_mainToolbar, &MainToolbar::copyRequested, m_noteEditor, &QTextEdit::copy);
+    connect(m_mainToolbar, &MainToolbar::pasteRequested, m_noteEditor, &QTextEdit::paste);
+    connect(m_mainToolbar, &MainToolbar::undoRequested, m_noteEditor, &QTextEdit::undo);
+    connect(m_mainToolbar, &MainToolbar::redoRequested, m_noteEditor, &QTextEdit::redo);
+
+    // Section 2: Typography.
+    connect(m_mainToolbar, &MainToolbar::fontCategorySelected, m_noteEditor,
+            &NoteEditor::applyFontCategory);
+    connect(m_mainToolbar, &MainToolbar::fontPointSizeSelected, m_noteEditor,
+            &NoteEditor::applyFontPointSize);
+    connect(m_mainToolbar, &MainToolbar::headingLevelSelected, m_noteEditor,
+            &NoteEditor::applyHeadingLevel);
+
+    // Section 3: Character style.
+    connect(m_mainToolbar, &MainToolbar::boldToggled, m_noteEditor, &NoteEditor::toggleBold);
+    connect(m_mainToolbar, &MainToolbar::italicToggled, m_noteEditor, &NoteEditor::toggleItalic);
+    connect(m_mainToolbar, &MainToolbar::underlineToggled, m_noteEditor,
+            &NoteEditor::toggleUnderline);
+    connect(m_mainToolbar, &MainToolbar::textColorPickerRequested, this, [this]() {
+        const QColor chosen =
+            pickColor(m_noteEditor->currentFormatState().textColor, QStringLiteral("Text Color"));
+        if (chosen.isValid()) {
+            m_noteEditor->setTextColorValue(chosen);
+        }
+    });
+    connect(m_mainToolbar, &MainToolbar::highlightColorPickerRequested, this, [this]() {
+        const QColor chosen = pickColor(m_noteEditor->currentFormatState().highlightColor,
+                                        QStringLiteral("Highlight Color"));
+        if (chosen.isValid()) {
+            m_noteEditor->setHighlightColorValue(chosen);
+        }
+    });
+    connect(m_mainToolbar, &MainToolbar::toggleCaseRequested, m_noteEditor,
+            &NoteEditor::toggleSelectionCase);
+
+    // Section 4: Paragraph.
+    connect(m_mainToolbar, &MainToolbar::alignmentSelected, m_noteEditor,
+            &NoteEditor::setParagraphAlignment);
+    connect(m_mainToolbar, &MainToolbar::decreaseIndentRequested, m_noteEditor,
+            &NoteEditor::decreaseIndent);
+    connect(m_mainToolbar, &MainToolbar::increaseIndentRequested, m_noteEditor,
+            &NoteEditor::increaseIndent);
+
+    // Section 5: Lists.
+    connect(m_mainToolbar, &MainToolbar::listStyleSelected, m_noteEditor,
+            &NoteEditor::setListStyle);
+    connect(m_mainToolbar, &MainToolbar::listToggleRequested, m_noteEditor,
+            &NoteEditor::toggleListStyle);
+
+    // Section 6: Text zoom.
+    connect(m_mainToolbar, &MainToolbar::zoomOutRequested, m_noteEditor, &NoteEditor::zoomOutStep);
+    connect(m_mainToolbar, &MainToolbar::zoomResetRequested, m_noteEditor, &NoteEditor::resetZoom);
+    connect(m_mainToolbar, &MainToolbar::zoomInRequested, m_noteEditor, &NoteEditor::zoomInStep);
+
+    // Editor -> Toolbar sync.
+    connect(m_noteEditor, &NoteEditor::zoomPercentChanged, m_mainToolbar,
+            &MainToolbar::setZoomPercent);
+    connect(m_noteEditor, &NoteEditor::formatStateChanged, m_mainToolbar,
+            &MainToolbar::syncFormatState);
 }
 
 std::vector<NodeId> MainWindow::collectExpandedNodeIds() const {

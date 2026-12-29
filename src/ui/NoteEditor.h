@@ -2,7 +2,9 @@
 
 #include "utils/FontRegistry.h"
 
+#include <QColor>
 #include <QTextEdit>
+#include <Qt>
 
 #include <functional>
 
@@ -11,10 +13,36 @@ class QMimeData;
 class QMouseEvent;
 class QPaintEvent;
 class QShortcut;
+class QTextCharFormat;
 
 namespace ste {
 
 class NoteDocument;
+
+enum class EditorListStyle {
+    None,
+    Bullet,
+    Arrow,
+    Numbered,
+};
+
+struct EditorFormatState {
+    FontCategory fontCategory = FontCategory::SansSerif;
+    int fontPointSize = kDefaultFontPointSize;
+    int headingLevel = 0; // 0 = Normal, 1 = H1, 2 = H2, 3 = H3.
+    bool bold = false;
+    bool italic = false;
+    bool underline = false;
+    QColor textColor = Qt::white;
+    QColor highlightColor; // Invalid when no highlight/background is applied.
+    Qt::Alignment alignment = Qt::AlignLeft;
+    int indent = 0;
+    EditorListStyle listStyle = EditorListStyle::None;
+    int zoomPercent = kDefaultZoomPercent;
+    bool canUndo = false;
+    bool canRedo = false;
+    bool hasSelection = false;
+};
 
 class NoteEditor : public QTextEdit {
     Q_OBJECT
@@ -30,6 +58,28 @@ public:
     void resetZoom();
 
     void setCuratedFontCategory(FontCategory category);
+
+    // Essential formatting APIs (FR-13).
+    void applyFontCategory(FontCategory category);
+    void applyFontPointSize(int pointSize);
+    void applyHeadingLevel(int level); // 0 = Normal, 1..3 = H1..H3.
+
+    void toggleBold();
+    void toggleItalic();
+    void toggleUnderline();
+    void setTextColorValue(const QColor& color);
+    void setHighlightColorValue(const QColor& color);
+    void toggleSelectionCase();
+
+    void setParagraphAlignment(Qt::Alignment alignment);
+    void increaseIndent();
+    void decreaseIndent();
+
+    void setListStyle(EditorListStyle style);
+    void toggleListStyle(EditorListStyle style);
+
+    EditorFormatState currentFormatState() const;
+
     void setPromptForRichPasteEnabled(bool enabled) noexcept;
     bool promptForRichPasteEnabled() const noexcept;
     // Optional confirmation callback invoked when promptForRichPasteEnabled() is true
@@ -40,6 +90,7 @@ public:
 
 signals:
     void zoomPercentChanged(int percent);
+    void formatStateChanged(const ste::EditorFormatState& state);
 
 protected:
     void insertFromMimeData(const QMimeData* source) override;
@@ -51,6 +102,10 @@ protected:
 
 private:
     void applyScaledFont();
+    void applyCharFormat(const QTextCharFormat& format);
+    void emitFormatStateChanged();
+    int logicalPointSizeForFormat(const QTextCharFormat& format) const;
+    FontCategory fontCategoryForFormat(const QTextCharFormat& format) const;
 
     NoteDocument* m_noteDocument = nullptr;
     QShortcut* m_redoShortcut = nullptr;

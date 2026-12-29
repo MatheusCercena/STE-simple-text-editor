@@ -158,3 +158,17 @@ add_test(NAME test_html_sanitizer COMMAND test_html_sanitizer)
 set_tests_properties(test_html_sanitizer PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_toolbar_formatting
+        test_toolbar_formatting.cpp
+)
+
+target_link_libraries(test_toolbar_formatting PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_toolbar_formatting COMMAND test_toolbar_formatting)
+set_tests_properties(test_toolbar_formatting PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
