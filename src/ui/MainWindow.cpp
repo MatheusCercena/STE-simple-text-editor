@@ -1,6 +1,8 @@
 #include "ui/MainWindow.h"
 
 #include "models/NodeTreeModel.h"
+#include "persistence/DatabaseWorker.h"
+#include "ui/TrashDialog.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -9,6 +11,7 @@
 #include <QEvent>
 #include <QKeySequence>
 #include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QPalette>
 #include <QPoint>
@@ -62,6 +65,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         "QTreeView#sidebarTreeView::item:hover {"
         "  background-color: #141414;"
         "}"
+        "QMenuBar { background-color: #000000; color: #FFFFFF; border-bottom: 1px solid #1F1F1F; }"
+        "QMenuBar::item { background-color: #000000; color: #FFFFFF; padding: 4px 8px; }"
+        "QMenuBar::item:selected { background-color: #222222; }"
         "QMenu {"
         "  background-color: #0D0D0D;"
         "  color: #FFFFFF;"
@@ -69,6 +75,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         "}"
         "QMenu::item:selected { background-color: #222222; }"
         "QMenu::item:disabled { color: #666666; }"));
+
+    QMenu* toolsMenu = menuBar()->addMenu(QStringLiteral("Tools"));
+    toolsMenu->setObjectName(QStringLiteral("toolsMenu"));
+    m_openTrashAction = toolsMenu->addAction(QStringLiteral("Open Trash..."));
+    m_openTrashAction->setObjectName(QStringLiteral("openTrashAction"));
+    connect(m_openTrashAction, &QAction::triggered, this, &MainWindow::openTrashDialog);
 
     m_splitter = new QSplitter(Qt::Horizontal, this);
     m_splitter->setObjectName(QStringLiteral("mainSplitter"));
@@ -124,6 +136,102 @@ NodeTreeModel* MainWindow::nodeTreeModel() const noexcept {
 
 QTreeView* MainWindow::sidebarTreeView() const noexcept {
     return m_sidebarTreeView;
+}
+
+QAction* MainWindow::openTrashAction() const noexcept {
+    return m_openTrashAction;
+}
+
+TrashDialog* MainWindow::trashDialog() const noexcept {
+    return m_trashDialog;
+}
+
+void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
+    if (m_databaseWorker == worker) {
+        return;
+    }
+
+    for (const QMetaObject::Connection& conn : m_workerConnections) {
+        QObject::disconnect(conn);
+    }
+    m_workerConnections.clear();
+
+    m_databaseWorker = worker;
+    if (worker == nullptr) {
+        return;
+    }
+
+    m_workerConnections.push_back(
+        connect(this, &MainWindow::addSiblingRequested, this, [this](NodeId referenceNodeId) {
+            if (!m_databaseWorker) {
+                return;
+            }
+            const QModelIndex refIdx = m_nodeTreeModel->indexForNodeId(referenceNodeId);
+            std::optional<NodeId> parentId;
+            int sortOrder = 0;
+            if (refIdx.isValid()) {
+                const QModelIndex parentIdx = m_nodeTreeModel->parent(refIdx);
+                if (parentIdx.isValid()) {
+                    parentId = m_nodeTreeModel->nodeIdForIndex(parentIdx);
+                }
+                sortOrder = refIdx.row() + 1;
+            } else {
+                sortOrder = m_nodeTreeModel->rowCount();
+            }
+
+            DatabaseWorker* target = m_databaseWorker.data();
+            const QString title = QStringLiteral("New Note");
+            QMetaObject::invokeMethod(
+                target,
+                [target, parentId, sortOrder, title]() {
+                    target->createNode(parentId, sortOrder, title);
+                },
+                Qt::QueuedConnection);
+        }));
+
+    m_workerConnections.push_back(
+        connect(this, &MainWindow::addChildRequested, this, [this](NodeId parentNodeId) {
+            if (!m_databaseWorker) {
+                return;
+            }
+            const QModelIndex parentIdx = m_nodeTreeModel->indexForNodeId(parentNodeId);
+            const int sortOrder = parentIdx.isValid() ? m_nodeTreeModel->rowCount(parentIdx) : 0;
+
+            DatabaseWorker* target = m_databaseWorker.data();
+            const QString title = QStringLiteral("New Note");
+            QMetaObject::invokeMethod(
+                target,
+                [target, parentNodeId, sortOrder, title]() {
+                    target->createNode(parentNodeId, sortOrder, title);
+                },
+                Qt::QueuedConnection);
+        }));
+
+    m_workerConnections.push_back(connect(this, &MainWindow::renameNodeRequested, worker,
+                                          &DatabaseWorker::renameNode, Qt::QueuedConnection));
+    m_workerConnections.push_back(connect(this, &MainWindow::duplicateNodeRequested, worker,
+                                          &DatabaseWorker::duplicateNode, Qt::QueuedConnection));
+    m_workerConnections.push_back(connect(this, &MainWindow::moveNodeRequested, worker,
+                                          &DatabaseWorker::moveNode, Qt::QueuedConnection));
+    m_workerConnections.push_back(connect(this, &MainWindow::moveToTrashRequested, worker,
+                                          &DatabaseWorker::moveToTrash, Qt::QueuedConnection));
+    m_workerConnections.push_back(connect(this, &MainWindow::deletePermanentlyRequested, worker,
+                                          &DatabaseWorker::deletePermanently,
+                                          Qt::QueuedConnection));
+
+    m_workerConnections.push_back(connect(worker, &DatabaseWorker::treeNodesUpdated, this,
+                                          &MainWindow::applyTreeNodesUpdate, Qt::QueuedConnection));
+    m_workerConnections.push_back(connect(
+        worker, &DatabaseWorker::trashNodesLoaded, this,
+        [this](std::vector<NodeMeta> trashNodes) {
+            if (m_trashDialog != nullptr) {
+                m_trashDialog->setTrashNodes(trashNodes);
+            }
+        },
+        Qt::QueuedConnection));
+    m_workerConnections.push_back(connect(worker, &DatabaseWorker::operationFailed, this,
+                                          &MainWindow::handleWorkerOperationFailed,
+                                          Qt::QueuedConnection));
 }
 
 void MainWindow::setConfirmationCallback(ConfirmationCallback callback) {
@@ -235,6 +343,44 @@ void MainWindow::collapseAllNodes() {
     m_sidebarTreeView->collapseAll();
 }
 
+void MainWindow::openTrashDialog() {
+    if (m_trashDialog == nullptr) {
+        m_trashDialog = new TrashDialog(this);
+        connect(m_trashDialog, &TrashDialog::restoreRequested, this, [this](NodeId id) {
+            if (!m_databaseWorker) {
+                return;
+            }
+            DatabaseWorker* target = m_databaseWorker.data();
+            QMetaObject::invokeMethod(
+                target, [target, id]() { target->restoreFromTrash(id); }, Qt::QueuedConnection);
+        });
+        connect(m_trashDialog, &TrashDialog::deletePermanentlyRequested, this, [this](NodeId id) {
+            if (!m_databaseWorker) {
+                return;
+            }
+            DatabaseWorker* target = m_databaseWorker.data();
+            QMetaObject::invokeMethod(
+                target, [target, id]() { target->deletePermanently(id); }, Qt::QueuedConnection);
+        });
+        connect(m_trashDialog, &TrashDialog::emptyTrashRequested, this, [this]() {
+            if (!m_databaseWorker) {
+                return;
+            }
+            DatabaseWorker* target = m_databaseWorker.data();
+            QMetaObject::invokeMethod(target, &DatabaseWorker::emptyTrash, Qt::QueuedConnection);
+        });
+    }
+
+    m_trashDialog->show();
+    m_trashDialog->raise();
+    m_trashDialog->activateWindow();
+
+    if (m_databaseWorker) {
+        QMetaObject::invokeMethod(m_databaseWorker.data(), &DatabaseWorker::fetchTrashNodes,
+                                  Qt::QueuedConnection);
+    }
+}
+
 void MainWindow::changeEvent(QEvent* event) {
     QMainWindow::changeEvent(event);
 }
@@ -274,6 +420,36 @@ bool MainWindow::confirmAction(const QString& title, const QString& message, boo
                       : QMessageBox::question(this, title, message,
                                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     return choice == QMessageBox::Yes;
+}
+
+void MainWindow::applyTreeNodesUpdate(std::vector<NodeMeta> activeNodes,
+                                      std::optional<NodeId> focusNodeId) {
+    m_nodeTreeModel->resetFromMetadata(std::move(activeNodes));
+
+    if (!focusNodeId.has_value()) {
+        return;
+    }
+
+    const QModelIndex targetIdx = m_nodeTreeModel->indexForNodeId(*focusNodeId);
+    if (!targetIdx.isValid()) {
+        return;
+    }
+
+    QModelIndex ancestor = m_nodeTreeModel->parent(targetIdx);
+    while (ancestor.isValid()) {
+        m_sidebarTreeView->expand(ancestor);
+        ancestor = m_nodeTreeModel->parent(ancestor);
+    }
+
+    m_sidebarTreeView->setCurrentIndex(targetIdx);
+    m_sidebarTreeView->scrollTo(targetIdx);
+}
+
+void MainWindow::handleWorkerOperationFailed(const QString& operation, const QString& error) {
+    if (m_trashDialog != nullptr && m_trashDialog->isVisible()) {
+        m_trashDialog->setErrorMessage(QStringLiteral("%1: %2").arg(operation, error));
+    }
+    emit databaseErrorOccurred(operation, error);
 }
 
 } // namespace ste

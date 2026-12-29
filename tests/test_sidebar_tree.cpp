@@ -1,22 +1,37 @@
 #include "models/NodeTreeModel.h"
+#include "persistence/DatabaseWorker.h"
 #include "ui/MainWindow.h"
+#include "ui/TrashDialog.h"
+#include "utils/SecureBuffer.h"
 
 #include <QAbstractItemView>
 #include <QAction>
 #include <QColor>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMetaObject>
 #include <QPalette>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QSplitter>
+#include <QTemporaryDir>
+#include <QThread>
 #include <QTreeView>
+#include <QTreeWidget>
 #include <QtTest>
 
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace {
+
+std::shared_ptr<ste::SecureBuffer> makePassphrase(std::string_view text) {
+    auto buf = std::make_shared<ste::SecureBuffer>(text.size());
+    buf->assign(text);
+    return buf;
+}
 
 ste::NodeMeta makeNode(ste::NodeId id, std::optional<ste::NodeId> parentId, int sortOrder,
                        const QString& title) {
@@ -49,6 +64,7 @@ private slots:
     void contextMenuActionStatesAndSignals();
     void f2TriggersInlineRename();
     void deleteConfirmationsSingleAndDouble();
+    void endToEndWorkerPersistenceAndTrashRoundTrip();
 };
 
 void TestSidebarTree::mountsSidebarTreeViewWithDarkTheme() {
@@ -327,6 +343,147 @@ void TestSidebarTree::deleteConfirmationsSingleAndDouble() {
     QCOMPARE(destructiveCalls, 2);
     QCOMPARE(permSpy.count(), 1);
     QCOMPARE(permSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{10});
+}
+
+void TestSidebarTree::endToEndWorkerPersistenceAndTrashRoundTrip() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString dbPath = tempDir.filePath(QStringLiteral("ui_roundtrip.db"));
+
+    QThread workerThread;
+    ste::DatabaseWorker worker;
+    worker.moveToThread(&workerThread);
+    workerThread.start();
+
+    ste::MainWindow window;
+    window.setConfirmationCallback([](const QString&, const QString&, bool) { return true; });
+    window.bindDatabaseWorker(&worker);
+
+    // Open DB on worker thread
+    {
+        QSignalSpy openedSpy(&worker, &ste::DatabaseWorker::databaseOpened);
+        auto pass = makePassphrase("uikey1234");
+        QVERIFY(QMetaObject::invokeMethod(
+            &worker, "openDatabase", Qt::QueuedConnection, Q_ARG(QString, dbPath),
+            Q_ARG(std::shared_ptr<ste::SecureBuffer>, pass), Q_ARG(int, 30)));
+        QVERIFY(openedSpy.wait(5000));
+        QCOMPARE(openedSpy.at(0).at(0).toBool(), true);
+    }
+
+    QSignalSpy treeSpy(&worker, &ste::DatabaseWorker::treeNodesUpdated);
+    QSignalSpy trashSpy(&worker, &ste::DatabaseWorker::trashNodesLoaded);
+
+    // Seed initial root node
+    ste::NodeId rootId = 0;
+    {
+        QVERIFY(QMetaObject::invokeMethod(&worker, "createNode", Qt::QueuedConnection,
+                                          Q_ARG(std::optional<ste::NodeId>, std::nullopt),
+                                          Q_ARG(int, 0), Q_ARG(QString, QStringLiteral("Inbox"))));
+        QVERIFY(treeSpy.wait(5000));
+        rootId = *treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>();
+        QTRY_COMPARE(window.nodeTreeModel()->rowCount(), 1);
+        QCOMPARE(window.nodeTreeModel()->nodeIdForIndex(window.sidebarTreeView()->currentIndex()),
+                 rootId);
+        treeSpy.clear();
+    }
+
+    // Add child via MainWindow signal -> refreshes model, expands parent, focuses child
+    ste::NodeId childId = 0;
+    {
+        emit window.addChildRequested(rootId);
+        QVERIFY(treeSpy.wait(5000));
+        childId = *treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>();
+        QTRY_COMPARE(
+            window.nodeTreeModel()->rowCount(window.nodeTreeModel()->indexForNodeId(rootId)), 1);
+        QCOMPARE(window.nodeTreeModel()->nodeIdForIndex(window.sidebarTreeView()->currentIndex()),
+                 childId);
+        QVERIFY(
+            window.sidebarTreeView()->isExpanded(window.nodeTreeModel()->indexForNodeId(rootId)));
+        treeSpy.clear();
+    }
+
+    // Rename child via MainWindow signal
+    {
+        emit window.renameNodeRequested(childId, QStringLiteral("Child Note"));
+        QVERIFY(treeSpy.wait(5000));
+        QTRY_COMPARE(window.nodeTreeModel()->titleForNodeId(childId), QStringLiteral("Child Note"));
+        treeSpy.clear();
+    }
+
+    // Duplicate child via MainWindow signal -> focuses duplicated node
+    ste::NodeId dupId = 0;
+    {
+        emit window.duplicateNodeRequested(childId);
+        QVERIFY(treeSpy.wait(5000));
+        dupId = *treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>();
+        QVERIFY(dupId != childId);
+        QTRY_COMPARE(
+            window.nodeTreeModel()->rowCount(window.nodeTreeModel()->indexForNodeId(rootId)), 2);
+        QCOMPARE(window.nodeTreeModel()->nodeIdForIndex(window.sidebarTreeView()->currentIndex()),
+                 dupId);
+        treeSpy.clear();
+    }
+
+    // Add sibling of childId
+    {
+        emit window.addSiblingRequested(childId);
+        QVERIFY(treeSpy.wait(5000));
+        QTRY_COMPARE(
+            window.nodeTreeModel()->rowCount(window.nodeTreeModel()->indexForNodeId(rootId)), 3);
+        treeSpy.clear();
+    }
+
+    // Move duplicated node to trash via MainWindow signal
+    {
+        emit window.moveToTrashRequested(dupId);
+        QVERIFY(trashSpy.wait(5000));
+        QTRY_COMPARE(
+            window.nodeTreeModel()->rowCount(window.nodeTreeModel()->indexForNodeId(rootId)), 2);
+        treeSpy.clear();
+        trashSpy.clear();
+    }
+
+    // Open TrashDialog via menu action -> fetches trash nodes
+    QVERIFY(window.openTrashAction() != nullptr);
+    window.openTrashAction()->trigger();
+    QVERIFY(trashSpy.wait(5000));
+    ste::TrashDialog* trashDialog = window.trashDialog();
+    QVERIFY(trashDialog != nullptr);
+    trashDialog->setConfirmationCallback([](const QString&, const QString&) { return true; });
+    QTRY_COMPARE(trashDialog->itemCount(), 1);
+    trashSpy.clear();
+
+    // Restore from TrashDialog -> node reappears in tree and trash is empty
+    auto* trashList = trashDialog->findChild<QTreeWidget*>(QStringLiteral("trashListWidget"));
+    QVERIFY(trashList != nullptr);
+    trashList->setCurrentItem(trashList->topLevelItem(0));
+    trashDialog->findChild<QPushButton*>(QStringLiteral("restoreButton"))->click();
+    QVERIFY(trashSpy.wait(5000));
+    QTRY_COMPARE(trashDialog->itemCount(), 0);
+    QTRY_COMPARE(window.nodeTreeModel()->rowCount(window.nodeTreeModel()->indexForNodeId(rootId)),
+                 3);
+    trashSpy.clear();
+
+    // Move childId to trash and empty trash via TrashDialog
+    emit window.moveToTrashRequested(childId);
+    QVERIFY(trashSpy.wait(5000));
+    QTRY_COMPARE(trashDialog->itemCount(), 1);
+    trashSpy.clear();
+
+    trashDialog->findChild<QPushButton*>(QStringLiteral("emptyTrashButton"))->click();
+    QVERIFY(trashSpy.wait(5000));
+    QTRY_COMPARE(trashDialog->itemCount(), 0);
+    QTRY_COMPARE(window.nodeTreeModel()->rowCount(window.nodeTreeModel()->indexForNodeId(rootId)),
+                 2);
+
+    // Unbind worker cleanly
+    window.bindDatabaseWorker(nullptr);
+
+    QVERIFY(QMetaObject::invokeMethod(&worker, "closeDatabase", Qt::BlockingQueuedConnection,
+                                      Q_ARG(bool, false), Q_ARG(int, 0),
+                                      Q_ARG(QString, QString{})));
+    workerThread.quit();
+    QVERIFY(workerThread.wait(5000));
 }
 
 QTEST_MAIN(TestSidebarTree)

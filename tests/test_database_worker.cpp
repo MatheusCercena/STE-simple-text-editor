@@ -32,6 +32,7 @@ private slots:
     void trashRetentionZeroOrNegativeDisablesAutoPurge();
     void wrongPassphraseEmitsErrorAndWipesBuffer();
     void saveFetchImagesSearchAndReleaseMemory();
+    void treeAndTrashMutationsRoundTrip();
     void operationsOnClosedDatabaseFailGracefully();
 };
 
@@ -297,6 +298,194 @@ void TestDatabaseWorker::saveFetchImagesSearchAndReleaseMemory() {
     QVERIFY(workerThread.wait(5000));
 }
 
+void TestDatabaseWorker::treeAndTrashMutationsRoundTrip() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString dbPath = tempDir.filePath(QStringLiteral("vault_tree.db"));
+
+    QThread workerThread;
+    ste::DatabaseWorker worker;
+    worker.moveToThread(&workerThread);
+    workerThread.start();
+
+    // Open DB
+    {
+        QSignalSpy openedSpy(&worker, &ste::DatabaseWorker::databaseOpened);
+        auto pass = makePassphrase("treekey99");
+        QVERIFY(QMetaObject::invokeMethod(
+            &worker, "openDatabase", Qt::QueuedConnection, Q_ARG(QString, dbPath),
+            Q_ARG(std::shared_ptr<ste::SecureBuffer>, pass), Q_ARG(int, 30)));
+        QVERIFY(openedSpy.wait(5000));
+        QCOMPARE(openedSpy.at(0).at(0).toBool(), true);
+    }
+
+    QSignalSpy treeSpy(&worker, &ste::DatabaseWorker::treeNodesUpdated);
+    QSignalSpy trashSpy(&worker, &ste::DatabaseWorker::trashNodesLoaded);
+    QSignalSpy errSpy(&worker, &ste::DatabaseWorker::operationFailed);
+
+    // Create root node
+    ste::NodeId rootId = 0;
+    {
+        QVERIFY(QMetaObject::invokeMethod(&worker, "createNode", Qt::QueuedConnection,
+                                          Q_ARG(std::optional<ste::NodeId>, std::nullopt),
+                                          Q_ARG(int, 0), Q_ARG(QString, QStringLiteral("Root"))));
+        QVERIFY(treeSpy.wait(5000));
+        const auto nodes = treeSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>();
+        const auto focusId = treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>();
+        QCOMPARE(nodes.size(), std::size_t{1});
+        QVERIFY(focusId.has_value());
+        rootId = *focusId;
+        treeSpy.clear();
+    }
+
+    // Create child node
+    ste::NodeId childId = 0;
+    {
+        QVERIFY(QMetaObject::invokeMethod(&worker, "createNode", Qt::QueuedConnection,
+                                          Q_ARG(std::optional<ste::NodeId>, rootId), Q_ARG(int, 0),
+                                          Q_ARG(QString, QStringLiteral("Child"))));
+        QVERIFY(treeSpy.wait(5000));
+        const auto nodes = treeSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>();
+        const auto focusId = treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>();
+        QCOMPARE(nodes.size(), std::size_t{2});
+        QVERIFY(focusId.has_value());
+        childId = *focusId;
+        treeSpy.clear();
+    }
+
+    // Rename child
+    {
+        QVERIFY(QMetaObject::invokeMethod(&worker, "renameNode", Qt::QueuedConnection,
+                                          Q_ARG(ste::NodeId, childId),
+                                          Q_ARG(QString, QStringLiteral("Child Renamed"))));
+        QVERIFY(treeSpy.wait(5000));
+        const auto nodes = treeSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>();
+        QVERIFY(!treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>().has_value());
+        bool foundRenamed = false;
+        for (const auto& n : nodes) {
+            if (n.id == childId && n.title == QStringLiteral("Child Renamed")) {
+                foundRenamed = true;
+            }
+        }
+        QVERIFY(foundRenamed);
+        treeSpy.clear();
+    }
+
+    // Move child to root
+    {
+        QVERIFY(QMetaObject::invokeMethod(
+            &worker, "moveNode", Qt::QueuedConnection, Q_ARG(ste::NodeId, childId),
+            Q_ARG(std::optional<ste::NodeId>, std::nullopt), Q_ARG(int, 1)));
+        QVERIFY(treeSpy.wait(5000));
+        const auto nodes = treeSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>();
+        bool movedToRoot = false;
+        for (const auto& n : nodes) {
+            if (n.id == childId && !n.parentId.has_value()) {
+                movedToRoot = true;
+            }
+        }
+        QVERIFY(movedToRoot);
+        treeSpy.clear();
+    }
+
+    // Duplicate root
+    ste::NodeId dupId = 0;
+    {
+        QVERIFY(QMetaObject::invokeMethod(&worker, "duplicateNode", Qt::QueuedConnection,
+                                          Q_ARG(ste::NodeId, rootId)));
+        QVERIFY(treeSpy.wait(5000));
+        const auto nodes = treeSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>();
+        const auto focusId = treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>();
+        QCOMPARE(nodes.size(), std::size_t{3});
+        QVERIFY(focusId.has_value());
+        dupId = *focusId;
+        treeSpy.clear();
+    }
+
+    // Move duplicate and child under it into trash (verify cascade emptyTrash later)
+    {
+        QVERIFY(QMetaObject::invokeMethod(&worker, "moveNode", Qt::QueuedConnection,
+                                          Q_ARG(ste::NodeId, childId),
+                                          Q_ARG(std::optional<ste::NodeId>, dupId), Q_ARG(int, 0)));
+        QVERIFY(treeSpy.wait(5000));
+        treeSpy.clear();
+
+        QVERIFY(QMetaObject::invokeMethod(&worker, "moveToTrash", Qt::QueuedConnection,
+                                          Q_ARG(ste::NodeId, dupId)));
+        QVERIFY(trashSpy.wait(5000));
+        QCOMPARE(treeSpy.count(), 1);
+        QCOMPARE(treeSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>().size(), std::size_t{1});
+        QCOMPARE(trashSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>().size(), std::size_t{2});
+        treeSpy.clear();
+        trashSpy.clear();
+    }
+
+    // Fetch trash nodes
+    {
+        QVERIFY(QMetaObject::invokeMethod(&worker, "fetchTrashNodes", Qt::QueuedConnection));
+        QVERIFY(trashSpy.wait(5000));
+        QCOMPARE(trashSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>().size(), std::size_t{2});
+        trashSpy.clear();
+    }
+
+    // Restore duplicate subtree
+    {
+        QVERIFY(QMetaObject::invokeMethod(&worker, "restoreFromTrash", Qt::QueuedConnection,
+                                          Q_ARG(ste::NodeId, dupId)));
+        QVERIFY(trashSpy.wait(5000));
+        QCOMPARE(treeSpy.count(), 1);
+        QCOMPARE(treeSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>().size(), std::size_t{3});
+        QCOMPARE(treeSpy.at(0).at(1).value<std::optional<ste::NodeId>>(),
+                 std::optional<ste::NodeId>{dupId});
+        QVERIFY(trashSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>().empty());
+        treeSpy.clear();
+        trashSpy.clear();
+    }
+
+    // Delete root permanently
+    {
+        QVERIFY(QMetaObject::invokeMethod(&worker, "deletePermanently", Qt::QueuedConnection,
+                                          Q_ARG(ste::NodeId, rootId)));
+        QVERIFY(trashSpy.wait(5000));
+        QCOMPARE(treeSpy.count(), 1);
+        QCOMPARE(treeSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>().size(), std::size_t{2});
+        treeSpy.clear();
+        trashSpy.clear();
+    }
+
+    // Move remaining subtree (dupId + childId) to trash and emptyTrash
+    {
+        QVERIFY(QMetaObject::invokeMethod(&worker, "moveToTrash", Qt::QueuedConnection,
+                                          Q_ARG(ste::NodeId, dupId)));
+        QVERIFY(trashSpy.wait(5000));
+        QCOMPARE(trashSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>().size(), std::size_t{2});
+        treeSpy.clear();
+        trashSpy.clear();
+
+        QVERIFY(QMetaObject::invokeMethod(&worker, "emptyTrash", Qt::QueuedConnection));
+        QVERIFY(trashSpy.wait(5000));
+        QVERIFY(trashSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>().empty());
+    }
+
+    QCOMPARE(errSpy.count(), 0);
+
+    // Invalid operation emits operationFailed
+    {
+        QVERIFY(QMetaObject::invokeMethod(&worker, "renameNode", Qt::QueuedConnection,
+                                          Q_ARG(ste::NodeId, 99999),
+                                          Q_ARG(QString, QStringLiteral("Ghost"))));
+        QVERIFY(errSpy.wait(5000));
+        QCOMPARE(errSpy.at(0).at(0).toString(), QStringLiteral("renameNode"));
+        QVERIFY(!errSpy.at(0).at(1).toString().isEmpty());
+    }
+
+    QVERIFY(QMetaObject::invokeMethod(&worker, "closeDatabase", Qt::BlockingQueuedConnection,
+                                      Q_ARG(bool, false), Q_ARG(int, 0),
+                                      Q_ARG(QString, QString{})));
+    workerThread.quit();
+    QVERIFY(workerThread.wait(5000));
+}
+
 void TestDatabaseWorker::operationsOnClosedDatabaseFailGracefully() {
     ste::DatabaseWorker worker;
 
@@ -305,12 +494,22 @@ void TestDatabaseWorker::operationsOnClosedDatabaseFailGracefully() {
     QSignalSpy imageSpy(&worker, &ste::DatabaseWorker::imageStored);
     QSignalSpy blobSpy(&worker, &ste::DatabaseWorker::imageBlobLoaded);
     QSignalSpy searchSpy(&worker, &ste::DatabaseWorker::searchResultsReady);
+    QSignalSpy errorSpy(&worker, &ste::DatabaseWorker::operationFailed);
 
     worker.fetchNodeContent(1);
     worker.saveNodeContent(1, QStringLiteral("<p>x</p>"), QStringLiteral("x"), {});
     worker.storeImageAsync(1, 1, ste::EncodedImage{}, true);
     worker.fetchImageBlob(1);
     worker.searchGlobal(QStringLiteral("test"));
+    worker.createNode(std::nullopt, 0, QStringLiteral("A"));
+    worker.renameNode(1, QStringLiteral("B"));
+    worker.moveNode(1, std::nullopt, 0);
+    worker.duplicateNode(1);
+    worker.moveToTrash(1);
+    worker.fetchTrashNodes();
+    worker.restoreFromTrash(1);
+    worker.deletePermanently(1);
+    worker.emptyTrash();
     worker.releaseMemory();
     worker.closeDatabase(false, 0, QString{});
 
@@ -330,6 +529,8 @@ void TestDatabaseWorker::operationsOnClosedDatabaseFailGracefully() {
 
     QCOMPARE(searchSpy.count(), 1);
     QVERIFY(searchSpy.at(0).at(0).value<std::vector<ste::SearchHit>>().empty());
+
+    QCOMPARE(errorSpy.count(), 9);
 }
 
 QTEST_GUILESS_MAIN(TestDatabaseWorker)

@@ -7,6 +7,7 @@
 
 #include <exception>
 #include <mutex>
+#include <unordered_set>
 #include <utility>
 
 namespace ste {
@@ -39,6 +40,7 @@ void DatabaseWorker::registerMetaTypes() {
     static std::once_flag once;
     std::call_once(once, []() {
         qRegisterMetaType<ste::NodeId>("ste::NodeId");
+        qRegisterMetaType<std::optional<ste::NodeId>>("std::optional<ste::NodeId>");
         qRegisterMetaType<ste::ImageId>("ste::ImageId");
         qRegisterMetaType<ste::NodeMeta>("ste::NodeMeta");
         qRegisterMetaType<std::vector<ste::NodeMeta>>("std::vector<ste::NodeMeta>");
@@ -245,6 +247,241 @@ void DatabaseWorker::searchGlobal(const QString& query) {
     } catch (...) {
         emit searchResultsReady({});
     }
+}
+
+void DatabaseWorker::createNode(std::optional<NodeId> parentId, int sortOrder,
+                                const QString& title) {
+    const QString op = QStringLiteral("createNode");
+    try {
+        if (!ensureOpen(op)) {
+            return;
+        }
+
+        auto res = m_repo.createNode(parentId, sortOrder, title);
+        if (!res.ok()) {
+            emit operationFailed(op, res.error);
+            return;
+        }
+
+        emitActiveNodes(op, *res.value);
+    } catch (const std::exception& ex) {
+        emit operationFailed(op, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit operationFailed(op, QStringLiteral("Unknown error while creating node."));
+    }
+}
+
+void DatabaseWorker::renameNode(NodeId id, const QString& newTitle) {
+    const QString op = QStringLiteral("renameNode");
+    try {
+        if (!ensureOpen(op)) {
+            return;
+        }
+
+        auto res = m_repo.renameNode(id, newTitle);
+        if (!res.ok()) {
+            emit operationFailed(op, res.error);
+            return;
+        }
+
+        emitActiveNodes(op, std::nullopt);
+    } catch (const std::exception& ex) {
+        emit operationFailed(op, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit operationFailed(op, QStringLiteral("Unknown error while renaming node."));
+    }
+}
+
+void DatabaseWorker::moveNode(NodeId id, std::optional<NodeId> newParentId, int newOrder) {
+    const QString op = QStringLiteral("moveNode");
+    try {
+        if (!ensureOpen(op)) {
+            return;
+        }
+
+        auto res = m_repo.reparentAndReorderNode(id, newParentId, newOrder);
+        if (!res.ok()) {
+            emit operationFailed(op, res.error);
+            return;
+        }
+
+        emitActiveNodes(op, std::nullopt);
+    } catch (const std::exception& ex) {
+        emit operationFailed(op, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit operationFailed(op, QStringLiteral("Unknown error while moving node."));
+    }
+}
+
+void DatabaseWorker::duplicateNode(NodeId id) {
+    const QString op = QStringLiteral("duplicateNode");
+    try {
+        if (!ensureOpen(op)) {
+            return;
+        }
+
+        auto res = m_repo.duplicateSubtree(id);
+        if (!res.ok()) {
+            emit operationFailed(op, res.error);
+            return;
+        }
+
+        emitActiveNodes(op, *res.value);
+    } catch (const std::exception& ex) {
+        emit operationFailed(op, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit operationFailed(op, QStringLiteral("Unknown error while duplicating node."));
+    }
+}
+
+void DatabaseWorker::moveToTrash(NodeId id) {
+    const QString op = QStringLiteral("moveToTrash");
+    try {
+        if (!ensureOpen(op)) {
+            return;
+        }
+
+        const std::int64_t nowUtc = QDateTime::currentSecsSinceEpoch();
+        auto res = m_repo.moveToTrash(id, nowUtc);
+        if (!res.ok()) {
+            emit operationFailed(op, res.error);
+            return;
+        }
+
+        emitActiveNodes(op, std::nullopt);
+        emitTrashNodes(op);
+    } catch (const std::exception& ex) {
+        emit operationFailed(op, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit operationFailed(op, QStringLiteral("Unknown error while moving node to trash."));
+    }
+}
+
+void DatabaseWorker::fetchTrashNodes() {
+    const QString op = QStringLiteral("fetchTrashNodes");
+    try {
+        if (!ensureOpen(op)) {
+            return;
+        }
+
+        emitTrashNodes(op);
+    } catch (const std::exception& ex) {
+        emit operationFailed(op, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit operationFailed(op, QStringLiteral("Unknown error while loading trash nodes."));
+    }
+}
+
+void DatabaseWorker::restoreFromTrash(NodeId id) {
+    const QString op = QStringLiteral("restoreFromTrash");
+    try {
+        if (!ensureOpen(op)) {
+            return;
+        }
+
+        auto res = m_repo.restoreFromTrash(id);
+        if (!res.ok()) {
+            emit operationFailed(op, res.error);
+            return;
+        }
+
+        emitActiveNodes(op, id);
+        emitTrashNodes(op);
+    } catch (const std::exception& ex) {
+        emit operationFailed(op, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit operationFailed(op, QStringLiteral("Unknown error while restoring node from trash."));
+    }
+}
+
+void DatabaseWorker::deletePermanently(NodeId id) {
+    const QString op = QStringLiteral("deletePermanently");
+    try {
+        if (!ensureOpen(op)) {
+            return;
+        }
+
+        auto res = m_repo.deletePermanently(id);
+        if (!res.ok()) {
+            emit operationFailed(op, res.error);
+            return;
+        }
+
+        emitActiveNodes(op, std::nullopt);
+        emitTrashNodes(op);
+    } catch (const std::exception& ex) {
+        emit operationFailed(op, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit operationFailed(op, QStringLiteral("Unknown error while deleting node permanently."));
+    }
+}
+
+void DatabaseWorker::emptyTrash() {
+    const QString op = QStringLiteral("emptyTrash");
+    try {
+        if (!ensureOpen(op)) {
+            return;
+        }
+
+        auto trashRes = m_repo.loadTrashNodes();
+        if (!trashRes.ok()) {
+            emit operationFailed(op, trashRes.error);
+            return;
+        }
+
+        std::unordered_set<NodeId> trashedIds;
+        trashedIds.reserve(trashRes.value->size());
+        for (const auto& node : *trashRes.value) {
+            trashedIds.insert(node.id);
+        }
+
+        // Delete only top-level trashed roots; ON DELETE CASCADE removes descendants.
+        for (const auto& node : *trashRes.value) {
+            const bool isTopLevel =
+                !node.parentId.has_value() || !trashedIds.contains(*node.parentId);
+            if (!isTopLevel) {
+                continue;
+            }
+            auto delRes = m_repo.deletePermanently(node.id);
+            if (!delRes.ok()) {
+                emit operationFailed(op, delRes.error);
+                emitTrashNodes(op);
+                return;
+            }
+        }
+
+        emitTrashNodes(op);
+    } catch (const std::exception& ex) {
+        emit operationFailed(op, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit operationFailed(op, QStringLiteral("Unknown error while emptying trash."));
+    }
+}
+
+bool DatabaseWorker::ensureOpen(const QString& operation) {
+    if (!m_connection.isOpen()) {
+        emit operationFailed(operation, QStringLiteral("Database is not open."));
+        return false;
+    }
+    return true;
+}
+
+void DatabaseWorker::emitActiveNodes(const QString& operation, std::optional<NodeId> focusNodeId) {
+    auto activeRes = m_repo.loadAllActiveNodes();
+    if (!activeRes.ok()) {
+        emit operationFailed(operation, activeRes.error);
+        return;
+    }
+    emit treeNodesUpdated(std::move(*activeRes.value), focusNodeId);
+}
+
+void DatabaseWorker::emitTrashNodes(const QString& operation) {
+    auto trashRes = m_repo.loadTrashNodes();
+    if (!trashRes.ok()) {
+        emit operationFailed(operation, trashRes.error);
+        return;
+    }
+    emit trashNodesLoaded(std::move(*trashRes.value));
 }
 
 void DatabaseWorker::releaseMemory() {

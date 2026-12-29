@@ -3,13 +3,17 @@
 #include "utils/Types.h"
 
 #include <QMainWindow>
+#include <QMetaObject>
 #include <QModelIndex>
+#include <QPointer>
 #include <QString>
 
 #include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
+class QAction;
 class QCloseEvent;
 class QEvent;
 class QMenu;
@@ -21,7 +25,9 @@ class QWidget;
 
 namespace ste {
 
+class DatabaseWorker;
 class NodeTreeModel;
+class TrashDialog;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -34,13 +40,17 @@ public:
 
     NodeTreeModel* nodeTreeModel() const noexcept;
     QTreeView* sidebarTreeView() const noexcept;
+    QAction* openTrashAction() const noexcept;
+    TrashDialog* trashDialog() const noexcept;
 
+    void bindDatabaseWorker(DatabaseWorker* worker);
     void setConfirmationCallback(ConfirmationCallback callback);
     std::unique_ptr<QMenu> createSidebarContextMenu(const QModelIndex& index);
 
 public slots:
     void expandAllNodes();
     void collapseAllNodes();
+    void openTrashDialog();
 
 signals:
     void addSiblingRequested(ste::NodeId referenceNodeId);
@@ -51,6 +61,7 @@ signals:
                            int targetRow);
     void moveToTrashRequested(ste::NodeId id);
     void deletePermanentlyRequested(ste::NodeId id);
+    void databaseErrorOccurred(const QString& operation, const QString& error);
 
 protected:
     void changeEvent(QEvent* event) override; // NFR-17: light hibernation on minimize
@@ -62,12 +73,18 @@ private slots:
 
 private:
     bool confirmAction(const QString& title, const QString& message, bool isDestructive);
+    void applyTreeNodesUpdate(std::vector<NodeMeta> activeNodes, std::optional<NodeId> focusNodeId);
+    void handleWorkerOperationFailed(const QString& operation, const QString& error);
 
     QSplitter* m_splitter = nullptr;
     NodeTreeModel* m_nodeTreeModel = nullptr;
     QTreeView* m_sidebarTreeView = nullptr;
     QWidget* m_editorPlaceholder = nullptr;
     QShortcut* m_renameShortcut = nullptr;
+    QAction* m_openTrashAction = nullptr;
+    TrashDialog* m_trashDialog = nullptr;
+    QPointer<DatabaseWorker> m_databaseWorker;
+    std::vector<QMetaObject::Connection> m_workerConnections;
     ConfirmationCallback m_confirmationCallback;
 };
 

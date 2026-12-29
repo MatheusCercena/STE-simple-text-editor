@@ -118,6 +118,8 @@ set(STE_CORE_SOURCES
         src/ui/MainWindow.cpp
         src/ui/PasswordDialog.h
         src/ui/PasswordDialog.cpp
+        src/ui/TrashDialog.h
+        src/ui/TrashDialog.cpp
 )
 
 if(STE_CORE_SOURCES)

@@ -102,3 +102,17 @@ add_test(NAME test_sidebar_tree COMMAND test_sidebar_tree)
 set_tests_properties(test_sidebar_tree PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_trash_dialog
+        test_trash_dialog.cpp
+)
+
+target_link_libraries(test_trash_dialog PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_trash_dialog COMMAND test_trash_dialog)
+set_tests_properties(test_trash_dialog PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

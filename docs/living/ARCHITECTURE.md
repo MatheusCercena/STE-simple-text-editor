@@ -224,6 +224,15 @@ public slots:
     void storeImageAsync(NodeId nodeId, int tempToken, const EncodedImage& img, bool dedup);
     void fetchImageBlob(ImageId imageId);
     void searchGlobal(const QString& query);
+    void createNode(std::optional<NodeId> parentId, int sortOrder, const QString& title);
+    void renameNode(NodeId id, const QString& newTitle);
+    void moveNode(NodeId id, std::optional<NodeId> newParentId, int newOrder);
+    void duplicateNode(NodeId id);
+    void moveToTrash(NodeId id);
+    void fetchTrashNodes();
+    void restoreFromTrash(NodeId id);
+    void deletePermanently(NodeId id);
+    void emptyTrash();
     void releaseMemory();
 
 signals:
@@ -233,6 +242,9 @@ signals:
     void imageStored(NodeId nodeId, int tempToken, ImageId finalId, const QString& error);
     void imageBlobLoaded(ImageId imageId, const QByteArray& webpBlob);
     void searchResultsReady(const std::vector<SearchHit>& hits);
+    void treeNodesUpdated(std::vector<NodeMeta> activeNodes, std::optional<NodeId> focusNodeId);
+    void trashNodesLoaded(std::vector<NodeMeta> trashNodes);
+    void operationFailed(const QString& operation, const QString& error);
 };
 
 class BackupService {
