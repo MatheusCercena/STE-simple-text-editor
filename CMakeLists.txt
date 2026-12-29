@@ -102,6 +102,8 @@ endif()
 # Internal library (segmented by architectural layer)
 # ------------------------------------------------------------------------------
 set(STE_APP_SOURCES
+        src/app/SessionController.h
+        src/app/SessionController.cpp
         src/app/SingleInstanceLock.h
         src/app/SingleInstanceLock.cpp
 )
@@ -128,7 +130,10 @@ set(STE_MODEL_SOURCES
         src/models/NodeTreeModel.cpp
 )
 
-set(STE_SERVICE_SOURCES)
+set(STE_SERVICE_SOURCES
+        src/services/NoteCache.h
+        src/services/NoteCache.cpp
+)
 
 set(STE_PERSISTENCE_SOURCES
         src/persistence/SqliteConnection.h

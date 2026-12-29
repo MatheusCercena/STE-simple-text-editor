@@ -1,0 +1,297 @@
+#include "app/SessionController.h"
+
+#include "persistence/DatabaseWorker.h"
+
+#include <QMetaType>
+
+#include <utility>
+
+namespace ste {
+
+SessionController::SessionController(DatabaseWorker* worker, QObject* parent,
+                                     int autoSaveIntervalMs)
+    : QObject(parent), m_worker(worker), m_autoSaveTimer(this) {
+    qRegisterMetaType<NodeId>("ste::NodeId");
+    qRegisterMetaType<NodeContent>("ste::NodeContent");
+    qRegisterMetaType<std::vector<ImageId>>("std::vector<ste::ImageId>");
+    qRegisterMetaType<SaveState>("ste::SessionController::SaveState");
+
+    m_autoSaveTimer.setSingleShot(false);
+    m_autoSaveTimer.setInterval(autoSaveIntervalMs > 0 ? autoSaveIntervalMs
+                                                       : kDefaultAutoSaveIntervalMs);
+    connect(&m_autoSaveTimer, &QTimer::timeout, this, &SessionController::onAutoSaveTimeout);
+
+    if (m_worker != nullptr) {
+        connect(this, &SessionController::requestFetchNodeContent, m_worker,
+                &DatabaseWorker::fetchNodeContent);
+        connect(this, &SessionController::requestSaveNodeContent, m_worker,
+                &DatabaseWorker::saveNodeContent);
+        connect(this, &SessionController::requestReleaseMemory, m_worker,
+                &DatabaseWorker::releaseMemory);
+        connect(m_worker, &DatabaseWorker::nodeContentLoaded, this,
+                &SessionController::onNodeContentLoaded);
+        connect(m_worker, &DatabaseWorker::nodeSaved, this, &SessionController::onNodeSaved);
+    }
+}
+
+void SessionController::setSnapshotProvider(SnapshotProvider provider) {
+    m_snapshotProvider = std::move(provider);
+}
+
+void SessionController::setAutoSaveIntervalMs(int intervalMs) {
+    if (intervalMs <= 0) {
+        return;
+    }
+    m_autoSaveTimer.setInterval(intervalMs);
+}
+
+void SessionController::startSession() {
+    m_sessionActive = true;
+    if (!m_isMinimized && !m_autoSaveTimer.isActive()) {
+        m_autoSaveTimer.start();
+    }
+}
+
+void SessionController::selectNode(NodeId id) {
+    if (m_activeNodeId.has_value() && *m_activeNodeId == id && !m_pendingFetchNodeId.has_value()) {
+        return;
+    }
+
+    if (m_activeNodeId.has_value() && m_isDirty) {
+        flushNow();
+    }
+
+    m_sessionActive = true;
+    if (!m_isMinimized && !m_autoSaveTimer.isActive()) {
+        m_autoSaveTimer.start();
+    }
+
+    m_activeNodeId = id;
+    m_isDirty = false;
+    ++m_editRevision;
+    m_pendingFetchNodeId.reset();
+    setSaveState(SaveState::Clean);
+
+    if (auto cached = m_cache.get(id); cached.has_value()) {
+        emit noteContentReady(id, *cached);
+        return;
+    }
+
+    m_pendingFetchNodeId = id;
+    emit requestFetchNodeContent(id);
+}
+
+void SessionController::markDirty() {
+    if (!m_activeNodeId.has_value()) {
+        return;
+    }
+
+    m_isDirty = true;
+    ++m_editRevision;
+    m_cache.invalidate(*m_activeNodeId);
+    setSaveState(SaveState::Dirty, m_lastSavedAt);
+}
+
+bool SessionController::flushNow() {
+    if (!m_activeNodeId.has_value() || !m_isDirty || m_saveInFlight || !m_snapshotProvider) {
+        return false;
+    }
+
+    const NodeId nodeId = *m_activeNodeId;
+    DocumentSnapshot snapshot = m_snapshotProvider();
+
+    m_saveInFlight = true;
+    m_savingNodeId = nodeId;
+    m_savingRevision = m_editRevision;
+    m_pendingSavedContent = NodeContent{nodeId, snapshot.html, snapshot.plainText};
+
+    m_cache.invalidate(nodeId);
+    setSaveState(SaveState::Saving, m_lastSavedAt);
+
+    emit requestSaveNodeContent(nodeId, snapshot.html, snapshot.plainText, snapshot.imageIds);
+    return true;
+}
+
+void SessionController::invalidateNode(NodeId id) {
+    m_cache.invalidate(id);
+
+    if (m_savingNodeId.has_value() && *m_savingNodeId == id) {
+        m_saveInFlight = false;
+        m_savingNodeId.reset();
+        m_pendingSavedContent = NodeContent{};
+    }
+
+    if (m_activeNodeId.has_value() && *m_activeNodeId == id) {
+        m_activeNodeId.reset();
+        m_pendingFetchNodeId.reset();
+        m_isDirty = false;
+        ++m_editRevision;
+        setSaveState(SaveState::Clean);
+    }
+}
+
+void SessionController::handleMinimized() {
+    if (m_isMinimized) {
+        return;
+    }
+
+    m_isMinimized = true;
+
+    if (m_isDirty && m_activeNodeId.has_value()) {
+        flushNow();
+    }
+
+    m_autoSaveTimer.stop();
+    emit requestReleaseMemory();
+}
+
+void SessionController::handleRestored() {
+    if (!m_isMinimized) {
+        return;
+    }
+
+    m_isMinimized = false;
+    if (m_sessionActive && !m_autoSaveTimer.isActive()) {
+        m_autoSaveTimer.start();
+    }
+}
+
+void SessionController::clearSession() {
+    m_autoSaveTimer.stop();
+    m_cache.clear();
+
+    m_sessionActive = false;
+    m_isMinimized = false;
+    m_activeNodeId.reset();
+    m_pendingFetchNodeId.reset();
+    m_savingNodeId.reset();
+    m_pendingSavedContent = NodeContent{};
+    m_isDirty = false;
+    m_saveInFlight = false;
+    ++m_editRevision;
+    m_savingRevision = 0;
+    m_lastSavedAt = QDateTime{};
+    m_lastError.clear();
+
+    setSaveState(SaveState::Clean);
+}
+
+std::optional<NodeId> SessionController::activeNodeId() const noexcept {
+    return m_activeNodeId;
+}
+
+bool SessionController::isDirty() const noexcept {
+    return m_isDirty;
+}
+
+bool SessionController::isSaveInFlight() const noexcept {
+    return m_saveInFlight;
+}
+
+bool SessionController::isMinimized() const noexcept {
+    return m_isMinimized;
+}
+
+bool SessionController::isAutoSaveTimerActive() const noexcept {
+    return m_autoSaveTimer.isActive();
+}
+
+int SessionController::autoSaveIntervalMs() const noexcept {
+    return m_autoSaveTimer.interval();
+}
+
+SessionController::SaveState SessionController::saveState() const noexcept {
+    return m_saveState;
+}
+
+QDateTime SessionController::lastSavedAt() const noexcept {
+    return m_lastSavedAt;
+}
+
+QString SessionController::lastError() const {
+    return m_lastError;
+}
+
+const NoteCache& SessionController::cache() const noexcept {
+    return m_cache;
+}
+
+void SessionController::onNodeContentLoaded(NodeId id, const NodeContent& content,
+                                            const QString& error) {
+    if (!error.isEmpty()) {
+        if (m_pendingFetchNodeId.has_value() && *m_pendingFetchNodeId == id) {
+            m_pendingFetchNodeId.reset();
+            setSaveState(SaveState::Error, m_lastSavedAt, error);
+            emit noteLoadFailed(id, error);
+        }
+        return;
+    }
+
+    if (m_pendingFetchNodeId.has_value() && *m_pendingFetchNodeId == id &&
+        m_activeNodeId.has_value() && *m_activeNodeId == id) {
+        m_cache.put(content);
+        m_pendingFetchNodeId.reset();
+        emit noteContentReady(id, content);
+    }
+}
+
+void SessionController::onNodeSaved(NodeId id, bool ok, const QString& error) {
+    const bool matchesInFlight = m_savingNodeId.has_value() && *m_savingNodeId == id;
+    if (matchesInFlight) {
+        m_saveInFlight = false;
+        m_savingNodeId.reset();
+    }
+
+    if (!ok) {
+        if (matchesInFlight && m_activeNodeId.has_value() && *m_activeNodeId == id) {
+            m_isDirty = true;
+        }
+        setSaveState(SaveState::Error, m_lastSavedAt, error);
+        emit saveFailed(id, error);
+        emit nodeSaveCompleted(id, false, error);
+        return;
+    }
+
+    const QDateTime now = QDateTime::currentDateTime();
+    m_lastSavedAt = now;
+
+    if (matchesInFlight) {
+        const bool isCurrentActiveNode = m_activeNodeId.has_value() && *m_activeNodeId == id;
+        const bool editedSinceSaveStarted =
+            isCurrentActiveNode && (m_editRevision != m_savingRevision);
+
+        if (!editedSinceSaveStarted) {
+            m_cache.put(m_pendingSavedContent);
+            if (isCurrentActiveNode) {
+                m_isDirty = false;
+                setSaveState(SaveState::Saved, now);
+            }
+        } else {
+            setSaveState(SaveState::Dirty, now);
+        }
+        m_pendingSavedContent = NodeContent{};
+    }
+
+    emit nodeSaveCompleted(id, true, QString{});
+}
+
+void SessionController::onAutoSaveTimeout() {
+    if (!m_isDirty || !m_activeNodeId.has_value() || m_saveInFlight) {
+        return;
+    }
+    flushNow();
+}
+
+void SessionController::setSaveState(SaveState state, const QDateTime& timestamp,
+                                     const QString& errorMessage) {
+    const bool changed =
+        (m_saveState != state) || (m_lastError != errorMessage) || (state == SaveState::Saved);
+    m_saveState = state;
+    m_lastError = errorMessage;
+
+    if (changed) {
+        emit statusChanged(m_saveState, timestamp, m_lastError);
+    }
+}
+
+} // namespace ste

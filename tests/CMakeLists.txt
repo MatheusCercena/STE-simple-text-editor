@@ -172,3 +172,31 @@ add_test(NAME test_toolbar_formatting COMMAND test_toolbar_formatting)
 set_tests_properties(test_toolbar_formatting PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_note_cache
+        test_note_cache.cpp
+)
+
+target_link_libraries(test_note_cache PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_note_cache COMMAND test_note_cache)
+set_tests_properties(test_note_cache PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
+
+add_executable(test_session_controller
+        test_session_controller.cpp
+)
+
+target_link_libraries(test_session_controller PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_session_controller COMMAND test_session_controller)
+set_tests_properties(test_session_controller PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
