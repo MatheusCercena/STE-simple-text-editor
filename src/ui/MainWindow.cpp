@@ -4,31 +4,26 @@
 #include "persistence/DatabaseWorker.h"
 #include "ui/MainToolbar.h"
 #include "ui/NoteEditor.h"
+#include "ui/SidebarWidget.h"
 #include "ui/TrashDialog.h"
 
-#include <QAbstractItemView>
 #include <QAction>
 #include <QCloseEvent>
 #include <QColor>
 #include <QColorDialog>
 #include <QEvent>
 #include <QIcon>
-#include <QKeySequence>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPainter>
 #include <QPalette>
 #include <QPen>
 #include <QPixmap>
-#include <QPoint>
 #include <QResizeEvent>
-#include <QShortcut>
 #include <QShowEvent>
 #include <QSize>
 #include <QSplitter>
 #include <QString>
 #include <QToolButton>
-#include <QTreeView>
 #include <QWidget>
 
 #include <utility>
@@ -39,7 +34,6 @@ namespace {
 constexpr int kDefaultWindowWidth = 1024;
 constexpr int kDefaultWindowHeight = 640;
 constexpr int kDefaultSidebarWidth = 260;
-constexpr int kMinimumSidebarWidth = 180;
 constexpr int kRevealButtonSize = 24;
 constexpr int kRevealButtonMargin = 6;
 
@@ -131,57 +125,25 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_splitter->setChildrenCollapsible(false);
 
     // Left sidebar: upper node tree + hidden-by-default lower heading container (FR-08).
-    m_sidebarSplitter = new QSplitter(Qt::Vertical, m_splitter);
-    m_sidebarSplitter->setObjectName(QStringLiteral("sidebarSplitter"));
-    m_sidebarSplitter->setChildrenCollapsible(false);
-    m_sidebarSplitter->setMinimumWidth(kMinimumSidebarWidth);
-    m_sidebarSplitter->setPalette(darkPalette);
-    m_sidebarSplitter->setAutoFillBackground(true);
-
-    m_nodeTreeModel = new NodeTreeModel(this);
-
-    m_sidebarTreeView = new QTreeView(m_sidebarSplitter);
-    m_sidebarTreeView->setObjectName(QStringLiteral("sidebarTreeView"));
-    m_sidebarTreeView->setModel(m_nodeTreeModel);
-    m_sidebarTreeView->setHeaderHidden(true);
-    m_sidebarTreeView->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_sidebarTreeView->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_sidebarTreeView->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_sidebarTreeView->setUniformRowHeights(true);
-    m_sidebarTreeView->setAnimated(false);
-    m_sidebarTreeView->setPalette(darkPalette);
-    m_sidebarTreeView->setDragEnabled(true);
-    m_sidebarTreeView->setAcceptDrops(true);
-    m_sidebarTreeView->setDropIndicatorShown(true);
-    m_sidebarTreeView->setDragDropMode(QAbstractItemView::InternalMove);
-    m_sidebarTreeView->setDefaultDropAction(Qt::MoveAction);
-    m_sidebarTreeView->setContextMenuPolicy(Qt::CustomContextMenu);
-
-    m_headingIndexContainer = new QWidget(m_sidebarSplitter);
-    m_headingIndexContainer->setObjectName(QStringLiteral("headingIndexContainer"));
-    m_headingIndexContainer->setPalette(darkPalette);
-    m_headingIndexContainer->setAutoFillBackground(true);
-    m_headingIndexContainer->setVisible(false);
-
-    m_sidebarSplitter->addWidget(m_sidebarTreeView);
-    m_sidebarSplitter->addWidget(m_headingIndexContainer);
-    m_sidebarSplitter->setStretchFactor(0, 1);
-    m_sidebarSplitter->setStretchFactor(1, 0);
-
-    m_renameShortcut = new QShortcut(QKeySequence(Qt::Key_F2), m_sidebarTreeView, nullptr, nullptr,
-                                     Qt::WidgetShortcut);
-
-    connect(m_sidebarTreeView, &QWidget::customContextMenuRequested, this,
-            &MainWindow::showSidebarContextMenu);
-    connect(m_renameShortcut, &QShortcut::activated, this, &MainWindow::triggerRenameCurrentNode);
-    connect(m_nodeTreeModel, &NodeTreeModel::nodeMoveRequested, this,
-            &MainWindow::moveNodeRequested);
-    connect(m_nodeTreeModel, &NodeTreeModel::nodeRenameRequested, this,
+    m_sidebarWidget = new SidebarWidget(m_splitter);
+    connect(m_sidebarWidget, &SidebarWidget::addSiblingRequested, this,
+            &MainWindow::addSiblingRequested);
+    connect(m_sidebarWidget, &SidebarWidget::addChildRequested, this,
+            &MainWindow::addChildRequested);
+    connect(m_sidebarWidget, &SidebarWidget::renameNodeRequested, this,
             &MainWindow::renameNodeRequested);
+    connect(m_sidebarWidget, &SidebarWidget::duplicateNodeRequested, this,
+            &MainWindow::duplicateNodeRequested);
+    connect(m_sidebarWidget, &SidebarWidget::moveNodeRequested, this,
+            &MainWindow::moveNodeRequested);
+    connect(m_sidebarWidget, &SidebarWidget::moveToTrashRequested, this,
+            &MainWindow::moveToTrashRequested);
+    connect(m_sidebarWidget, &SidebarWidget::deletePermanentlyRequested, this,
+            &MainWindow::deletePermanentlyRequested);
 
     m_noteEditor = new NoteEditor(m_splitter);
 
-    m_splitter->addWidget(m_sidebarSplitter);
+    m_splitter->addWidget(m_sidebarWidget);
     m_splitter->addWidget(m_noteEditor);
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
@@ -215,19 +177,19 @@ QToolButton* MainWindow::toolbarRevealButton() const noexcept {
 }
 
 QSplitter* MainWindow::sidebarSplitter() const noexcept {
-    return m_sidebarSplitter;
+    return m_sidebarWidget;
 }
 
 QWidget* MainWindow::headingIndexContainer() const noexcept {
-    return m_headingIndexContainer;
+    return m_sidebarWidget != nullptr ? m_sidebarWidget->headingIndexContainer() : nullptr;
 }
 
 NodeTreeModel* MainWindow::nodeTreeModel() const noexcept {
-    return m_nodeTreeModel;
+    return m_sidebarWidget != nullptr ? m_sidebarWidget->nodeTreeModel() : nullptr;
 }
 
 QTreeView* MainWindow::sidebarTreeView() const noexcept {
-    return m_sidebarTreeView;
+    return m_sidebarWidget != nullptr ? m_sidebarWidget->treeView() : nullptr;
 }
 
 NoteEditor* MainWindow::noteEditor() const noexcept {
@@ -281,17 +243,18 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
             if (!m_databaseWorker) {
                 return;
             }
-            const QModelIndex refIdx = m_nodeTreeModel->indexForNodeId(referenceNodeId);
+            NodeTreeModel* model = nodeTreeModel();
+            const QModelIndex refIdx = model->indexForNodeId(referenceNodeId);
             std::optional<NodeId> parentId;
             int sortOrder = 0;
             if (refIdx.isValid()) {
-                const QModelIndex parentIdx = m_nodeTreeModel->parent(refIdx);
+                const QModelIndex parentIdx = model->parent(refIdx);
                 if (parentIdx.isValid()) {
-                    parentId = m_nodeTreeModel->nodeIdForIndex(parentIdx);
+                    parentId = model->nodeIdForIndex(parentIdx);
                 }
                 sortOrder = refIdx.row() + 1;
             } else {
-                sortOrder = m_nodeTreeModel->rowCount();
+                sortOrder = model->rowCount();
             }
 
             DatabaseWorker* target = m_databaseWorker.data();
@@ -309,8 +272,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
             if (!m_databaseWorker) {
                 return;
             }
-            const QModelIndex parentIdx = m_nodeTreeModel->indexForNodeId(parentNodeId);
-            const int sortOrder = parentIdx.isValid() ? m_nodeTreeModel->rowCount(parentIdx) : 0;
+            NodeTreeModel* model = nodeTreeModel();
+            const QModelIndex parentIdx = model->indexForNodeId(parentNodeId);
+            const int sortOrder = parentIdx.isValid() ? model->rowCount(parentIdx) : 0;
 
             DatabaseWorker* target = m_databaseWorker.data();
             const QString title = QStringLiteral("New Note");
@@ -334,8 +298,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
                                           &DatabaseWorker::deletePermanently,
                                           Qt::QueuedConnection));
 
-    m_workerConnections.push_back(connect(worker, &DatabaseWorker::treeNodesUpdated, this,
-                                          &MainWindow::applyTreeNodesUpdate, Qt::QueuedConnection));
+    m_workerConnections.push_back(connect(worker, &DatabaseWorker::treeNodesUpdated,
+                                          m_sidebarWidget, &SidebarWidget::applyTreeNodesUpdate,
+                                          Qt::QueuedConnection));
     m_workerConnections.push_back(connect(
         worker, &DatabaseWorker::trashNodesLoaded, this,
         [this](std::vector<NodeMeta> trashNodes) {
@@ -350,7 +315,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
 }
 
 void MainWindow::setConfirmationCallback(ConfirmationCallback callback) {
-    m_confirmationCallback = std::move(callback);
+    if (m_sidebarWidget != nullptr) {
+        m_sidebarWidget->setConfirmationCallback(std::move(callback));
+    }
 }
 
 void MainWindow::setColorPickerCallback(ColorPickerCallback callback) {
@@ -358,108 +325,19 @@ void MainWindow::setColorPickerCallback(ColorPickerCallback callback) {
 }
 
 std::unique_ptr<QMenu> MainWindow::createSidebarContextMenu(const QModelIndex& index) {
-    if (!index.isValid() || index.model() != m_nodeTreeModel) {
-        return nullptr;
-    }
-
-    const NodeId nodeId = m_nodeTreeModel->nodeIdForIndex(index);
-    if (nodeId == 0) {
-        return nullptr;
-    }
-
-    const QString nodeTitle = m_nodeTreeModel->titleForNodeId(nodeId);
-    auto menu = std::make_unique<QMenu>(this);
-    menu->setObjectName(QStringLiteral("sidebarContextMenu"));
-
-    QAction* addSiblingAction = menu->addAction(QStringLiteral("Add node (sibling)"));
-    addSiblingAction->setObjectName(QStringLiteral("addSiblingAction"));
-    connect(addSiblingAction, &QAction::triggered, this,
-            [this, nodeId]() { emit addSiblingRequested(nodeId); });
-
-    QAction* addChildAction = menu->addAction(QStringLiteral("Add child (subnode)"));
-    addChildAction->setObjectName(QStringLiteral("addChildAction"));
-    connect(addChildAction, &QAction::triggered, this,
-            [this, nodeId]() { emit addChildRequested(nodeId); });
-
-    QAction* renameAction = menu->addAction(QStringLiteral("Rename node"));
-    renameAction->setObjectName(QStringLiteral("renameNodeAction"));
-    renameAction->setShortcut(QKeySequence(Qt::Key_F2));
-    connect(renameAction, &QAction::triggered, this, [this, nodeId]() {
-        const QModelIndex currentIdx = m_nodeTreeModel->indexForNodeId(nodeId);
-        if (currentIdx.isValid()) {
-            m_sidebarTreeView->setCurrentIndex(currentIdx);
-            m_sidebarTreeView->edit(currentIdx);
-        }
-    });
-
-    QAction* duplicateAction = menu->addAction(QStringLiteral("Duplicate node and subtrees"));
-    duplicateAction->setObjectName(QStringLiteral("duplicateNodeAction"));
-    connect(duplicateAction, &QAction::triggered, this,
-            [this, nodeId]() { emit duplicateNodeRequested(nodeId); });
-
-    menu->addSeparator();
-
-    QAction* moveUpAction = menu->addAction(QStringLiteral("Move 1 level up"));
-    moveUpAction->setObjectName(QStringLiteral("moveLevelUpAction"));
-    moveUpAction->setEnabled(m_nodeTreeModel->canMoveLevelUp(nodeId));
-    connect(moveUpAction, &QAction::triggered, this, [this, nodeId]() {
-        const auto target = m_nodeTreeModel->moveLevelUpTarget(nodeId);
-        if (target.has_value()) {
-            emit moveNodeRequested(nodeId, target->parentId, target->row);
-        }
-    });
-
-    QAction* moveDownAction = menu->addAction(QStringLiteral("Move 1 level down"));
-    moveDownAction->setObjectName(QStringLiteral("moveLevelDownAction"));
-    moveDownAction->setEnabled(m_nodeTreeModel->canMoveLevelDown(nodeId));
-    connect(moveDownAction, &QAction::triggered, this, [this, nodeId]() {
-        const auto target = m_nodeTreeModel->moveLevelDownTarget(nodeId);
-        if (target.has_value()) {
-            emit moveNodeRequested(nodeId, target->parentId, target->row);
-        }
-    });
-
-    menu->addSeparator();
-
-    QAction* trashAction = menu->addAction(QStringLiteral("Delete (move to trash)"));
-    trashAction->setObjectName(QStringLiteral("moveToTrashAction"));
-    connect(trashAction, &QAction::triggered, this, [this, nodeId, nodeTitle]() {
-        const bool confirmed =
-            confirmAction(QStringLiteral("Move to Trash"),
-                          QStringLiteral("Move \"%1\" to the trash?").arg(nodeTitle), false);
-        if (confirmed) {
-            emit moveToTrashRequested(nodeId);
-        }
-    });
-
-    QAction* permanentDeleteAction = menu->addAction(QStringLiteral("Delete permanently"));
-    permanentDeleteAction->setObjectName(QStringLiteral("deletePermanentlyAction"));
-    connect(permanentDeleteAction, &QAction::triggered, this, [this, nodeId, nodeTitle]() {
-        const bool firstConfirmed = confirmAction(
-            QStringLiteral("Delete Permanently"),
-            QStringLiteral("Permanently delete \"%1\" and all its subnodes?").arg(nodeTitle), true);
-        if (!firstConfirmed) {
-            return;
-        }
-        const bool secondConfirmed =
-            confirmAction(QStringLiteral("Confirm Permanent Deletion"),
-                          QStringLiteral("This action is irreversible. Permanently delete \"%1\"?")
-                              .arg(nodeTitle),
-                          true);
-        if (secondConfirmed) {
-            emit deletePermanentlyRequested(nodeId);
-        }
-    });
-
-    return menu;
+    return m_sidebarWidget != nullptr ? m_sidebarWidget->createContextMenu(index) : nullptr;
 }
 
 void MainWindow::expandAllNodes() {
-    m_sidebarTreeView->expandAll();
+    if (m_sidebarWidget != nullptr) {
+        m_sidebarWidget->expandAllNodes();
+    }
 }
 
 void MainWindow::collapseAllNodes() {
-    m_sidebarTreeView->collapseAll();
+    if (m_sidebarWidget != nullptr) {
+        m_sidebarWidget->collapseAllNodes();
+    }
 }
 
 void MainWindow::openTrashDialog() {
@@ -525,39 +403,6 @@ void MainWindow::updateRevealButtonGeometry() {
     const int x = width() - m_toolbarRevealButton->width() - kRevealButtonMargin;
     const int y = kRevealButtonMargin;
     m_toolbarRevealButton->move(x > 0 ? x : 0, y);
-}
-
-void MainWindow::showSidebarContextMenu(const QPoint& pos) {
-    const QModelIndex index = m_sidebarTreeView->indexAt(pos);
-    if (!index.isValid()) {
-        return;
-    }
-
-    m_sidebarTreeView->setCurrentIndex(index);
-    auto menu = createSidebarContextMenu(index);
-    if (menu) {
-        menu->exec(m_sidebarTreeView->viewport()->mapToGlobal(pos));
-    }
-}
-
-void MainWindow::triggerRenameCurrentNode() {
-    const QModelIndex current = m_sidebarTreeView->currentIndex();
-    if (current.isValid()) {
-        m_sidebarTreeView->edit(current);
-    }
-}
-
-bool MainWindow::confirmAction(const QString& title, const QString& message, bool isDestructive) {
-    if (m_confirmationCallback) {
-        return m_confirmationCallback(title, message, isDestructive);
-    }
-
-    const QMessageBox::StandardButton choice =
-        isDestructive ? QMessageBox::warning(this, title, message,
-                                             QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
-                      : QMessageBox::question(this, title, message,
-                                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    return choice == QMessageBox::Yes;
 }
 
 QColor MainWindow::pickColor(const QColor& initialColor, const QString& title) {
@@ -630,67 +475,6 @@ void MainWindow::wireToolbarToEditor() {
             &MainToolbar::setZoomPercent);
     connect(m_noteEditor, &NoteEditor::formatStateChanged, m_mainToolbar,
             &MainToolbar::syncFormatState);
-}
-
-std::vector<NodeId> MainWindow::collectExpandedNodeIds() const {
-    std::vector<NodeId> expanded;
-    std::vector<QModelIndex> stack;
-    stack.emplace_back();
-
-    while (!stack.empty()) {
-        const QModelIndex parentIdx = stack.back();
-        stack.pop_back();
-        const int rows = m_nodeTreeModel->rowCount(parentIdx);
-        for (int row = 0; row < rows; ++row) {
-            const QModelIndex childIdx = m_nodeTreeModel->index(row, 0, parentIdx);
-            if (!childIdx.isValid()) {
-                continue;
-            }
-            if (m_sidebarTreeView->isExpanded(childIdx)) {
-                const NodeId id = m_nodeTreeModel->nodeIdForIndex(childIdx);
-                if (id != 0) {
-                    expanded.push_back(id);
-                }
-            }
-            if (m_nodeTreeModel->rowCount(childIdx) > 0) {
-                stack.push_back(childIdx);
-            }
-        }
-    }
-
-    return expanded;
-}
-
-void MainWindow::applyTreeNodesUpdate(std::vector<NodeMeta> activeNodes,
-                                      std::optional<NodeId> focusNodeId) {
-    const std::vector<NodeId> expandedNodeIds = collectExpandedNodeIds();
-
-    m_nodeTreeModel->resetFromMetadata(std::move(activeNodes));
-
-    for (const NodeId id : expandedNodeIds) {
-        const QModelIndex idx = m_nodeTreeModel->indexForNodeId(id);
-        if (idx.isValid()) {
-            m_sidebarTreeView->expand(idx);
-        }
-    }
-
-    if (!focusNodeId.has_value()) {
-        return;
-    }
-
-    const QModelIndex targetIdx = m_nodeTreeModel->indexForNodeId(*focusNodeId);
-    if (!targetIdx.isValid()) {
-        return;
-    }
-
-    QModelIndex ancestor = m_nodeTreeModel->parent(targetIdx);
-    while (ancestor.isValid()) {
-        m_sidebarTreeView->expand(ancestor);
-        ancestor = m_nodeTreeModel->parent(ancestor);
-    }
-
-    m_sidebarTreeView->setCurrentIndex(targetIdx);
-    m_sidebarTreeView->scrollTo(targetIdx);
 }
 
 void MainWindow::handleWorkerOperationFailed(const QString& operation, const QString& error) {

@@ -99,25 +99,14 @@ if(STE_ENABLE_SANITIZERS)
 endif()
 
 # ------------------------------------------------------------------------------
-# Internal library (populated starting in Milestone 0/1)
+# Internal library (segmented by architectural layer)
 # ------------------------------------------------------------------------------
-set(STE_CORE_SOURCES
-        src/utils/SecureBuffer.h
-        src/utils/SecureBuffer.cpp
-        src/utils/FontRegistry.h
-        src/utils/FontRegistry.cpp
-        src/utils/HtmlSanitizer.h
-        src/utils/HtmlSanitizer.cpp
+set(STE_APP_SOURCES
         src/app/SingleInstanceLock.h
         src/app/SingleInstanceLock.cpp
-        src/persistence/SqliteConnection.h
-        src/persistence/SqliteConnection.cpp
-        src/persistence/DatabaseRepository.h
-        src/persistence/DatabaseRepository.cpp
-        src/persistence/DatabaseWorker.h
-        src/persistence/DatabaseWorker.cpp
-        src/models/NodeTreeModel.h
-        src/models/NodeTreeModel.cpp
+)
+
+set(STE_UI_SOURCES
         src/ui/MainToolbar.h
         src/ui/MainToolbar.cpp
         src/ui/MainWindow.h
@@ -128,8 +117,44 @@ set(STE_CORE_SOURCES
         src/ui/NoteEditor.cpp
         src/ui/PasswordDialog.h
         src/ui/PasswordDialog.cpp
+        src/ui/SidebarWidget.h
+        src/ui/SidebarWidget.cpp
         src/ui/TrashDialog.h
         src/ui/TrashDialog.cpp
+)
+
+set(STE_MODEL_SOURCES
+        src/models/NodeTreeModel.h
+        src/models/NodeTreeModel.cpp
+)
+
+set(STE_SERVICE_SOURCES)
+
+set(STE_PERSISTENCE_SOURCES
+        src/persistence/SqliteConnection.h
+        src/persistence/SqliteConnection.cpp
+        src/persistence/DatabaseRepository.h
+        src/persistence/DatabaseRepository.cpp
+        src/persistence/DatabaseWorker.h
+        src/persistence/DatabaseWorker.cpp
+)
+
+set(STE_UTIL_SOURCES
+        src/utils/SecureBuffer.h
+        src/utils/SecureBuffer.cpp
+        src/utils/FontRegistry.h
+        src/utils/FontRegistry.cpp
+        src/utils/HtmlSanitizer.h
+        src/utils/HtmlSanitizer.cpp
+)
+
+set(STE_CORE_SOURCES
+        ${STE_APP_SOURCES}
+        ${STE_UI_SOURCES}
+        ${STE_MODEL_SOURCES}
+        ${STE_SERVICE_SOURCES}
+        ${STE_PERSISTENCE_SOURCES}
+        ${STE_UTIL_SOURCES}
 )
 
 if(STE_CORE_SOURCES)
@@ -140,15 +165,15 @@ endif()
 # ------------------------------------------------------------------------------
 # Main executable
 # ------------------------------------------------------------------------------
-set(STE_APP_SOURCES
+set(STE_EXECUTABLE_SOURCES
         src/main.cpp
 )
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/resources.qrc")
-    list(APPEND STE_APP_SOURCES resources/resources.qrc)
+    list(APPEND STE_EXECUTABLE_SOURCES resources/resources.qrc)
 endif()
 
-add_executable(simple-text-editor ${STE_APP_SOURCES})
+add_executable(simple-text-editor ${STE_EXECUTABLE_SOURCES})
 
 if(TARGET ste_core)
     target_link_libraries(simple-text-editor PRIVATE ste_core)

@@ -18,9 +18,7 @@ class QAction;
 class QCloseEvent;
 class QEvent;
 class QMenu;
-class QPoint;
 class QResizeEvent;
-class QShortcut;
 class QShowEvent;
 class QSplitter;
 class QToolButton;
@@ -33,6 +31,7 @@ class DatabaseWorker;
 class MainToolbar;
 class NodeTreeModel;
 class NoteEditor;
+class SidebarWidget;
 class TrashDialog;
 
 class MainWindow : public QMainWindow {
@@ -85,32 +84,20 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
     void showEvent(QShowEvent* event) override;
 
-private slots:
-    void showSidebarContextMenu(const QPoint& pos);
-    void triggerRenameCurrentNode();
-
 private:
-    bool confirmAction(const QString& title, const QString& message, bool isDestructive);
     QColor pickColor(const QColor& initialColor, const QString& title);
     void wireToolbarToEditor();
     void updateRevealButtonGeometry();
-    std::vector<NodeId> collectExpandedNodeIds() const;
-    void applyTreeNodesUpdate(std::vector<NodeMeta> activeNodes, std::optional<NodeId> focusNodeId);
     void handleWorkerOperationFailed(const QString& operation, const QString& error);
 
     MainToolbar* m_mainToolbar = nullptr;
     QToolButton* m_toolbarRevealButton = nullptr;
     QSplitter* m_splitter = nullptr;
-    QSplitter* m_sidebarSplitter = nullptr;
-    NodeTreeModel* m_nodeTreeModel = nullptr;
-    QTreeView* m_sidebarTreeView = nullptr;
-    QWidget* m_headingIndexContainer = nullptr;
+    SidebarWidget* m_sidebarWidget = nullptr;
     NoteEditor* m_noteEditor = nullptr;
-    QShortcut* m_renameShortcut = nullptr;
     TrashDialog* m_trashDialog = nullptr;
     QPointer<DatabaseWorker> m_databaseWorker;
     std::vector<QMetaObject::Connection> m_workerConnections;
-    ConfirmationCallback m_confirmationCallback;
     ColorPickerCallback m_colorPickerCallback;
     bool m_toolbarPinned = true;
 };
