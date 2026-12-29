@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace ste {
 
@@ -21,6 +22,15 @@ public:
     void assign(std::string_view utf8);
     std::span<const char> view() const noexcept;
     void clear() noexcept;
+
+private:
+    void lockMemory() noexcept;
+    void unlockMemory() noexcept;
+    void wipeAndRelease() noexcept;
+
+    std::vector<char> m_storage;
+    std::size_t m_length = 0;
+    bool m_locked = false;
 };
 
 } // namespace ste

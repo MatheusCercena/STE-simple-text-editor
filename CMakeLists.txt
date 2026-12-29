@@ -102,8 +102,10 @@ endif()
 # Internal library (populated starting in Milestone 0/1)
 # ------------------------------------------------------------------------------
 set(STE_CORE_SOURCES
-        # Add .h and .cpp files from src/utils/, src/persistence/,
-        # src/services/, src/models/, src/app/, and src/ui/ as milestones progress.
+        src/utils/SecureBuffer.h
+        src/utils/SecureBuffer.cpp
+        src/app/SingleInstanceLock.h
+        src/app/SingleInstanceLock.cpp
 )
 
 if(STE_CORE_SOURCES)

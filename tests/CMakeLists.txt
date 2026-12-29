@@ -8,3 +8,25 @@ target_link_libraries(test_smoke PRIVATE
 )
 
 add_test(NAME test_smoke COMMAND test_smoke)
+
+add_executable(test_secure_buffer
+        test_secure_buffer.cpp
+)
+
+target_link_libraries(test_secure_buffer PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_secure_buffer COMMAND test_secure_buffer)
+
+add_executable(test_single_instance_lock
+        test_single_instance_lock.cpp
+)
+
+target_link_libraries(test_single_instance_lock PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_single_instance_lock COMMAND test_single_instance_lock)
