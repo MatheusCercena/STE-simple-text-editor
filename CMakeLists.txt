@@ -112,6 +112,10 @@ set(STE_CORE_SOURCES
         src/persistence/DatabaseRepository.cpp
         src/persistence/DatabaseWorker.h
         src/persistence/DatabaseWorker.cpp
+        src/models/NodeTreeModel.h
+        src/models/NodeTreeModel.cpp
+        src/ui/MainWindow.h
+        src/ui/MainWindow.cpp
         src/ui/PasswordDialog.h
         src/ui/PasswordDialog.cpp
 )

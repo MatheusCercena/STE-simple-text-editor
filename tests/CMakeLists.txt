@@ -77,3 +77,28 @@ add_test(NAME test_password_dialog COMMAND test_password_dialog)
 set_tests_properties(test_password_dialog PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_node_tree_model
+        test_node_tree_model.cpp
+)
+
+target_link_libraries(test_node_tree_model PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_node_tree_model COMMAND test_node_tree_model)
+
+add_executable(test_sidebar_tree
+        test_sidebar_tree.cpp
+)
+
+target_link_libraries(test_sidebar_tree PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_sidebar_tree COMMAND test_sidebar_tree)
+set_tests_properties(test_sidebar_tree PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
