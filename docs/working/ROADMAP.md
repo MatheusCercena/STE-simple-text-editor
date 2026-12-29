@@ -29,7 +29,7 @@
 - [x] **M2.4-refactor:** Extract `SidebarWidget` (`src/ui/`) from `MainWindow` (sidebar tree view, context menu, F2 rename, expansion-state preservation, heading index container) and segment `CMakeLists.txt` source lists by layer (CONVENTIONS.md §2.1).
 - [x] **M2.4a:** Implement `NoteCache` (LRU 10 pages / 15 MB) and `SessionController` (`src/app/`: note switching, `isDirty` tracking, 1-minute auto-save timer, FR-07 save status state machine, and NFR-17 minimize/restore hibernation hooks) with unit tests.
 - [x] **M2.4b:** Wire `SessionController` into `MainWindow` (node selection, `changeEvent` light hibernation NFR-17, `closeEvent` flush) and add the discreet save status indicator (FR-07) with offscreen tests.
-- [ ] **M2.5-refactor:** Split `MainToolbar.cpp` (1055 lines) by subdomain (`MainToolbar.cpp`, `MainToolbar_Sections.cpp`, `MainToolbar_Icons.cpp`) to keep UI files within the `CONVENTIONS.md` §2.1 target range before adding new toolbar controls.
+- [x] **M2.5-refactor:** Split `MainToolbar.cpp` (1055 lines) by subdomain (`MainToolbar.cpp`, `MainToolbar_Sections.cpp`, `MainToolbar_Icons.cpp`) to keep UI files within the `CONVENTIONS.md` §2.1 target range before adding new toolbar controls.
 - [ ] **M2.5a:** Implement `HeadingIndex` (300 ms debounce, lower half of the sidebar, FR-17) and wire heading navigation to `NoteEditor` with offscreen tests.
 - [ ] **M2.5b:** Implement curated special-character picker (FR-16, 150–200 symbols) in `MainToolbar` and `NoteEditor` with offscreen tests, and create milestone tag `v0.2.0-alpha.1`.
 
