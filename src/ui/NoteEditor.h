@@ -4,6 +4,8 @@
 
 #include <QTextEdit>
 
+#include <functional>
+
 class QContextMenuEvent;
 class QMimeData;
 class QMouseEvent;
@@ -28,6 +30,11 @@ public:
     void resetZoom();
 
     void setCuratedFontCategory(FontCategory category);
+    void setPromptForRichPasteEnabled(bool enabled) noexcept;
+    bool promptForRichPasteEnabled() const noexcept;
+    // Optional confirmation callback invoked when promptForRichPasteEnabled() is true
+    // and pasted MIME data contains HTML. If unset, paste falls back to plain text.
+    void setRichPasteConfirmCallback(std::function<bool()> callback);
     void jumpToBlock(int blockNumber);
     void triggerVisibleImagesLoad();
 
@@ -50,6 +57,8 @@ private:
     FontCategory m_defaultFontCategory = FontCategory::SansSerif;
     qreal m_baseFontPointSize = static_cast<qreal>(kDefaultFontPointSize);
     int m_zoomPercent = kDefaultZoomPercent;
+    bool m_promptForRichPasteEnabled = false;
+    std::function<bool()> m_richPasteConfirmCallback;
 };
 
 } // namespace ste

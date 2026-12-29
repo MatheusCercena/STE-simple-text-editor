@@ -144,3 +144,17 @@ add_test(NAME test_note_editor COMMAND test_note_editor)
 set_tests_properties(test_note_editor PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_html_sanitizer
+        test_html_sanitizer.cpp
+)
+
+target_link_libraries(test_html_sanitizer PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_html_sanitizer COMMAND test_html_sanitizer)
+set_tests_properties(test_html_sanitizer PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

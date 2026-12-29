@@ -1,6 +1,7 @@
 #include "ui/NoteEditor.h"
 
 #include "ui/NoteDocument.h"
+#include "utils/HtmlSanitizer.h"
 
 #include <QColor>
 #include <QContextMenuEvent>
@@ -15,6 +16,7 @@
 #include <QTextCursor>
 
 #include <algorithm>
+#include <utility>
 
 namespace ste {
 
@@ -96,6 +98,18 @@ void NoteEditor::setCuratedFontCategory(FontCategory category) {
     applyScaledFont();
 }
 
+void NoteEditor::setPromptForRichPasteEnabled(bool enabled) noexcept {
+    m_promptForRichPasteEnabled = enabled;
+}
+
+bool NoteEditor::promptForRichPasteEnabled() const noexcept {
+    return m_promptForRichPasteEnabled;
+}
+
+void NoteEditor::setRichPasteConfirmCallback(std::function<bool()> callback) {
+    m_richPasteConfirmCallback = std::move(callback);
+}
+
 void NoteEditor::jumpToBlock(int blockNumber) {
     if (blockNumber < 0 || document() == nullptr) {
         return;
@@ -114,8 +128,22 @@ void NoteEditor::triggerVisibleImagesLoad() {
 }
 
 void NoteEditor::insertFromMimeData(const QMimeData* source) {
-    // Safe plain-text-only paste stub; M2.3 adds optional sanitized HTML paste (FR-15, NFR-18).
-    if (source != nullptr && source->hasText()) {
+    if (source == nullptr) {
+        return;
+    }
+
+    // Default to safe plain-text-only paste (FR-15); only insert sanitized HTML when
+    // prompting is enabled and explicitly confirmed (FR-15, NFR-18).
+    if (m_promptForRichPasteEnabled && source->hasHtml() && m_richPasteConfirmCallback &&
+        m_richPasteConfirmCallback()) {
+        const QString sanitizedHtml = HtmlSanitizer::sanitize(source->html());
+        if (!sanitizedHtml.isEmpty()) {
+            textCursor().insertHtml(sanitizedHtml);
+            return;
+        }
+    }
+
+    if (source->hasText()) {
         insertPlainText(source->text());
     }
 }

@@ -106,6 +106,8 @@ set(STE_CORE_SOURCES
         src/utils/SecureBuffer.cpp
         src/utils/FontRegistry.h
         src/utils/FontRegistry.cpp
+        src/utils/HtmlSanitizer.h
+        src/utils/HtmlSanitizer.cpp
         src/app/SingleInstanceLock.h
         src/app/SingleInstanceLock.cpp
         src/persistence/SqliteConnection.h
