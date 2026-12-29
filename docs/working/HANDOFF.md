@@ -3,18 +3,18 @@
 * **Date:** 2026-12-29
 * **Status:** READY
 * **Current milestone:** M2 — Text Editor, Layout & Auto-Save (`v0.2.0-alpha.1`)
-* **Last green commit:** `1253cf4` (`feat(app): implement NoteCache and SessionController`)
-* **Last completed task:** `M2.4a`: Implemented `NoteCache` (LRU 10 pages / 15 MB) and `SessionController` (auto-save, dirty tracking, FR-07 status, NFR-17 hibernation) with unit tests
+* **Last green commit:** `ab77da7` (`feat(ui): wire SessionController and FR-07 save status indicator`)
+* **Last completed task:** `M2.4b`: Wired `SessionController` into `MainWindow` (node selection, caching, NFR-17 minimize/restore, `closeEvent` flush) and added FR-07 discreet save status indicator in `MainToolbar`
 
 ## Build and Test Status
-* **Build (`debug`):** Passing cleanly (`ste_core`, `simple-text-editor`, 16 test targets; 0 errors, 0 warnings)
+* **Build (`debug`):** Passing cleanly (`ste_core`, `simple-text-editor`, 17 test targets; 0 errors, 0 warnings)
 * **Format (`clang-format`):** Passing cleanly on all changed `.h`/`.cpp` files
-* **Tests (`ctest`):** Passing (`16/16` in `debug`, 4.00 s)
+* **Tests (`ctest`):** Passing (`17/17` in `debug`, 4.14 s)
 
 ## Current Open Items / Blockers
-* **Refactoring watch (non-blocking):** `DatabaseRepository.cpp` (1449 lines), `MainToolbar.cpp` (974 lines), `NoteEditor.cpp` (733 lines), `HtmlSanitizer.cpp` (699 lines), `DatabaseWorker.cpp` (497 lines), `MainWindow.cpp` (487 lines).
+* **Refactoring watch (non-blocking):** `DatabaseRepository.cpp` (1449 lines), `NoteEditor.cpp` (733 lines), `HtmlSanitizer.cpp` (699 lines), `MainWindow.cpp` (667 lines), `DatabaseWorker.cpp` (497 lines). `MainToolbar.cpp` (1055 lines) scheduled next in `M2.5-refactor`.
 * **TODO (M5 packaging):** Add Arch `PKGBUILD` system font deps and copy Noto `.ttf` + `OFL.txt` into `<dist>/fonts/` for the portable build.
-* None blocking `M2.4b`.
+* None blocking `M2.5-refactor`.
 
 ## Next Task
-* `M2.4b`: Wire `SessionController` into `MainWindow` (node switching, light hibernation NFR-17, `closeEvent` flush) and add discreet save status indicator (FR-07)
+* `M2.5-refactor`: Split `MainToolbar.cpp` (1055 lines) by subdomain (`MainToolbar.cpp`, `MainToolbar_Sections.cpp`, `MainToolbar_Icons.cpp`)
