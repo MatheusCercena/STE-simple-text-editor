@@ -28,7 +28,7 @@
   * Non-Qt resources (`sqlite3*`, `sqlite3_stmt*`, `WebPPicture`, sensitive buffers) **must** be wrapped in RAII classes or `std::unique_ptr` with a custom deleter. Zero raw `new`/`delete`.
 * **Signals & Slots:** Use exclusively the modern function-pointer syntax (`connect(sender, &Sender::sig, receiver, &Receiver::slot)`), never `SIGNAL()`/`SLOT()`.
 * **Error Handling:** Avoid letting exceptions cross Qt boundaries; use `ste::Result<T>` for fallible I/O, database, and image operations.
-* **Formatting:** Delegated to `.clang-format.yaml` at the repository root.
+* **Formatting:** Delegated to `.clang-format` at the repository root.
 
 ---
 
@@ -49,7 +49,7 @@ Format: `<type>(<scope>): <short imperative description in English>`
   * `test`: adding or updating tests
   * `docs`: documentation (`docs/living/`, `README.md`, `AGENTS.md`)
   * `build`: CMake, presets, dependencies, packaging
-  * `chore`: general maintenance (`.gitignore`, `.clang-format.yaml`)
+  * `chore`: general maintenance (`.gitignore`, `.clang-format`)
 * **Common scopes:** `app`, `ui`, `models`, `persistence`, `images`, `spell`, `export`, `cmake`, `docs`.
 * **Examples:**
   * `build(cmake): add debug-asan and release-lto presets`
