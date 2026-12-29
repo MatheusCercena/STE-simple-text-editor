@@ -11,8 +11,7 @@ namespace ste {
 using NodeId = std::int64_t;
 using ImageId = std::int64_t;
 
-template <typename T>
-struct Result {
+template <typename T> struct Result {
     std::optional<T> value;
     QString error;
 

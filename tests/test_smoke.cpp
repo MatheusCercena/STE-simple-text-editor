@@ -54,9 +54,7 @@ private slots:
         }
     }
 
-    void libwebpLinked() {
-        QVERIFY(WebPGetEncoderVersion() != 0);
-    }
+    void libwebpLinked() { QVERIFY(WebPGetEncoderVersion() != 0); }
 
     void libhunspellLinked() {
         Hunspell spell("/dev/null", "/dev/null");

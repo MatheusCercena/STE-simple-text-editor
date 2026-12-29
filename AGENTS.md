@@ -26,8 +26,8 @@ cmake --build --preset debug
 # Run tests
 ctest --preset debug --output-on-failure
 
-# Format changed files (if clang-format is installed)
-clang-format -i <files>
+# Format changed files
+clang-format --style=file:.clang-format.yaml -i <files>
 ```
 
 ## 4. Invariants ("Never Do")
@@ -42,7 +42,7 @@ clang-format -i <files>
 1. Read `AGENTS.md`, `HANDOFF.md`, and `CURRENT_TASK.md`.
 2. Read only the files listed under `Allowed Reading`.
 3. Implement strictly the scope of the active task following `docs/living/CONVENTIONS.md`.
-4. Format changed C++ files with `clang-format -i <files>` when installed; otherwise follow `.clang-format.yaml` manually.
+4. Format changed C++ files with `clang-format --style=file:.clang-format.yaml -i <files>`.
 5. Run `cmake --build --preset debug` and `ctest --preset debug --output-on-failure`.
 6. After build and tests pass, check off completed items in `docs/working/ROADMAP.md` and advance `docs/working/CURRENT_TASK.md` to the next task.
 7. Run `git add` and `git commit` automatically with a Conventional Commit message per `docs/living/CONVENTIONS.md`.
