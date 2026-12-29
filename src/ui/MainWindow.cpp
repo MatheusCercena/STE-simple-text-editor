@@ -3,6 +3,7 @@
 #include "models/NodeTreeModel.h"
 #include "persistence/DatabaseWorker.h"
 #include "ui/MainToolbar.h"
+#include "ui/NoteEditor.h"
 #include "ui/TrashDialog.h"
 
 #include <QAbstractItemView>
@@ -79,44 +80,44 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setPalette(darkPalette);
     setAutoFillBackground(true);
 
-    setStyleSheet(
-        QStringLiteral("QMainWindow,"
-                       "QSplitter#sidebarSplitter,"
-                       "QWidget#headingIndexContainer,"
-                       "QWidget#editorPlaceholder { background-color: #000000; color: #FFFFFF; }"
-                       "QSplitter::handle:horizontal { background-color: #1F1F1F; width: 2px; }"
-                       "QSplitter::handle:vertical { background-color: #1F1F1F; height: 2px; }"
-                       "QTreeView#sidebarTreeView {"
-                       "  background-color: #000000;"
-                       "  color: #FFFFFF;"
-                       "  border: none;"
-                       "  outline: 0;"
-                       "}"
-                       "QTreeView#sidebarTreeView::item { padding: 3px 6px; }"
-                       "QTreeView#sidebarTreeView::item:selected {"
-                       "  background-color: #222222;"
-                       "  color: #FFFFFF;"
-                       "}"
-                       "QTreeView#sidebarTreeView::item:hover {"
-                       "  background-color: #141414;"
-                       "}"
-                       "QToolButton#toolbarRevealButton {"
-                       "  background-color: #0D0D0D;"
-                       "  color: #FFFFFF;"
-                       "  border: 1px solid #2A2A2A;"
-                       "  border-radius: 3px;"
-                       "}"
-                       "QToolButton#toolbarRevealButton:hover {"
-                       "  background-color: #222222;"
-                       "  border-color: #444444;"
-                       "}"
-                       "QMenu {"
-                       "  background-color: #0D0D0D;"
-                       "  color: #FFFFFF;"
-                       "  border: 1px solid #2A2A2A;"
-                       "}"
-                       "QMenu::item:selected { background-color: #222222; }"
-                       "QMenu::item:disabled { color: #666666; }"));
+    setStyleSheet(QStringLiteral(
+        "QMainWindow,"
+        "QSplitter#sidebarSplitter,"
+        "QWidget#headingIndexContainer,"
+        "QTextEdit#noteEditor { background-color: #000000; color: #FFFFFF; border: none; }"
+        "QSplitter::handle:horizontal { background-color: #1F1F1F; width: 2px; }"
+        "QSplitter::handle:vertical { background-color: #1F1F1F; height: 2px; }"
+        "QTreeView#sidebarTreeView {"
+        "  background-color: #000000;"
+        "  color: #FFFFFF;"
+        "  border: none;"
+        "  outline: 0;"
+        "}"
+        "QTreeView#sidebarTreeView::item { padding: 3px 6px; }"
+        "QTreeView#sidebarTreeView::item:selected {"
+        "  background-color: #222222;"
+        "  color: #FFFFFF;"
+        "}"
+        "QTreeView#sidebarTreeView::item:hover {"
+        "  background-color: #141414;"
+        "}"
+        "QToolButton#toolbarRevealButton {"
+        "  background-color: #0D0D0D;"
+        "  color: #FFFFFF;"
+        "  border: 1px solid #2A2A2A;"
+        "  border-radius: 3px;"
+        "}"
+        "QToolButton#toolbarRevealButton:hover {"
+        "  background-color: #222222;"
+        "  border-color: #444444;"
+        "}"
+        "QMenu {"
+        "  background-color: #0D0D0D;"
+        "  color: #FFFFFF;"
+        "  border: 1px solid #2A2A2A;"
+        "}"
+        "QMenu::item:selected { background-color: #222222; }"
+        "QMenu::item:disabled { color: #666666; }"));
 
     // Single top toolbar without any traditional menu bar (FR-01, FR-02, FR-05, FR-08).
     m_mainToolbar = new MainToolbar(this);
@@ -177,13 +178,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(m_nodeTreeModel, &NodeTreeModel::nodeRenameRequested, this,
             &MainWindow::renameNodeRequested);
 
-    m_editorPlaceholder = new QWidget(m_splitter);
-    m_editorPlaceholder->setObjectName(QStringLiteral("editorPlaceholder"));
-    m_editorPlaceholder->setPalette(darkPalette);
-    m_editorPlaceholder->setAutoFillBackground(true);
+    m_noteEditor = new NoteEditor(m_splitter);
 
     m_splitter->addWidget(m_sidebarSplitter);
-    m_splitter->addWidget(m_editorPlaceholder);
+    m_splitter->addWidget(m_noteEditor);
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
     m_splitter->setSizes({kDefaultSidebarWidth, kDefaultWindowWidth - kDefaultSidebarWidth});
@@ -226,6 +224,10 @@ NodeTreeModel* MainWindow::nodeTreeModel() const noexcept {
 
 QTreeView* MainWindow::sidebarTreeView() const noexcept {
     return m_sidebarTreeView;
+}
+
+NoteEditor* MainWindow::noteEditor() const noexcept {
+    return m_noteEditor;
 }
 
 QAction* MainWindow::openTrashAction() const noexcept {

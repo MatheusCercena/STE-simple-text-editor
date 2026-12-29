@@ -31,6 +31,7 @@ namespace ste {
 class DatabaseWorker;
 class MainToolbar;
 class NodeTreeModel;
+class NoteEditor;
 class TrashDialog;
 
 class MainWindow : public QMainWindow {
@@ -48,6 +49,7 @@ public:
     QWidget* headingIndexContainer() const noexcept;
     NodeTreeModel* nodeTreeModel() const noexcept;
     QTreeView* sidebarTreeView() const noexcept;
+    NoteEditor* noteEditor() const noexcept;
     QAction* openTrashAction() const noexcept;
     TrashDialog* trashDialog() const noexcept;
     bool isToolbarPinned() const noexcept;
@@ -97,7 +99,7 @@ private:
     NodeTreeModel* m_nodeTreeModel = nullptr;
     QTreeView* m_sidebarTreeView = nullptr;
     QWidget* m_headingIndexContainer = nullptr;
-    QWidget* m_editorPlaceholder = nullptr;
+    NoteEditor* m_noteEditor = nullptr;
     QShortcut* m_renameShortcut = nullptr;
     TrashDialog* m_trashDialog = nullptr;
     QPointer<DatabaseWorker> m_databaseWorker;

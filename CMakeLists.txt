@@ -104,6 +104,8 @@ endif()
 set(STE_CORE_SOURCES
         src/utils/SecureBuffer.h
         src/utils/SecureBuffer.cpp
+        src/utils/FontRegistry.h
+        src/utils/FontRegistry.cpp
         src/app/SingleInstanceLock.h
         src/app/SingleInstanceLock.cpp
         src/persistence/SqliteConnection.h
@@ -118,6 +120,10 @@ set(STE_CORE_SOURCES
         src/ui/MainToolbar.cpp
         src/ui/MainWindow.h
         src/ui/MainWindow.cpp
+        src/ui/NoteDocument.h
+        src/ui/NoteDocument.cpp
+        src/ui/NoteEditor.h
+        src/ui/NoteEditor.cpp
         src/ui/PasswordDialog.h
         src/ui/PasswordDialog.cpp
         src/ui/TrashDialog.h

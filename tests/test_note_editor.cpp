@@ -1,0 +1,368 @@
+#include "models/NodeTreeModel.h"
+#include "ui/MainWindow.h"
+#include "ui/NoteDocument.h"
+#include "ui/NoteEditor.h"
+#include "utils/FontRegistry.h"
+
+#include <QColor>
+#include <QFont>
+#include <QImage>
+#include <QMimeData>
+#include <QPalette>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextBlockFormat>
+#include <QTextCursor>
+#include <QUrl>
+#include <QtTest>
+
+#include <vector>
+
+namespace {
+
+// Thin subclass exposing protected loadResource() for direct unit testing.
+class TestableNoteDocument : public ste::NoteDocument {
+public:
+    using ste::NoteDocument::loadResource;
+    using ste::NoteDocument::NoteDocument;
+};
+
+// Thin subclass exposing protected insertFromMimeData() for direct unit testing.
+class TestableNoteEditor : public ste::NoteEditor {
+public:
+    using ste::NoteEditor::insertFromMimeData;
+    using ste::NoteEditor::NoteEditor;
+};
+
+QImage makeSolidImage(int width, int height, const QColor& color) {
+    QImage image(width, height, QImage::Format_ARGB32);
+    image.fill(color);
+    return image;
+}
+
+void verifyAllBlocksHaveDefaultLineSpacing(const QTextDocument& doc, const char* stage) {
+    int count = 0;
+    for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
+        const QTextBlockFormat fmt = block.blockFormat();
+        QVERIFY2(fmt.lineHeightType() == QTextBlockFormat::ProportionalHeight,
+                 qPrintable(QStringLiteral("%1 block %2 lineHeightType=%3")
+                                .arg(QLatin1StringView(stage))
+                                .arg(block.blockNumber())
+                                .arg(fmt.lineHeightType())));
+        QVERIFY2(
+            qFuzzyCompare(fmt.lineHeight(), static_cast<qreal>(ste::kDefaultLineHeightPercent)),
+            qPrintable(QStringLiteral("%1 block %2 lineHeight=%3")
+                           .arg(QLatin1StringView(stage))
+                           .arg(block.blockNumber())
+                           .arg(fmt.lineHeight())));
+        ++count;
+    }
+    QVERIFY(count >= 1);
+}
+
+} // namespace
+
+class TestNoteEditor : public QObject {
+    Q_OBJECT
+
+private slots:
+    void curatedFontRegistryFollowsAdr0006();
+    void loadFontsFromMissingOrEmptyDirectoryReturnsZero();
+    void noteDocumentBlocksExternalSchemesAndServesCachedImages();
+    void noteDocumentEvictsDecodedImagesByByteLimit();
+    void noteDocumentEnforces125PercentLineSpacing();
+    void noteEditorDefaultsAndZoomClampingWithTenPercentSteps();
+    void noteEditorJumpToBlockAndSafePlainTextPaste();
+    void undoRedoIsScopedToActiveDocumentAndExcludesSidebarTree();
+};
+
+void TestNoteEditor::curatedFontRegistryFollowsAdr0006() {
+    const auto& fonts = ste::FontRegistry::curatedFonts();
+    QCOMPARE(fonts.size(), static_cast<std::size_t>(3));
+
+    const QStringList expectedPrimary = {
+        QStringLiteral("Noto Sans"),
+        QStringLiteral("Noto Serif"),
+        QStringLiteral("Noto Sans Mono"),
+    };
+    QCOMPARE(ste::FontRegistry::primaryFamilyNames(), expectedPrimary);
+
+    // Sans-serif default with DejaVu and generic fallbacks.
+    const QFont sans = ste::FontRegistry::defaultFont();
+    QCOMPARE(sans.pointSize(), 11);
+    QCOMPARE(sans.families(),
+             (QStringList{QStringLiteral("Noto Sans"), QStringLiteral("DejaVu Sans"),
+                          QStringLiteral("sans-serif")}));
+
+    // Serif fallback chain.
+    const QFont serif = ste::FontRegistry::createFont(ste::FontCategory::Serif);
+    QCOMPARE(serif.pointSize(), 11);
+    QCOMPARE(serif.families(),
+             (QStringList{QStringLiteral("Noto Serif"), QStringLiteral("DejaVu Serif"),
+                          QStringLiteral("serif")}));
+
+    // Monospace fallback chain.
+    const QFont mono = ste::FontRegistry::createFont(ste::FontCategory::Monospace);
+    QCOMPARE(mono.pointSize(), 11);
+    QVERIFY(mono.fixedPitch());
+    QCOMPARE(mono.families(),
+             (QStringList{QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono"),
+                          QStringLiteral("monospace")}));
+
+    // Cursive must not exist in the curated registry.
+    QVERIFY(!ste::FontRegistry::findSpecByFamily(QStringLiteral("cursive")).has_value());
+    QVERIFY(ste::FontRegistry::findSpecByFamily(QStringLiteral("DejaVu Sans Mono")).has_value());
+    QVERIFY(ste::FontRegistry::findSpecByFamily(QStringLiteral("noto serif")).has_value());
+}
+
+void TestNoteEditor::loadFontsFromMissingOrEmptyDirectoryReturnsZero() {
+    QCOMPARE(ste::FontRegistry::loadFontsFromDirectory(QString()), 0);
+    QCOMPARE(ste::FontRegistry::loadFontsFromDirectory(
+                 QStringLiteral("/nonexistent/ste_missing_fonts_dir")),
+             0);
+
+    QTemporaryDir emptyDir;
+    QVERIFY(emptyDir.isValid());
+    QCOMPARE(ste::FontRegistry::loadFontsFromDirectory(emptyDir.path()), 0);
+}
+
+void TestNoteEditor::noteDocumentBlocksExternalSchemesAndServesCachedImages() {
+    TestableNoteDocument doc;
+    QSignalSpy requestSpy(&doc, &ste::NoteDocument::imageRequested);
+
+    const QList<QUrl> blockedUrls = {
+        QUrl(QStringLiteral("http://example.com/a.png")),
+        QUrl(QStringLiteral("https://example.com/a.png")),
+        QUrl(QStringLiteral("file:///etc/passwd")),
+        QUrl(QStringLiteral("ftp://example.com/a.webp")),
+        QUrl(QStringLiteral("data:image/png;base64,AAAA")),
+        QUrl(QStringLiteral("qrc:/icons/test.png")),
+        QUrl(QStringLiteral("db://other/42")),
+        QUrl(QStringLiteral("db://img/notanumber")),
+        QUrl(QStringLiteral("db://img/42?query=1")),
+        QUrl(QStringLiteral("db://img/42#frag")),
+    };
+
+    for (const QUrl& url : blockedUrls) {
+        const QVariant res = doc.loadResource(QTextDocument::ImageResource, url);
+        QVERIFY2(!res.isValid(),
+                 qPrintable(QStringLiteral("URL was not blocked: ") + url.toString()));
+    }
+    QCOMPARE(requestSpy.count(), 0);
+
+    // Non-image resource types are blocked even with db://img/... scheme.
+    QVERIFY(!doc.loadResource(QTextDocument::StyleSheetResource, QUrl(QStringLiteral("db://img/1")))
+                 .isValid());
+    QCOMPARE(requestSpy.count(), 0);
+
+    // Valid uncached image URL emits imageRequested(id) and returns empty variant.
+    const QVariant missing =
+        doc.loadResource(QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/42")));
+    QVERIFY(!missing.isValid());
+    QCOMPARE(requestSpy.count(), 1);
+    QCOMPARE(requestSpy.at(0).at(0).value<ste::ImageId>(), static_cast<ste::ImageId>(42));
+
+    // Cached decoded image is served directly without re-emitting imageRequested.
+    const QImage red = makeSolidImage(4, 4, Qt::red);
+    doc.registerDecodedImage(42, red);
+    const QVariant hit =
+        doc.loadResource(QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/42")));
+    QVERIFY(hit.isValid());
+    QCOMPARE(hit.value<QImage>(), red);
+    QCOMPARE(requestSpy.count(), 1);
+
+    // Pending image token is served under db://img/pending/<token>.
+    const QImage blue = makeSolidImage(2, 2, Qt::blue);
+    doc.registerPendingImage(7, blue);
+    const QVariant pendingHit =
+        doc.loadResource(QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/pending/7")));
+    QVERIFY(pendingHit.isValid());
+    QCOMPARE(pendingHit.value<QImage>(), blue);
+
+    // Clearing cache drops both decoded and pending images.
+    doc.clearImageCache();
+    QVERIFY(
+        !doc.loadResource(QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/pending/7")))
+             .isValid());
+    QVERIFY(!doc.loadResource(QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/42")))
+                 .isValid());
+    QCOMPARE(requestSpy.count(), 2);
+}
+
+void TestNoteEditor::noteDocumentEvictsDecodedImagesByByteLimit() {
+    TestableNoteDocument doc;
+    const QImage img = makeSolidImage(4, 4, Qt::green); // 4 * 4 * 4 = 64 bytes
+    const std::size_t imgBytes = static_cast<std::size_t>(img.sizeInBytes());
+    QVERIFY(imgBytes > 0);
+
+    doc.setImageCacheLimitBytes(imgBytes * 2);
+    doc.registerDecodedImage(1, img);
+    doc.registerDecodedImage(2, img);
+
+    // Touch image 1 so image 2 becomes least recently used.
+    QVERIFY(doc.loadResource(QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/1")))
+                .isValid());
+
+    doc.registerDecodedImage(3, img); // Evicts image 2.
+
+    QSignalSpy requestSpy(&doc, &ste::NoteDocument::imageRequested);
+    QVERIFY(doc.loadResource(QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/1")))
+                .isValid());
+    QVERIFY(doc.loadResource(QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/3")))
+                .isValid());
+    QCOMPARE(requestSpy.count(), 0);
+
+    QVERIFY(!doc.loadResource(QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/2")))
+                 .isValid());
+    QCOMPARE(requestSpy.count(), 1);
+    QCOMPARE(requestSpy.at(0).at(0).value<ste::ImageId>(), static_cast<ste::ImageId>(2));
+}
+
+void TestNoteEditor::noteDocumentEnforces125PercentLineSpacing() {
+    ste::NoteDocument doc;
+    QVERIFY(!doc.isModified());
+    QVERIFY(!doc.isUndoAvailable());
+    verifyAllBlocksHaveDefaultLineSpacing(doc, "initial");
+
+    doc.setPlainText(QStringLiteral("Line 1\nLine 2\nLine 3"));
+    verifyAllBlocksHaveDefaultLineSpacing(doc, "setPlainText");
+
+    doc.setHtml(QStringLiteral("<p>First</p><h1>Heading</h1><p>Last</p>"));
+    verifyAllBlocksHaveDefaultLineSpacing(doc, "setHtml");
+
+    doc.setHtml(QStringLiteral("<h1 style=\"line-height:100%\">Single</h1>"));
+    verifyAllBlocksHaveDefaultLineSpacing(doc, "setHtmlSingle");
+
+    doc.clear();
+    verifyAllBlocksHaveDefaultLineSpacing(doc, "clear");
+}
+
+void TestNoteEditor::noteEditorDefaultsAndZoomClampingWithTenPercentSteps() {
+    ste::NoteEditor editor;
+    QCOMPARE(editor.zoomPercent(), 100);
+    QCOMPARE(editor.font().pointSizeF(), 11.0);
+    QCOMPARE(editor.font().families(),
+             (QStringList{QStringLiteral("Noto Sans"), QStringLiteral("DejaVu Sans"),
+                          QStringLiteral("sans-serif")}));
+    QCOMPARE(editor.palette().color(QPalette::Base), QColor(Qt::black));
+    QCOMPARE(editor.palette().color(QPalette::Window), QColor(Qt::black));
+    QCOMPARE(editor.palette().color(QPalette::Text), QColor(Qt::white));
+
+    QSignalSpy zoomSpy(&editor, &ste::NoteEditor::zoomPercentChanged);
+
+    editor.zoomInStep();
+    QCOMPARE(editor.zoomPercent(), 110);
+    QVERIFY(qFuzzyCompare(editor.font().pointSizeF(), 12.1));
+
+    editor.zoomOutStep();
+    QCOMPARE(editor.zoomPercent(), 100);
+    QVERIFY(qFuzzyCompare(editor.font().pointSizeF(), 11.0));
+
+    editor.setZoomPercent(500);
+    QCOMPARE(editor.zoomPercent(), 200);
+    QVERIFY(qFuzzyCompare(editor.font().pointSizeF(), 22.0));
+
+    // Redundant clamped call emits no extra signal.
+    const qsizetype countAtMax = zoomSpy.count();
+    editor.zoomInStep();
+    QCOMPARE(editor.zoomPercent(), 200);
+    QCOMPARE(zoomSpy.count(), countAtMax);
+
+    editor.setZoomPercent(10);
+    QCOMPARE(editor.zoomPercent(), 50);
+    QVERIFY(qFuzzyCompare(editor.font().pointSizeF(), 5.5));
+
+    editor.resetZoom();
+    QCOMPARE(editor.zoomPercent(), 100);
+    QVERIFY(qFuzzyCompare(editor.font().pointSizeF(), 11.0));
+
+    editor.setCuratedFontCategory(ste::FontCategory::Monospace);
+    QCOMPARE(editor.font().families(),
+             (QStringList{QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono"),
+                          QStringLiteral("monospace")}));
+}
+
+void TestNoteEditor::noteEditorJumpToBlockAndSafePlainTextPaste() {
+    TestableNoteEditor editor;
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+
+    editor.setPlainText(QStringLiteral("Block 0\nBlock 1\nBlock 2\nBlock 3"));
+    editor.jumpToBlock(2);
+    QCOMPARE(editor.textCursor().blockNumber(), 2);
+
+    editor.jumpToBlock(999); // Out-of-bounds is safely ignored.
+    QCOMPARE(editor.textCursor().blockNumber(), 2);
+
+    QMimeData mime;
+    mime.setHtml(QStringLiteral("<b>Bold</b> <img src=\"http://evil.invalid/x.png\">"));
+    mime.setText(QStringLiteral("Safe plain text"));
+    editor.insertFromMimeData(&mime);
+    QVERIFY(editor.toPlainText().contains(QStringLiteral("Safe plain text")));
+    QVERIFY(!editor.toHtml().contains(QStringLiteral("evil.invalid")));
+}
+
+void TestNoteEditor::undoRedoIsScopedToActiveDocumentAndExcludesSidebarTree() {
+    // Separate NoteDocument instances have independent undo stacks.
+    ste::NoteDocument docA;
+    ste::NoteDocument docB;
+
+    QTextCursor cursorA(&docA);
+    cursorA.insertText(QStringLiteral("Alpha"));
+    QTextCursor cursorB(&docB);
+    cursorB.insertText(QStringLiteral("Beta"));
+
+    docA.undo();
+    QCOMPARE(docA.toPlainText(), QString());
+    QCOMPARE(docB.toPlainText(), QStringLiteral("Beta"));
+
+    // MainWindow editor undo/redo (Ctrl+Z / Ctrl+Y) excludes sidebar tree mutations.
+    ste::MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    ste::NodeTreeModel* tree = window.nodeTreeModel();
+    ste::NoteEditor* editor = window.noteEditor();
+    QVERIFY(tree != nullptr);
+    QVERIFY(editor != nullptr);
+
+    std::vector<ste::NodeMeta> initialNodes = {
+        ste::NodeMeta{
+            .id = 1, .parentId = std::nullopt, .sortOrder = 0, .title = QStringLiteral("Root")},
+    };
+    tree->resetFromMetadata(initialNodes);
+    QVERIFY(!editor->document()->isUndoAvailable());
+
+    editor->setFocus();
+    QApplication::processEvents();
+    QTest::keyClicks(editor, QStringLiteral("Hello"));
+    QCOMPARE(editor->toPlainText(), QStringLiteral("Hello"));
+    verifyAllBlocksHaveDefaultLineSpacing(*editor->document(), "afterTyping");
+
+    // Mutate the sidebar tree after typing.
+    std::vector<ste::NodeMeta> updatedNodes = {
+        ste::NodeMeta{.id = 1,
+                      .parentId = std::nullopt,
+                      .sortOrder = 0,
+                      .title = QStringLiteral("Renamed Root")},
+        ste::NodeMeta{.id = 2, .parentId = 1, .sortOrder = 0, .title = QStringLiteral("Child")},
+    };
+    tree->resetFromMetadata(updatedNodes);
+
+    // Ctrl+Z undoes editor text only; sidebar tree stays untouched.
+    QTest::keyClick(editor, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(editor->toPlainText(), QString());
+    QCOMPARE(tree->rowCount(), 1);
+    QCOMPARE(tree->titleForNodeId(1), QStringLiteral("Renamed Root"));
+    QCOMPARE(tree->rowCount(tree->indexForNodeId(1)), 1);
+
+    // Ctrl+Y redoes editor text only; sidebar tree stays untouched.
+    QTest::keyClick(editor, Qt::Key_Y, Qt::ControlModifier);
+    QCOMPARE(editor->toPlainText(), QStringLiteral("Hello"));
+    QCOMPARE(tree->titleForNodeId(1), QStringLiteral("Renamed Root"));
+    QCOMPARE(tree->rowCount(tree->indexForNodeId(1)), 1);
+}
+
+QTEST_MAIN(TestNoteEditor)
+#include "test_note_editor.moc"

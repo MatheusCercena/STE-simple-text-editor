@@ -1,5 +1,6 @@
 #include "ui/MainToolbar.h"
 #include "ui/MainWindow.h"
+#include "ui/NoteEditor.h"
 #include "ui/TrashDialog.h"
 
 #include <QAction>
@@ -80,10 +81,12 @@ void TestMainLayout::usesThreeElementBlackLayoutWithoutMenuBar() {
     QCOMPARE(sidebarSplitter->widget(1), window.headingIndexContainer());
     QVERIFY(!window.headingIndexContainer()->isVisible());
 
-    auto* editorPlaceholder = mainSplitter->widget(1);
-    QVERIFY(editorPlaceholder != nullptr);
-    QCOMPARE(editorPlaceholder->objectName(), QStringLiteral("editorPlaceholder"));
-    QCOMPARE(editorPlaceholder->palette().color(QPalette::Window), QColor(Qt::black));
+    auto* editor = qobject_cast<ste::NoteEditor*>(mainSplitter->widget(1));
+    QVERIFY(editor != nullptr);
+    QCOMPARE(editor, window.noteEditor());
+    QCOMPARE(editor->objectName(), QStringLiteral("noteEditor"));
+    QCOMPARE(editor->palette().color(QPalette::Window), QColor(Qt::black));
+    QCOMPARE(editor->palette().color(QPalette::Base), QColor(Qt::black));
 
     // Discreet reveal button starts hidden while toolbar is pinned.
     QVERIFY(window.isToolbarPinned());

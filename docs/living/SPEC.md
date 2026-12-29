@@ -75,8 +75,8 @@ FR-13 - Essential text formatting:
   - Lists: bullets, arrows, and/or numbered list, switchable via a dropdown arrow next to the button
   - Text zoom: view scale adjustment from 50% to 200%
 
-FR-14 - Limited font pack:
-  The font selector must offer a lean, curated set by default (1 to 2 options per category: sans-serif, serif, monospace, and cursive), bundled inside the executable/folder (to guarantee identical appearance in portable mode), avoiding visual clutter and excessive disk/memory usage.
+FR-14 - Limited font pack (amended by ADR 0006):
+  The font selector must offer a lean, curated set of 1 font per category across 3 categories — sans-serif (`Noto Sans`), serif (`Noto Serif`), and monospace (`Noto Sans Mono`) — with DejaVu and generic system fallbacks (`DejaVu Sans`/`sans-serif`, `DejaVu Serif`/`serif`, `DejaVu Sans Mono`/`monospace`). The `cursive` category is removed. Fonts are not embedded in the executable or committed to the repository: native Arch Linux builds resolve system fonts (declared in the future `PKGBUILD`), and portable builds load `.ttf`/`.otf` files from an adjacent `<applicationDirPath>/fonts/` folder via `QFontDatabase::addApplicationFont()`. Default new-note typography is `Noto Sans` at `11 pt` (zoom default `100%`, step `10%`, range `50%`–`200%`).
 
 FR-15 - Safe paste by default (plain text):
   When pasting external text (Ctrl+V), the default behavior must be pasting without formatting (plain text). An option must exist in settings to prompt the user asking whether to paste while keeping rich formatting (sanitized so it does not break dark mode).

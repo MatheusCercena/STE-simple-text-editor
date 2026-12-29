@@ -130,3 +130,17 @@ add_test(NAME test_trash_dialog COMMAND test_trash_dialog)
 set_tests_properties(test_trash_dialog PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_note_editor
+        test_note_editor.cpp
+)
+
+target_link_libraries(test_note_editor PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_note_editor COMMAND test_note_editor)
+set_tests_properties(test_note_editor PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
