@@ -5,10 +5,10 @@
 ---
 
 ## M0 — Walking Skeleton & Infrastructure (`v0.0.1-setup`)
-- [ ] **M0.1:** Configure `CMakeLists.txt`, `CMakePresets.json` (`debug`, `release`, `portable`), `.gitignore`, `.clang-format.yaml`, `.clang-tidy.yaml`, and `.editorconfig`.
-- [ ] **M0.2:** Create base headers (`.h`) in `src/utils/`, `src/persistence/`, `src/services/`, `src/models/`, and `src/ui/` per the contracts in `ARCHITECTURE.md`.
-- [ ] **M0.3:** Create `src/main.cpp` with a pure-black `MainWindow` (`#000000`) linking Qt 6 Widgets + SQLCipher + OpenSSL + `libwebp` + `libhunspell`.
-- [ ] **M0.4:** Configure `tests/` with 1 minimal test running via `ctest` and create tag `v0.0.1-setup`.
+- [x] **M0.1:** Configure `CMakeLists.txt`, `CMakePresets.json` (`debug`, `release`, `portable`), `.gitignore`, `.clang-format.yaml`, `.clang-tidy.yaml`, and `.editorconfig`.
+- [x] **M0.2:** Create base headers (`.h`) in `src/utils/`, `src/persistence/`, `src/services/`, `src/models/`, and `src/ui/` per the contracts in `ARCHITECTURE.md`.
+- [x] **M0.3:** Create `src/main.cpp` with a pure-black `MainWindow` (`#000000`) linking Qt 6 Widgets + SQLCipher + OpenSSL + `libwebp` + `libhunspell`.
+- [x] **M0.4:** Configure `tests/` with 1 minimal test running via `ctest` *(done: `tests/test_smoke.cpp` passing)* and create tag `v0.0.1-setup`.
 
 ## M1 — Encrypted Persistence & Hierarchical Tree (`v0.1.0-alpha.1`)
 - [ ] **M1.1:** Implement `SecureBuffer` (`OPENSSL_cleanse` + best-effort `mlock`) and `SingleInstanceLock` (`QLockFile`) with unit tests.

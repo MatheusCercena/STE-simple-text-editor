@@ -259,7 +259,8 @@ public:
         int nearLosslessLevel = 60;
     };
 
-    static Result<EncodedImage> processAndEncode(const QImage& input, const Options& opts = {});
+    static Result<EncodedImage> processAndEncode(const QImage& input, const Options& opts);
+    static Result<EncodedImage> processAndEncode(const QImage& input);
     static Result<QImage> decodeWebP(const QByteArray& webpBlob);
     static bool needsWhiteBackground(const QImage& rgbaImage);
 };
