@@ -119,6 +119,9 @@ set(STE_UI_SOURCES
         src/ui/NoteDocument.cpp
         src/ui/NoteEditor.h
         src/ui/NoteEditor.cpp
+        src/ui/NoteEditor_Formatting.cpp
+        src/ui/NoteEditor_Internal.h
+        src/ui/NoteEditor_Zoom.cpp
         src/ui/PasswordDialog.h
         src/ui/PasswordDialog.cpp
         src/ui/SidebarWidget.h
