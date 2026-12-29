@@ -452,8 +452,18 @@ void SidebarWidget::syncHeadingListWidget() {
         m_headingListWidget->setCurrentRow(restoreRow);
     }
 
+    const bool hasHeadings = !entries.empty();
     if (m_headingEmptyLabel != nullptr) {
-        m_headingEmptyLabel->setVisible(entries.empty());
+        m_headingEmptyLabel->setVisible(!hasHeadings);
+    }
+    if (m_headingIndexContainer != nullptr) {
+        const bool wasVisible = m_headingIndexContainer->isVisible();
+        m_headingIndexContainer->setVisible(hasHeadings);
+        if (hasHeadings && !wasVisible) {
+            const int totalHeight = height() > 0 ? height() : 400;
+            const int half = totalHeight / 2;
+            setSizes({half, totalHeight - half});
+        }
     }
 }
 

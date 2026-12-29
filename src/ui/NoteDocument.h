@@ -28,6 +28,9 @@ public:
     // Enforces NFR-21 default 1.25x proportional line spacing on all blocks.
     void applyDefaultLineSpacing();
 
+    int appliedZoomPercent() const noexcept { return m_appliedZoomPercent; }
+    void setAppliedZoomPercent(int percent) noexcept { m_appliedZoomPercent = percent; }
+
 signals:
     void imageRequested(ImageId id);
 
@@ -51,6 +54,7 @@ private:
     QHash<ImageId, CachedImageEntry> m_decodedImages;
     QHash<int, QImage> m_pendingImages;
     bool m_applyingLineSpacing = false;
+    int m_appliedZoomPercent = 100;
 };
 
 } // namespace ste

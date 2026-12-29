@@ -13,6 +13,7 @@
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPalette>
+#include <QScopedValueRollback>
 #include <QShortcut>
 #include <QString>
 #include <QStringList>
@@ -27,6 +28,7 @@
 #include <QtGlobal>
 
 #include <algorithm>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -155,10 +157,8 @@ NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
                                  "  selection-color: #FFFFFF;"
                                  "}"));
 
-    m_noteDocument = new NoteDocument(this);
-    setDocument(m_noteDocument);
-
-    applyScaledFont();
+    m_defaultDocument = new NoteDocument(this);
+    setActiveNoteDocument(m_defaultDocument);
 
     // Ensure Ctrl+Y always triggers document-scoped Redo alongside Ctrl+Z Undo (FR-13),
     // independent of platform QKeySequence::Redo mappings.
@@ -178,6 +178,96 @@ NoteDocument* NoteEditor::noteDocument() const noexcept {
     return m_noteDocument;
 }
 
+void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
+    NoteDocument* target = (doc != nullptr) ? doc : m_defaultDocument;
+    if (m_noteDocument == target && document() == target) {
+        return;
+    }
+
+    if (m_docContentsChangedConn) {
+        QObject::disconnect(m_docContentsChangedConn);
+    }
+
+    m_noteDocument = target;
+    {
+        const QScopedValueRollback<bool> guard(m_internalFormatUpdate, true);
+        setDocument(m_noteDocument);
+        const int docZoom = m_noteDocument->appliedZoomPercent();
+        applyScaledFont();
+        if (docZoom != m_zoomPercent) {
+            rescaleDocumentFontSizes(docZoom, m_zoomPercent);
+        }
+    }
+
+    m_docContentsChangedConn = connect(m_noteDocument, &QTextDocument::contentsChanged, this,
+                                       &NoteEditor::activeDocumentContentsChanged);
+    emitFormatStateChanged();
+}
+
+void NoteEditor::loadLogicalHtml(const QString& html) {
+    if (m_noteDocument == nullptr) {
+        return;
+    }
+    const QScopedValueRollback<bool> guard(m_internalFormatUpdate, true);
+    setHtml(html);
+    m_noteDocument->setAppliedZoomPercent(kDefaultZoomPercent);
+    applyScaledFont();
+    if (m_zoomPercent != kDefaultZoomPercent) {
+        rescaleDocumentFontSizes(kDefaultZoomPercent, m_zoomPercent);
+    }
+    m_noteDocument->setModified(false);
+}
+
+QString NoteEditor::toLogicalHtml() const {
+    if (m_noteDocument == nullptr) {
+        return {};
+    }
+    if (m_zoomPercent == kDefaultZoomPercent) {
+        return m_noteDocument->toHtml();
+    }
+
+    std::unique_ptr<QTextDocument> clone(m_noteDocument->clone());
+    QFont baseFont = FontRegistry::createFont(m_defaultFontCategory, kDefaultFontPointSize);
+    baseFont.setPointSizeF(m_baseFontPointSize);
+    clone->setDefaultFont(baseFont);
+
+    struct ScaleSpan {
+        int start = 0;
+        int length = 0;
+        int baseSize = kDefaultFontPointSize;
+    };
+    std::vector<ScaleSpan> spans;
+    for (QTextBlock block = clone->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            if (!frag.isValid()) {
+                continue;
+            }
+            const QTextCharFormat fmt = frag.charFormat();
+            if (fmt.hasProperty(kBasePointSizeProperty)) {
+                spans.push_back(ScaleSpan{frag.position(), frag.length(),
+                                          fmt.intProperty(kBasePointSizeProperty)});
+            } else if (fmt.fontPointSize() > 0.0 && m_zoomPercent > 0) {
+                const int baseSize = std::clamp(
+                    qRound(fmt.fontPointSize() * 100.0 / static_cast<qreal>(m_zoomPercent)),
+                    kMinFontPointSize, kMaxFontPointSize);
+                spans.push_back(ScaleSpan{frag.position(), frag.length(), baseSize});
+            }
+        }
+    }
+
+    QTextCursor cursor(clone.get());
+    for (const ScaleSpan& span : spans) {
+        cursor.setPosition(span.start);
+        cursor.setPosition(span.start + span.length, QTextCursor::KeepAnchor);
+        QTextCharFormat fmt;
+        fmt.setFontPointSize(static_cast<qreal>(span.baseSize));
+        cursor.mergeCharFormat(fmt);
+    }
+
+    return clone->toHtml();
+}
+
 int NoteEditor::zoomPercent() const noexcept {
     return m_zoomPercent;
 }
@@ -187,8 +277,13 @@ void NoteEditor::setZoomPercent(int percent) {
     if (clamped == m_zoomPercent) {
         return;
     }
+    const int oldZoom = m_zoomPercent;
     m_zoomPercent = clamped;
-    applyScaledFont();
+    {
+        const QScopedValueRollback<bool> guard(m_internalFormatUpdate, true);
+        applyScaledFont();
+        rescaleDocumentFontSizes(oldZoom, m_zoomPercent);
+    }
     emit zoomPercentChanged(m_zoomPercent);
     emitFormatStateChanged();
 }
@@ -698,6 +793,103 @@ void NoteEditor::applyScaledFont() {
         m_noteDocument->setDefaultFont(font);
         m_noteDocument->setModified(wasModified);
     }
+}
+
+void NoteEditor::rescaleDocumentFontSizes(int fromZoomPercent, int toZoomPercent) {
+    if (m_noteDocument == nullptr || fromZoomPercent <= 0 || toZoomPercent <= 0) {
+        return;
+    }
+
+    struct ScaleSpan {
+        int start = 0;
+        int length = 0;
+        int baseSize = kDefaultFontPointSize;
+        qreal targetSize = static_cast<qreal>(kDefaultFontPointSize);
+    };
+    std::vector<ScaleSpan> spans;
+
+    for (QTextBlock block = m_noteDocument->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            if (!frag.isValid()) {
+                continue;
+            }
+            const QTextCharFormat fmt = frag.charFormat();
+            int baseSize = 0;
+            if (fmt.hasProperty(kBasePointSizeProperty)) {
+                baseSize = fmt.intProperty(kBasePointSizeProperty);
+            } else if (fmt.fontPointSize() > 0.0) {
+                baseSize = std::clamp(
+                    qRound(fmt.fontPointSize() * 100.0 / static_cast<qreal>(fromZoomPercent)),
+                    kMinFontPointSize, kMaxFontPointSize);
+            } else {
+                continue;
+            }
+            const qreal targetSize =
+                static_cast<qreal>(baseSize) * (static_cast<qreal>(toZoomPercent) / 100.0);
+            spans.push_back(ScaleSpan{frag.position(), frag.length(), baseSize, targetSize});
+        }
+    }
+
+    const bool wasModified = m_noteDocument->isModified();
+    if (!spans.empty()) {
+        const QTextCursor savedCursor = textCursor();
+        const int savedAnchor = savedCursor.anchor();
+        const int savedPos = savedCursor.position();
+
+        const bool noHistoryYet = (m_noteDocument->availableUndoSteps() == 0 &&
+                                   m_noteDocument->availableRedoSteps() == 0);
+        const bool wasUndoEnabled = m_noteDocument->isUndoRedoEnabled();
+
+        if (noHistoryYet) {
+            m_noteDocument->setUndoRedoEnabled(false);
+            QTextCursor editCursor(m_noteDocument);
+            for (const ScaleSpan& span : spans) {
+                editCursor.setPosition(span.start);
+                editCursor.setPosition(span.start + span.length, QTextCursor::KeepAnchor);
+                QTextCharFormat fmt;
+                fmt.setFontPointSize(span.targetSize);
+                fmt.setProperty(kBasePointSizeProperty, span.baseSize);
+                editCursor.mergeCharFormat(fmt);
+            }
+            m_noteDocument->setUndoRedoEnabled(wasUndoEnabled);
+        } else {
+            QTextCursor editCursor(m_noteDocument);
+            editCursor.joinPreviousEditBlock();
+            for (const ScaleSpan& span : spans) {
+                editCursor.setPosition(span.start);
+                editCursor.setPosition(span.start + span.length, QTextCursor::KeepAnchor);
+                QTextCharFormat fmt;
+                fmt.setFontPointSize(span.targetSize);
+                fmt.setProperty(kBasePointSizeProperty, span.baseSize);
+                editCursor.mergeCharFormat(fmt);
+            }
+            editCursor.endEditBlock();
+        }
+
+        QTextCursor restoredCursor(m_noteDocument);
+        restoredCursor.setPosition(savedAnchor);
+        restoredCursor.setPosition(savedPos, QTextCursor::KeepAnchor);
+        setTextCursor(restoredCursor);
+    }
+
+    // Keep the typing char format in sync with the new zoom level when it carries an explicit size.
+    const QTextCharFormat curFmt = currentCharFormat();
+    if (curFmt.hasProperty(kBasePointSizeProperty) || curFmt.fontPointSize() > 0.0) {
+        const int baseSize = curFmt.hasProperty(kBasePointSizeProperty)
+                                 ? curFmt.intProperty(kBasePointSizeProperty)
+                                 : std::clamp(qRound(curFmt.fontPointSize() * 100.0 /
+                                                     static_cast<qreal>(fromZoomPercent)),
+                                              kMinFontPointSize, kMaxFontPointSize);
+        QTextCharFormat updatedFmt;
+        updatedFmt.setProperty(kBasePointSizeProperty, baseSize);
+        updatedFmt.setFontPointSize(static_cast<qreal>(baseSize) *
+                                    (static_cast<qreal>(toZoomPercent) / 100.0));
+        mergeCurrentCharFormat(updatedFmt);
+    }
+
+    m_noteDocument->setAppliedZoomPercent(toZoomPercent);
+    m_noteDocument->setModified(wasModified);
 }
 
 void NoteEditor::applyCharFormat(const QTextCharFormat& format) {

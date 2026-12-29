@@ -237,12 +237,16 @@ void TestHeadingIndex::sidebarIndentationThemeAndActivation() {
 
 void TestHeadingIndex::mainWindowWiresHeadingIndexAndJumpToBlock() {
     ste::MainWindow window;
+    window.show();
     auto* sidebar = qobject_cast<ste::SidebarWidget*>(window.sidebarSplitter());
     QVERIFY(sidebar != nullptr);
     ste::NoteEditor* editor = window.noteEditor();
     QVERIFY(editor != nullptr);
     ste::SessionController* session = window.sessionController();
     QVERIFY(session != nullptr);
+
+    // Initially hidden when there are no headings (FR-08).
+    QVERIFY(!sidebar->headingIndexContainer()->isVisible());
 
     session->startSession();
     session->selectNode(1);
@@ -258,6 +262,8 @@ void TestHeadingIndex::mainWindowWiresHeadingIndexAndJumpToBlock() {
     content.plainText = QStringLiteral("Intro\nLine 1\nLine 2\nDeep Section\nLine 3\nConclusion");
     session->onNodeContentLoaded(1, content, QString{});
 
+    // Automatically shown in the lower half of the sidebar once headings exist (FR-08, FR-17).
+    QVERIFY(sidebar->headingIndexContainer()->isVisible());
     QListWidget* list = sidebar->headingListWidget();
     QCOMPARE(list->count(), 3);
     QCOMPARE(list->item(0)->text(), QStringLiteral("Intro"));
@@ -275,11 +281,13 @@ void TestHeadingIndex::mainWindowWiresHeadingIndexAndJumpToBlock() {
     QCOMPARE(list->count(), 3);
     QTRY_COMPARE_WITH_TIMEOUT(list->count(), 4, 800);
     QCOMPARE(list->item(3)->text(), QStringLiteral("Added Heading"));
+    QVERIFY(sidebar->headingIndexContainer()->isVisible());
 
-    // Invalidating the active node clears both the editor and heading index.
+    // Invalidating the active node clears both the editor and heading index and hides container.
     emit sidebar->moveToTrashRequested(1);
     QCOMPARE(list->count(), 0);
     QVERIFY(sidebar->headingIndex().empty());
+    QVERIFY(!sidebar->headingIndexContainer()->isVisible());
 }
 
 QTEST_MAIN(TestHeadingIndex)

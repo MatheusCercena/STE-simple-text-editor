@@ -255,7 +255,7 @@ void MainToolbar::buildListSection() {
     m_listButton->setAutoRaise(true);
     m_listButton->setPopupMode(QToolButton::MenuButtonPopup);
     m_listButton->setMenu(m_listMenu);
-    m_listButton->setFixedSize(36, kCompactButtonSize);
+    m_listButton->setFixedSize(42, kCompactButtonSize);
     connect(m_listButton, &QToolButton::clicked, this,
             [this]() { emit listToggleRequested(m_lastListStyle); });
     addWidget(m_listButton);

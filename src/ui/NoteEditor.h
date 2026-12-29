@@ -3,6 +3,7 @@
 #include "utils/FontRegistry.h"
 
 #include <QColor>
+#include <QMetaObject>
 #include <QTextEdit>
 #include <Qt>
 
@@ -51,6 +52,11 @@ public:
     explicit NoteEditor(QWidget* parent = nullptr);
 
     NoteDocument* noteDocument() const noexcept;
+    void setActiveNoteDocument(NoteDocument* doc);
+    void loadLogicalHtml(const QString& html);
+    QString toLogicalHtml() const;
+    bool isInternalFormatUpdate() const noexcept { return m_internalFormatUpdate; }
+
     int zoomPercent() const noexcept;
     void setZoomPercent(int percent); // Clamped to 50..200 (default 100, step 10).
     void zoomInStep();
@@ -91,6 +97,7 @@ public:
 signals:
     void zoomPercentChanged(int percent);
     void formatStateChanged(const ste::EditorFormatState& state);
+    void activeDocumentContentsChanged();
 
 protected:
     void insertFromMimeData(const QMimeData* source) override;
@@ -102,16 +109,20 @@ protected:
 
 private:
     void applyScaledFont();
+    void rescaleDocumentFontSizes(int fromZoomPercent, int toZoomPercent);
     void applyCharFormat(const QTextCharFormat& format);
     void emitFormatStateChanged();
     int logicalPointSizeForFormat(const QTextCharFormat& format) const;
     FontCategory fontCategoryForFormat(const QTextCharFormat& format) const;
 
+    NoteDocument* m_defaultDocument = nullptr;
     NoteDocument* m_noteDocument = nullptr;
+    QMetaObject::Connection m_docContentsChangedConn;
     QShortcut* m_redoShortcut = nullptr;
     FontCategory m_defaultFontCategory = FontCategory::SansSerif;
     qreal m_baseFontPointSize = static_cast<qreal>(kDefaultFontPointSize);
     int m_zoomPercent = kDefaultZoomPercent;
+    bool m_internalFormatUpdate = false;
     bool m_promptForRichPasteEnabled = false;
     std::function<bool()> m_richPasteConfirmCallback;
 };

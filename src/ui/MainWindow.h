@@ -10,8 +10,10 @@
 #include <QString>
 
 #include <functional>
+#include <list>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 class QAction;
@@ -30,6 +32,7 @@ namespace ste {
 class DatabaseWorker;
 class MainToolbar;
 class NodeTreeModel;
+class NoteDocument;
 class NoteEditor;
 class SessionController;
 class SidebarWidget;
@@ -45,6 +48,7 @@ public:
         std::function<QColor(const QColor& initialColor, const QString& title)>;
 
     explicit MainWindow(QWidget* parent = nullptr);
+    ~MainWindow() override;
 
     MainToolbar* mainToolbar() const noexcept;
     QToolButton* toolbarRevealButton() const noexcept;
@@ -92,9 +96,18 @@ private:
     void wireSessionController();
     void applyNoteContent(NodeId id, const NodeContent& content);
     void clearEditorContent();
+    void clearCachedDocuments();
+    void removeCachedDocument(NodeId id);
     void handleNodeInvalidated(NodeId id);
     void updateRevealButtonGeometry();
     void handleWorkerOperationFailed(const QString& operation, const QString& error);
+
+    struct CachedNodeDocument {
+        std::unique_ptr<NoteDocument> document;
+        std::list<NodeId>::iterator lruIt;
+    };
+
+    static constexpr std::size_t kMaxCachedDocuments = 10;
 
     MainToolbar* m_mainToolbar = nullptr;
     QToolButton* m_toolbarRevealButton = nullptr;
@@ -105,6 +118,8 @@ private:
     SessionController* m_sessionController = nullptr;
     QPointer<DatabaseWorker> m_databaseWorker;
     std::vector<QMetaObject::Connection> m_workerConnections;
+    std::list<NodeId> m_documentLruOrder;
+    std::unordered_map<NodeId, CachedNodeDocument> m_nodeDocuments;
     ColorPickerCallback m_colorPickerCallback;
     bool m_toolbarPinned = true;
     bool m_loadingNoteContent = false;

@@ -57,8 +57,9 @@ void SessionController::selectNode(NodeId id) {
         return;
     }
 
+    bool flushedPrevious = false;
     if (m_activeNodeId.has_value() && m_isDirty) {
-        flushNow();
+        flushedPrevious = flushNow();
     }
 
     m_sessionActive = true;
@@ -70,7 +71,13 @@ void SessionController::selectNode(NodeId id) {
     m_isDirty = false;
     ++m_editRevision;
     m_pendingFetchNodeId.reset();
-    setSaveState(SaveState::Clean);
+    if (!flushedPrevious) {
+        if (m_lastSavedAt.isValid()) {
+            setSaveState(SaveState::Saved, m_lastSavedAt);
+        } else {
+            setSaveState(SaveState::Clean);
+        }
+    }
 
     if (auto cached = m_cache.get(id); cached.has_value()) {
         emit noteContentReady(id, *cached);
@@ -264,6 +271,8 @@ void SessionController::onNodeSaved(NodeId id, bool ok, const QString& error) {
             m_cache.put(m_pendingSavedContent);
             if (isCurrentActiveNode) {
                 m_isDirty = false;
+                setSaveState(SaveState::Saved, now);
+            } else if (!m_isDirty) {
                 setSaveState(SaveState::Saved, now);
             }
         } else {

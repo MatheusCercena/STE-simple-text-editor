@@ -152,6 +152,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     // Single top toolbar without any traditional menu bar (FR-01, FR-02, FR-05, FR-08).
     m_mainToolbar = new MainToolbar(this);
     addToolBar(Qt::TopToolBarArea, m_mainToolbar);
+    connect(m_mainToolbar, &MainToolbar::saveFileRequested, this, [this]() {
+        if (m_sessionController != nullptr) {
+            m_sessionController->flushNow();
+        }
+    });
     connect(m_mainToolbar, &MainToolbar::trashRequested, this, &MainWindow::openTrashDialog);
     connect(m_mainToolbar, &MainToolbar::pinToggled, this, &MainWindow::setToolbarPinned);
 
@@ -213,6 +218,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     wireToolbarToEditor();
     wireSessionController();
     m_mainToolbar->syncFormatState(m_noteEditor->currentFormatState());
+}
+
+MainWindow::~MainWindow() {
+    clearCachedDocuments();
 }
 
 MainToolbar* MainWindow::mainToolbar() const noexcept {
@@ -288,6 +297,7 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
     if (m_sessionController != nullptr) {
         m_sessionController->clearSession();
     }
+    clearCachedDocuments();
     if (hadWorker) {
         clearEditorContent();
     }
@@ -604,7 +614,7 @@ void MainWindow::wireSessionController() {
     m_sessionController->setSnapshotProvider([this]() -> DocumentSnapshot {
         DocumentSnapshot snapshot;
         if (m_noteEditor != nullptr && m_noteEditor->document() != nullptr) {
-            snapshot.html = m_noteEditor->toHtml();
+            snapshot.html = m_noteEditor->toLogicalHtml();
             snapshot.plainText = m_noteEditor->toPlainText();
         }
         return snapshot;
@@ -631,18 +641,16 @@ void MainWindow::wireSessionController() {
                 }
             });
 
-    if (m_noteEditor != nullptr && m_noteEditor->noteDocument() != nullptr) {
-        connect(m_noteEditor->noteDocument(), &QTextDocument::contentsChanged, this, [this]() {
-            if (m_loadingNoteContent) {
+    if (m_noteEditor != nullptr) {
+        connect(m_noteEditor, &NoteEditor::activeDocumentContentsChanged, this, [this]() {
+            if (m_loadingNoteContent || m_noteEditor->isInternalFormatUpdate()) {
                 return;
             }
             if (m_sessionController != nullptr && m_sessionController->activeNodeId().has_value()) {
                 m_sessionController->markDirty();
-                if (m_sidebarWidget != nullptr) {
-                    m_sidebarWidget->scheduleHeadingIndexRebuild(m_noteEditor->noteDocument());
-                }
-            } else if (m_sidebarWidget != nullptr) {
-                m_sidebarWidget->clearHeadingIndex();
+            }
+            if (m_sidebarWidget != nullptr) {
+                m_sidebarWidget->scheduleHeadingIndexRebuild(m_noteEditor->noteDocument());
             }
         });
     }
@@ -667,15 +675,42 @@ void MainWindow::wireSessionController() {
 }
 
 void MainWindow::applyNoteContent(NodeId id, const NodeContent& content) {
-    Q_UNUSED(id);
-    if (m_noteEditor == nullptr || m_noteEditor->document() == nullptr) {
+    if (m_noteEditor == nullptr) {
         return;
     }
 
-    {
+    auto it = m_nodeDocuments.find(id);
+    if (it != m_nodeDocuments.end()) {
+        // Reuse the in-memory NoteDocument so per-node Undo/Redo history is preserved (FR-13).
+        m_documentLruOrder.splice(m_documentLruOrder.begin(), m_documentLruOrder, it->second.lruIt);
+        it->second.lruIt = m_documentLruOrder.begin();
         const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
-        m_noteEditor->setHtml(content.html);
-        m_noteEditor->document()->setModified(false);
+        m_noteEditor->setActiveNoteDocument(it->second.document.get());
+    } else {
+        auto doc = std::make_unique<NoteDocument>();
+        NoteDocument* rawDoc = doc.get();
+        m_documentLruOrder.push_front(id);
+        m_nodeDocuments.emplace(id, CachedNodeDocument{
+                                        .document = std::move(doc),
+                                        .lruIt = m_documentLruOrder.begin(),
+                                    });
+
+        {
+            const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
+            m_noteEditor->setActiveNoteDocument(rawDoc);
+            m_noteEditor->loadLogicalHtml(content.html);
+            rawDoc->setModified(false);
+        }
+
+        // Evict the oldest inactive document when exceeding the per-node document cache cap.
+        while (m_nodeDocuments.size() > kMaxCachedDocuments && m_documentLruOrder.size() > 1) {
+            const NodeId oldestId = m_documentLruOrder.back();
+            if (oldestId == id) {
+                break;
+            }
+            m_documentLruOrder.pop_back();
+            m_nodeDocuments.erase(oldestId);
+        }
     }
 
     m_noteEditor->triggerVisibleImagesLoad();
@@ -688,14 +723,17 @@ void MainWindow::applyNoteContent(NodeId id, const NodeContent& content) {
 }
 
 void MainWindow::clearEditorContent() {
-    if (m_noteEditor == nullptr || m_noteEditor->document() == nullptr) {
+    if (m_noteEditor == nullptr) {
         return;
     }
 
     {
         const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
-        m_noteEditor->clear();
-        m_noteEditor->document()->setModified(false);
+        m_noteEditor->setActiveNoteDocument(nullptr);
+        if (m_noteEditor->document() != nullptr) {
+            m_noteEditor->clear();
+            m_noteEditor->document()->setModified(false);
+        }
     }
 
     if (m_sidebarWidget != nullptr) {
@@ -703,7 +741,30 @@ void MainWindow::clearEditorContent() {
     }
 }
 
+void MainWindow::clearCachedDocuments() {
+    if (m_noteEditor != nullptr) {
+        const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
+        m_noteEditor->setActiveNoteDocument(nullptr);
+    }
+    m_nodeDocuments.clear();
+    m_documentLruOrder.clear();
+}
+
+void MainWindow::removeCachedDocument(NodeId id) {
+    auto it = m_nodeDocuments.find(id);
+    if (it == m_nodeDocuments.end()) {
+        return;
+    }
+    if (m_noteEditor != nullptr && m_noteEditor->noteDocument() == it->second.document.get()) {
+        const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
+        m_noteEditor->setActiveNoteDocument(nullptr);
+    }
+    m_documentLruOrder.erase(it->second.lruIt);
+    m_nodeDocuments.erase(it);
+}
+
 void MainWindow::handleNodeInvalidated(NodeId id) {
+    removeCachedDocument(id);
     if (m_sessionController == nullptr) {
         return;
     }

@@ -77,10 +77,12 @@ void TestToolbarFormatting::toolbarHasAllSixFr13GroupsAndDarkTheme() {
     QVERIFY(toolbar->decreaseIndentButton() != nullptr);
     QVERIFY(toolbar->increaseIndentButton() != nullptr);
 
-    // Group 5: Lists with dropdown menu.
+    // Group 5: Lists with dropdown menu (enough width to avoid menu-button overlapping icon).
     QVERIFY(toolbar->listButton() != nullptr);
     QVERIFY(toolbar->listMenu() != nullptr);
     QCOMPARE(toolbar->listButton()->popupMode(), QToolButton::MenuButtonPopup);
+    QVERIFY(toolbar->listButton()->width() >= 42);
+    QVERIFY(toolbar->styleSheet().contains(QStringLiteral("QToolButton#listButton::menu-button")));
     QVERIFY(toolbar->bulletListAction() != nullptr);
     QVERIFY(toolbar->arrowListAction() != nullptr);
     QVERIFY(toolbar->numberedListAction() != nullptr);
@@ -233,13 +235,29 @@ void TestToolbarFormatting::typographyFontSizeAndHeadingLevels() {
         QCOMPARE(editor->currentFormatState().headingLevel, level);
     }
 
-    // Logical font size remains accurate under zoom scaling.
+    // Logical font size remains accurate under zoom scaling, and explicit spans/HTML rescale.
     const int size20Idx = toolbar->fontSizeComboBox()->findData(20);
     QVERIFY(size20Idx >= 0);
     editor->setZoomPercent(150);
     toolbar->fontSizeComboBox()->setCurrentIndex(size20Idx);
     QCOMPARE(editor->currentFormatState().fontPointSize, 20);
     QCOMPARE(editor->currentCharFormat().fontPointSize(), 30.0);
+
+    // Changing zoom rescales already-loaded HTML spans while keeping logical size steady.
+    editor->resetZoom();
+    editor->loadLogicalHtml(
+        QStringLiteral("<body style=\"font-size:11pt;\"><p><span style=\"font-size:11pt;\">Body"
+                       "</span></p></body>"));
+    editor->selectAll();
+    QCOMPARE(editor->currentFormatState().fontPointSize, 11);
+    toolbar->zoomInButton()->click(); // 110%
+    toolbar->zoomInButton()->click(); // 120%
+    QCOMPARE(editor->zoomPercent(), 120);
+    QCOMPARE(editor->currentFormatState().fontPointSize, 11);
+    QCOMPARE(toolbar->fontSizeComboBox()->currentData().toInt(), 11);
+    QVERIFY(qFuzzyCompare(editor->currentCharFormat().fontPointSize(), 11.0 * 1.2));
+    QVERIFY(editor->toLogicalHtml().contains(QStringLiteral("11pt")));
+    QVERIFY(!editor->noteDocument()->isModified());
 }
 
 void TestToolbarFormatting::paragraphAlignmentAndIndentation() {

@@ -185,9 +185,12 @@ void TestSessionWiring::nodeSwitchingCachingAndDirtyTracking() {
     QVERIFY(!session->isDirty());
     QVERIFY(!editor->document()->isModified());
 
-    // Edit again and switch to node 2 -> flushes node 1 first and fetches node 2.
-    editor->setPlainText(QStringLiteral("Edited Note 1 v2"));
+    // Edit again using a real undoable edit and switch to node 2 -> flushes node 1 first and
+    // fetches node 2.
+    editor->selectAll();
+    editor->insertPlainText(QStringLiteral("Edited Note 1 v2"));
     QVERIFY(session->isDirty());
+    QVERIFY(editor->document()->isUndoAvailable());
     treeView->setCurrentIndex(idx2);
     QCOMPARE(saveSpy.count(), 2);
     QCOMPARE(saveSpy.at(1).at(0).value<ste::NodeId>(), 1);
@@ -197,6 +200,9 @@ void TestSessionWiring::nodeSwitchingCachingAndDirtyTracking() {
 
     emit worker.nodeSaved(1, true, QString{});
     QTRY_VERIFY(!session->isSaveInFlight());
+    // Save triggered by node switch must still update the toolbar "Saved HH:mm:ss" status (FR-07).
+    QCOMPARE(session->saveState(), SessionController::SaveState::Saved);
+    QVERIFY(toolbar->saveStatusLabel()->text().startsWith(QStringLiteral("Saved ")));
 
     // Deliver load completion for node 2.
     const NodeContent content2{.nodeId = 2,
@@ -206,12 +212,19 @@ void TestSessionWiring::nodeSwitchingCachingAndDirtyTracking() {
     QTRY_COMPARE(editor->toPlainText(), QStringLiteral("Hello Note 2"));
     QVERIFY(!session->isDirty());
 
-    // Switch back to node 1 -> served from NoteCache without a new fetch.
+    // Switch back to node 1 -> served from NoteCache without a new fetch, and Undo/Redo survives.
     const qsizetype fetchCountBefore = fetchSpy.count();
     treeView->setCurrentIndex(idx1);
     QCOMPARE(fetchSpy.count(), fetchCountBefore);
     QCOMPARE(editor->toPlainText(), QStringLiteral("Edited Note 1 v2"));
     QVERIFY(!session->isDirty());
+
+    // Per-node Undo/Redo stack must survive switching away and back (FR-13).
+    QVERIFY(editor->document()->isUndoAvailable());
+    editor->undo();
+    QCOMPARE(editor->toPlainText(), QStringLiteral("Edited Note 1"));
+    editor->redo();
+    QCOMPARE(editor->toPlainText(), QStringLiteral("Edited Note 1 v2"));
 }
 
 void TestSessionWiring::invalidateAndClearSession() {
