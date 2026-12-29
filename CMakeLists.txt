@@ -110,6 +110,10 @@ set(STE_CORE_SOURCES
         src/persistence/SqliteConnection.cpp
         src/persistence/DatabaseRepository.h
         src/persistence/DatabaseRepository.cpp
+        src/persistence/DatabaseWorker.h
+        src/persistence/DatabaseWorker.cpp
+        src/ui/PasswordDialog.h
+        src/ui/PasswordDialog.cpp
 )
 
 if(STE_CORE_SOURCES)

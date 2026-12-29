@@ -52,3 +52,28 @@ target_link_libraries(test_database_repository PRIVATE
 )
 
 add_test(NAME test_database_repository COMMAND test_database_repository)
+
+add_executable(test_database_worker
+        test_database_worker.cpp
+)
+
+target_link_libraries(test_database_worker PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_database_worker COMMAND test_database_worker)
+
+add_executable(test_password_dialog
+        test_password_dialog.cpp
+)
+
+target_link_libraries(test_password_dialog PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_password_dialog COMMAND test_password_dialog)
+set_tests_properties(test_password_dialog PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "persistence/DatabaseRepository.h"
+#include "persistence/SqliteConnection.h"
 #include "utils/Types.h"
 
 #include <QByteArray>
@@ -19,6 +21,7 @@ class DatabaseWorker : public QObject {
 
 public:
     explicit DatabaseWorker(QObject* parent = nullptr);
+    ~DatabaseWorker() override;
 
 public slots:
     void openDatabase(const QString& path, std::shared_ptr<SecureBuffer> passphrase,
@@ -39,6 +42,12 @@ signals:
     void imageStored(NodeId nodeId, int tempToken, ImageId finalId, const QString& error);
     void imageBlobLoaded(ImageId imageId, const QByteArray& webpBlob);
     void searchResultsReady(const std::vector<SearchHit>& hits);
+
+private:
+    static void registerMetaTypes();
+
+    SqliteConnection m_connection;
+    DatabaseRepository m_repo;
 };
 
 } // namespace ste
