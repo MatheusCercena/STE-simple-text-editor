@@ -1,9 +1,15 @@
 #include "app/SessionController.h"
 
 #include "persistence/DatabaseWorker.h"
+#include "services/ImagePipeline.h"
 
+#include <QMetaObject>
 #include <QMetaType>
+#include <QPointer>
+#include <QThread>
+#include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
 #include <utility>
 
 namespace ste {
@@ -12,9 +18,13 @@ SessionController::SessionController(DatabaseWorker* worker, QObject* parent,
                                      int autoSaveIntervalMs)
     : QObject(parent), m_worker(worker), m_autoSaveTimer(this) {
     qRegisterMetaType<NodeId>("ste::NodeId");
+    qRegisterMetaType<ImageId>("ste::ImageId");
     qRegisterMetaType<NodeContent>("ste::NodeContent");
+    qRegisterMetaType<EncodedImage>("ste::EncodedImage");
     qRegisterMetaType<std::vector<ImageId>>("std::vector<ste::ImageId>");
     qRegisterMetaType<SaveState>("ste::SessionController::SaveState");
+
+    m_imageThreadPool.setMaxThreadCount(std::clamp(QThread::idealThreadCount(), 1, 2));
 
     m_autoSaveTimer.setSingleShot(false);
     m_autoSaveTimer.setInterval(autoSaveIntervalMs > 0 ? autoSaveIntervalMs
@@ -26,12 +36,19 @@ SessionController::SessionController(DatabaseWorker* worker, QObject* parent,
                 &DatabaseWorker::fetchNodeContent);
         connect(this, &SessionController::requestSaveNodeContent, m_worker,
                 &DatabaseWorker::saveNodeContent);
+        connect(this, &SessionController::requestStoreImage, m_worker,
+                &DatabaseWorker::storeImageAsync);
         connect(this, &SessionController::requestReleaseMemory, m_worker,
                 &DatabaseWorker::releaseMemory);
         connect(m_worker, &DatabaseWorker::nodeContentLoaded, this,
                 &SessionController::onNodeContentLoaded);
         connect(m_worker, &DatabaseWorker::nodeSaved, this, &SessionController::onNodeSaved);
+        connect(m_worker, &DatabaseWorker::imageStored, this, &SessionController::onImageStored);
     }
+}
+
+SessionController::~SessionController() {
+    m_imageThreadPool.waitForDone();
 }
 
 void SessionController::setSnapshotProvider(SnapshotProvider provider) {
@@ -43,6 +60,14 @@ void SessionController::setAutoSaveIntervalMs(int intervalMs) {
         return;
     }
     m_autoSaveTimer.setInterval(intervalMs);
+}
+
+void SessionController::setImageDeduplicationEnabled(bool enabled) noexcept {
+    m_imageDeduplicationEnabled = enabled;
+}
+
+bool SessionController::imageDeduplicationEnabled() const noexcept {
+    return m_imageDeduplicationEnabled;
 }
 
 void SessionController::startSession() {
@@ -137,6 +162,45 @@ void SessionController::invalidateNode(NodeId id) {
     }
 }
 
+void SessionController::submitPendingImage(int tempToken, const QImage& image) {
+    if (tempToken <= 0 || image.isNull()) {
+        emit imageInsertFailed(m_activeNodeId.value_or(0), tempToken,
+                               QStringLiteral("Invalid image for insertion"));
+        return;
+    }
+    if (!m_activeNodeId.has_value()) {
+        emit imageInsertFailed(0, tempToken, QStringLiteral("No active node selected"));
+        return;
+    }
+
+    const NodeId nodeId = *m_activeNodeId;
+    const bool dedup = m_imageDeduplicationEnabled;
+    const QPointer<SessionController> self(this);
+    const QImage imageCopy = image;
+
+    (void)QtConcurrent::run(&m_imageThreadPool, [self, nodeId, tempToken, dedup, imageCopy]() {
+        Result<EncodedImage> encoded = ImagePipeline::processAndEncode(imageCopy);
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, nodeId, tempToken, dedup, encoded = std::move(encoded)]() {
+                if (!self) {
+                    return;
+                }
+                if (!encoded.ok()) {
+                    emit self->imageInsertFailed(nodeId, tempToken, encoded.error);
+                    return;
+                }
+                self->m_inFlightImageSizes[{nodeId, tempToken}] =
+                    QSize(encoded.value->width, encoded.value->height);
+                emit self->requestStoreImage(nodeId, tempToken, *encoded.value, dedup);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
 void SessionController::handleMinimized() {
     if (m_isMinimized) {
         return;
@@ -166,6 +230,7 @@ void SessionController::handleRestored() {
 void SessionController::clearSession() {
     m_autoSaveTimer.stop();
     m_cache.clear();
+    m_inFlightImageSizes.clear();
 
     m_sessionActive = false;
     m_isMinimized = false;
@@ -282,6 +347,24 @@ void SessionController::onNodeSaved(NodeId id, bool ok, const QString& error) {
     }
 
     emit nodeSaveCompleted(id, true, QString{});
+}
+
+void SessionController::onImageStored(NodeId nodeId, int tempToken, ImageId finalId,
+                                      const QString& error) {
+    QSize dimensions;
+    if (auto it = m_inFlightImageSizes.find({nodeId, tempToken});
+        it != m_inFlightImageSizes.end()) {
+        dimensions = it->second;
+        m_inFlightImageSizes.erase(it);
+    }
+
+    if (!error.isEmpty() || finalId <= 0) {
+        emit imageInsertFailed(nodeId, tempToken,
+                               error.isEmpty() ? QStringLiteral("Failed to store image") : error);
+        return;
+    }
+
+    emit imageReady(nodeId, tempToken, finalId, dimensions.width(), dimensions.height());
 }
 
 void SessionController::onAutoSaveTimeout() {

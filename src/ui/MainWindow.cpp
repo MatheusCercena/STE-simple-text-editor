@@ -390,6 +390,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
             connect(m_sessionController, &SessionController::requestSaveNodeContent, worker,
                     &DatabaseWorker::saveNodeContent, Qt::QueuedConnection));
         m_workerConnections.push_back(
+            connect(m_sessionController, &SessionController::requestStoreImage, worker,
+                    &DatabaseWorker::storeImageAsync, Qt::QueuedConnection));
+        m_workerConnections.push_back(
             connect(m_sessionController, &SessionController::requestReleaseMemory, worker,
                     &DatabaseWorker::releaseMemory, Qt::QueuedConnection));
         m_workerConnections.push_back(
@@ -398,6 +401,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
         m_workerConnections.push_back(connect(worker, &DatabaseWorker::nodeSaved,
                                               m_sessionController, &SessionController::onNodeSaved,
                                               Qt::QueuedConnection));
+        m_workerConnections.push_back(
+            connect(worker, &DatabaseWorker::imageStored, m_sessionController,
+                    &SessionController::onImageStored, Qt::QueuedConnection));
         m_sessionController->startSession();
     }
 }
@@ -616,6 +622,7 @@ void MainWindow::wireSessionController() {
         if (m_noteEditor != nullptr && m_noteEditor->document() != nullptr) {
             snapshot.html = m_noteEditor->toLogicalHtml();
             snapshot.plainText = m_noteEditor->toPlainText();
+            snapshot.imageIds = NoteDocument::extractImageIds(snapshot.html);
         }
         return snapshot;
     });
@@ -632,6 +639,26 @@ void MainWindow::wireSessionController() {
             [this](NodeId, const QString& error) {
                 emit databaseErrorOccurred(QStringLiteral("saveNodeContent"), error);
             });
+    connect(m_sessionController, &SessionController::imageReady, this,
+            [this](NodeId nodeId, int tempToken, ImageId finalId, int width, int height) {
+                if (m_noteEditor == nullptr) {
+                    return;
+                }
+                if (m_sessionController != nullptr &&
+                    m_sessionController->activeNodeId() == nodeId) {
+                    m_noteEditor->resolvePendingImage(tempToken, finalId, width, height);
+                    return;
+                }
+                auto it = m_nodeDocuments.find(nodeId);
+                if (it != m_nodeDocuments.end() && it->second.document != nullptr) {
+                    NoteEditor::resolvePendingImageInDocument(it->second.document.get(), tempToken,
+                                                              finalId, width, height);
+                }
+            });
+    connect(m_sessionController, &SessionController::imageInsertFailed, this,
+            [this](NodeId, int, const QString& error) {
+                emit databaseErrorOccurred(QStringLiteral("insertImage"), error);
+            });
     connect(m_sessionController, &SessionController::nodeSaveCompleted, this,
             [this](NodeId id, bool ok, const QString&) {
                 if (ok && m_sessionController != nullptr && !m_sessionController->isDirty() &&
@@ -642,6 +669,8 @@ void MainWindow::wireSessionController() {
             });
 
     if (m_noteEditor != nullptr) {
+        connect(m_noteEditor, &NoteEditor::imageInsertRequested, m_sessionController,
+                &SessionController::submitPendingImage);
         connect(m_noteEditor, &NoteEditor::activeDocumentContentsChanged, this, [this]() {
             if (m_loadingNoteContent || m_noteEditor->isInternalFormatUpdate()) {
                 return;

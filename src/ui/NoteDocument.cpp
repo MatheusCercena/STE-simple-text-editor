@@ -2,6 +2,8 @@
 
 #include "utils/FontRegistry.h"
 
+#include <QRegularExpression>
+#include <QSet>
 #include <QString>
 #include <QTextBlock>
 #include <QTextBlockFormat>
@@ -16,7 +18,8 @@ namespace {
 
 constexpr QLatin1StringView kInternalScheme("db");
 constexpr QLatin1StringView kImageHost("img");
-constexpr QLatin1StringView kPendingPrefix("pending/");
+constexpr QLatin1StringView kPendingUnderscorePrefix("pending_");
+constexpr QLatin1StringView kPendingSlashPrefix("pending/");
 
 bool isExactPositiveDigits(QStringView view) {
     if (view.isEmpty()) {
@@ -114,6 +117,66 @@ void NoteDocument::registerPendingImage(int tempToken, const QImage& image) {
     m_pendingImages.insert(tempToken, image);
 }
 
+QImage NoteDocument::takePendingImage(int tempToken) {
+    return m_pendingImages.take(tempToken);
+}
+
+bool NoteDocument::resolvePendingImage(int tempToken, ImageId finalId) {
+    if (finalId <= 0) {
+        return false;
+    }
+    const QImage pending = m_pendingImages.take(tempToken);
+    if (pending.isNull()) {
+        return false;
+    }
+    registerDecodedImage(finalId, pending);
+    return true;
+}
+
+std::vector<ImageId> NoteDocument::extractImageIds(const QString& html) {
+    std::vector<ImageId> ids;
+    if (html.isEmpty()) {
+        return ids;
+    }
+
+    static const QRegularExpression kImgSrcRegex(
+        QStringLiteral(R"re(<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'))re"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    QSet<ImageId> seen;
+    QRegularExpressionMatchIterator it = kImgSrcRegex.globalMatch(html);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch match = it.next();
+        const QString rawUrl = !match.captured(1).isEmpty() ? match.captured(1) : match.captured(2);
+        const QUrl url(rawUrl.trimmed());
+        if (!url.isValid() || url.scheme().compare(kInternalScheme, Qt::CaseInsensitive) != 0 ||
+            url.host().compare(kImageHost, Qt::CaseInsensitive) != 0) {
+            continue;
+        }
+        if (!url.query().isEmpty() || !url.fragment().isEmpty() || url.port() != -1 ||
+            !url.userInfo().isEmpty()) {
+            continue;
+        }
+
+        QString path = url.path();
+        if (!path.startsWith(QLatin1Char('/'))) {
+            continue;
+        }
+        path.remove(0, 1);
+        if (!isExactPositiveDigits(path)) {
+            continue;
+        }
+
+        bool ok = false;
+        const ImageId id = path.toLongLong(&ok);
+        if (ok && id > 0 && !seen.contains(id)) {
+            seen.insert(id);
+            ids.push_back(id);
+        }
+    }
+    return ids;
+}
+
 void NoteDocument::applyDefaultLineSpacing() {
     if (m_applyingLineSpacing) {
         return;
@@ -168,13 +231,19 @@ QVariant NoteDocument::loadResource(int type, const QUrl& name) {
     }
     path.remove(0, 1);
 
-    if (path.startsWith(kPendingPrefix)) {
-        const QStringView tokenView = QStringView(path).mid(kPendingPrefix.size());
-        if (!isExactPositiveDigits(tokenView)) {
+    QStringView pendingTokenView;
+    if (path.startsWith(kPendingUnderscorePrefix)) {
+        pendingTokenView = QStringView(path).mid(kPendingUnderscorePrefix.size());
+    } else if (path.startsWith(kPendingSlashPrefix)) {
+        pendingTokenView = QStringView(path).mid(kPendingSlashPrefix.size());
+    }
+
+    if (!pendingTokenView.isNull()) {
+        if (!isExactPositiveDigits(pendingTokenView)) {
             return {};
         }
         bool ok = false;
-        const int tempToken = tokenView.toInt(&ok);
+        const int tempToken = pendingTokenView.toInt(&ok);
         if (!ok) {
             return {};
         }

@@ -4,13 +4,18 @@
 #include "utils/Types.h"
 
 #include <QDateTime>
+#include <QImage>
 #include <QObject>
+#include <QSize>
 #include <QString>
+#include <QThreadPool>
 #include <QTimer>
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace ste {
@@ -44,15 +49,19 @@ public:
 
     explicit SessionController(DatabaseWorker* worker = nullptr, QObject* parent = nullptr,
                                int autoSaveIntervalMs = kDefaultAutoSaveIntervalMs);
+    ~SessionController() override;
 
     void setSnapshotProvider(SnapshotProvider provider);
     void setAutoSaveIntervalMs(int intervalMs);
+    void setImageDeduplicationEnabled(bool enabled) noexcept;
+    [[nodiscard]] bool imageDeduplicationEnabled() const noexcept;
 
     void startSession();
     void selectNode(NodeId id);
     void markDirty();
     bool flushNow();
     void invalidateNode(NodeId id);
+    void submitPendingImage(int tempToken, const QImage& image);
     void handleMinimized();
     void handleRestored();
     void clearSession();
@@ -75,16 +84,22 @@ signals:
     void noteLoadFailed(ste::NodeId id, const QString& error);
     void saveFailed(ste::NodeId id, const QString& error);
     void nodeSaveCompleted(ste::NodeId id, bool ok, const QString& error);
+    void imageReady(ste::NodeId nodeId, int tempToken, ste::ImageId finalId, int width, int height);
+    void imageInsertFailed(ste::NodeId nodeId, int tempToken, const QString& error);
 
     // Outbound async requests connected to DatabaseWorker slots (Qt::AutoConnection).
     void requestFetchNodeContent(ste::NodeId id);
     void requestSaveNodeContent(ste::NodeId id, const QString& html, const QString& plainText,
                                 const std::vector<ste::ImageId>& imageIds);
+    void requestStoreImage(ste::NodeId nodeId, int tempToken, const ste::EncodedImage& img,
+                           bool dedup);
     void requestReleaseMemory();
 
 public slots:
     void onNodeContentLoaded(ste::NodeId id, const ste::NodeContent& content, const QString& error);
     void onNodeSaved(ste::NodeId id, bool ok, const QString& error);
+    void onImageStored(ste::NodeId nodeId, int tempToken, ste::ImageId finalId,
+                       const QString& error);
 
 private slots:
     void onAutoSaveTimeout();
@@ -96,7 +111,9 @@ private:
     DatabaseWorker* m_worker = nullptr;
     NoteCache m_cache;
     QTimer m_autoSaveTimer;
+    QThreadPool m_imageThreadPool;
     SnapshotProvider m_snapshotProvider;
+    std::map<std::pair<NodeId, int>, QSize> m_inFlightImageSizes;
 
     std::optional<NodeId> m_activeNodeId;
     std::optional<NodeId> m_pendingFetchNodeId;
@@ -107,6 +124,7 @@ private:
     bool m_isDirty = false;
     bool m_saveInFlight = false;
     bool m_isMinimized = false;
+    bool m_imageDeduplicationEnabled = true;
 
     std::uint64_t m_editRevision = 0;
     std::uint64_t m_savingRevision = 0;

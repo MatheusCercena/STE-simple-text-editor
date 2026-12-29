@@ -3,13 +3,18 @@
 #include "ui/NoteDocument.h"
 #include "utils/HtmlSanitizer.h"
 
+#include <QAction>
 #include <QColor>
 #include <QContextMenuEvent>
+#include <QFileDialog>
+#include <QImageReader>
 #include <QKeySequence>
+#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPalette>
+#include <QPixmap>
 #include <QScopedValueRollback>
 #include <QShortcut>
 #include <QString>
@@ -17,10 +22,62 @@
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextFragment>
+#include <QTextImageFormat>
+#include <QUrl>
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
+#include <vector>
 
 namespace ste {
+
+namespace {
+
+constexpr int kMaxInlineImageWidthPx = 1280;
+
+QImage loadLocalImageFile(const QString& filePath) {
+    if (filePath.isEmpty()) {
+        return {};
+    }
+    QImageReader reader(filePath);
+    reader.setAutoTransform(true);
+    return reader.read();
+}
+
+bool hasLocalImageFileUrl(const QMimeData* source) {
+    if (source == nullptr || !source->hasUrls()) {
+        return false;
+    }
+    const QList<QUrl> urls = source->urls();
+    for (const QUrl& url : urls) {
+        if (!url.isLocalFile()) {
+            continue;
+        }
+        const QString localPath = url.toLocalFile();
+        if (!localPath.isEmpty() && !QImageReader::imageFormat(localPath).isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QSize computeInlineDisplaySize(const QSize& originalSize) {
+    if (!originalSize.isValid() || originalSize.width() <= 0 || originalSize.height() <= 0) {
+        return {};
+    }
+    if (originalSize.width() <= kMaxInlineImageWidthPx) {
+        return originalSize;
+    }
+    const int scaledHeight =
+        std::max(1, static_cast<int>(std::lround(static_cast<double>(originalSize.height()) *
+                                                 static_cast<double>(kMaxInlineImageWidthPx) /
+                                                 static_cast<double>(originalSize.width()))));
+    return {kMaxInlineImageWidthPx, scaledHeight};
+}
+
+} // namespace
 
 NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
     FontRegistry::ensureInitialized();
@@ -112,6 +169,130 @@ void NoteEditor::setRichPasteConfirmCallback(std::function<bool()> callback) {
     m_richPasteConfirmCallback = std::move(callback);
 }
 
+void NoteEditor::setImageFilePickerCallback(std::function<QString()> callback) {
+    m_imageFilePickerCallback = std::move(callback);
+}
+
+std::unique_ptr<QMenu> NoteEditor::createEditorContextMenu(const QPoint& pos) {
+    std::unique_ptr<QMenu> menu(pos.isNull() ? createStandardContextMenu()
+                                             : createStandardContextMenu(pos));
+    if (!menu) {
+        return nullptr;
+    }
+
+    menu->addSeparator();
+    QAction* insertImageAction = menu->addAction(QStringLiteral("Insert Image..."));
+    connect(insertImageAction, &QAction::triggered, this, &NoteEditor::triggerInsertImageFromFile);
+    return menu;
+}
+
+int NoteEditor::insertInlineImage(const QImage& image) {
+    if (image.isNull() || m_noteDocument == nullptr) {
+        return 0;
+    }
+
+    const QSize displaySize = computeInlineDisplaySize(image.size());
+    if (!displaySize.isValid()) {
+        return 0;
+    }
+
+    const int tempToken = m_nextPendingImageToken++;
+    m_noteDocument->registerPendingImage(tempToken, image);
+
+    QTextImageFormat imageFormat;
+    imageFormat.setName(QStringLiteral("db://img/pending_%1").arg(tempToken));
+    imageFormat.setWidth(static_cast<qreal>(displaySize.width()));
+    imageFormat.setHeight(static_cast<qreal>(displaySize.height()));
+
+    QTextCursor cursor = textCursor();
+    cursor.beginEditBlock();
+    cursor.insertImage(imageFormat);
+    cursor.endEditBlock();
+    setTextCursor(cursor);
+
+    emit imageInsertRequested(tempToken, image);
+    return tempToken;
+}
+
+bool NoteEditor::resolvePendingImage(int tempToken, ImageId finalId, int width, int height) {
+    const bool resolved =
+        resolvePendingImageInDocument(m_noteDocument, tempToken, finalId, width, height);
+    if (resolved && viewport() != nullptr) {
+        viewport()->update();
+    }
+    return resolved;
+}
+
+bool NoteEditor::resolvePendingImageInDocument(NoteDocument* doc, int tempToken, ImageId finalId,
+                                               int width, int height) {
+    if (doc == nullptr || tempToken <= 0 || finalId <= 0) {
+        return false;
+    }
+
+    doc->resolvePendingImage(tempToken, finalId);
+
+    const QString pendingUrl = QStringLiteral("db://img/pending_%1").arg(tempToken);
+    const QString finalUrl = QStringLiteral("db://img/%1").arg(finalId);
+
+    struct PendingSpan {
+        int start = 0;
+        int length = 0;
+        QTextImageFormat format;
+    };
+
+    std::vector<PendingSpan> spans;
+    for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+        for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (!fragment.isValid() || !fragment.charFormat().isImageFormat()) {
+                continue;
+            }
+            QTextImageFormat imgFmt = fragment.charFormat().toImageFormat();
+            if (imgFmt.name() != pendingUrl) {
+                continue;
+            }
+            imgFmt.setName(finalUrl);
+            if (width > 0 && height > 0) {
+                imgFmt.setWidth(static_cast<qreal>(width));
+                imgFmt.setHeight(static_cast<qreal>(height));
+            }
+            spans.push_back(PendingSpan{
+                .start = fragment.position(),
+                .length = fragment.length(),
+                .format = imgFmt,
+            });
+        }
+    }
+
+    if (spans.empty()) {
+        return false;
+    }
+
+    const bool noHistoryYet = (doc->availableUndoSteps() == 0 && doc->availableRedoSteps() == 0);
+    if (noHistoryYet) {
+        const bool wasUndoEnabled = doc->isUndoRedoEnabled();
+        doc->setUndoRedoEnabled(false);
+        QTextCursor editCursor(doc);
+        for (const PendingSpan& span : spans) {
+            editCursor.setPosition(span.start);
+            editCursor.setPosition(span.start + span.length, QTextCursor::KeepAnchor);
+            editCursor.setCharFormat(span.format);
+        }
+        doc->setUndoRedoEnabled(wasUndoEnabled);
+    } else {
+        QTextCursor editCursor(doc);
+        editCursor.joinPreviousEditBlock();
+        for (const PendingSpan& span : spans) {
+            editCursor.setPosition(span.start);
+            editCursor.setPosition(span.start + span.length, QTextCursor::KeepAnchor);
+            editCursor.setCharFormat(span.format);
+        }
+        editCursor.endEditBlock();
+    }
+
+    return true;
+}
+
 void NoteEditor::jumpToBlock(int blockNumber) {
     if (blockNumber < 0 || document() == nullptr) {
         return;
@@ -129,9 +310,48 @@ void NoteEditor::triggerVisibleImagesLoad() {
     // Implemented in M3.3 (viewport-based lazy loading).
 }
 
+bool NoteEditor::canInsertFromMimeData(const QMimeData* source) const {
+    if (source == nullptr) {
+        return false;
+    }
+    if (source->hasImage() || hasLocalImageFileUrl(source)) {
+        return true;
+    }
+    return QTextEdit::canInsertFromMimeData(source);
+}
+
 void NoteEditor::insertFromMimeData(const QMimeData* source) {
     if (source == nullptr) {
         return;
+    }
+
+    if (source->hasImage()) {
+        QImage image = qvariant_cast<QImage>(source->imageData());
+        if (image.isNull() && source->imageData().canConvert<QPixmap>()) {
+            image = qvariant_cast<QPixmap>(source->imageData()).toImage();
+        }
+        if (!image.isNull()) {
+            insertInlineImage(image);
+            return;
+        }
+    }
+
+    if (source->hasUrls()) {
+        bool insertedAny = false;
+        const QList<QUrl> urls = source->urls();
+        for (const QUrl& url : urls) {
+            if (!url.isLocalFile()) {
+                continue;
+            }
+            const QImage image = loadLocalImageFile(url.toLocalFile());
+            if (!image.isNull()) {
+                insertInlineImage(image);
+                insertedAny = true;
+            }
+        }
+        if (insertedAny) {
+            return;
+        }
     }
 
     // Default to safe plain-text-only paste (FR-15); only insert sanitized HTML when
@@ -167,7 +387,33 @@ void NoteEditor::paintEvent(QPaintEvent* event) {
 }
 
 void NoteEditor::contextMenuEvent(QContextMenuEvent* event) {
-    QTextEdit::contextMenuEvent(event);
+    if (event == nullptr) {
+        return;
+    }
+    std::unique_ptr<QMenu> menu = createEditorContextMenu(event->pos());
+    if (menu) {
+        menu->exec(event->globalPos());
+    }
+}
+
+void NoteEditor::triggerInsertImageFromFile() {
+    QString filePath;
+    if (m_imageFilePickerCallback) {
+        filePath = m_imageFilePickerCallback();
+    } else {
+        filePath = QFileDialog::getOpenFileName(
+            this, QStringLiteral("Insert Image"), QString{},
+            QStringLiteral("Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;All Files (*)"));
+    }
+
+    if (filePath.isEmpty()) {
+        return;
+    }
+
+    const QImage image = loadLocalImageFile(filePath);
+    if (!image.isNull()) {
+        insertInlineImage(image);
+    }
 }
 
 void NoteEditor::emitFormatStateChanged() {

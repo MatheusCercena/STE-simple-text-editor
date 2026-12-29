@@ -256,3 +256,17 @@ add_test(NAME test_image_pipeline COMMAND test_image_pipeline)
 set_tests_properties(test_image_pipeline PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_image_insertion
+        test_image_insertion.cpp
+)
+
+target_link_libraries(test_image_insertion PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_image_insertion COMMAND test_image_insertion)
+set_tests_properties(test_image_insertion PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

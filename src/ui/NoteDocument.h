@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <list>
+#include <vector>
 
 namespace ste {
 
@@ -24,6 +25,11 @@ public:
     void clearImageCache();
     void registerDecodedImage(ImageId id, const QImage& image);
     void registerPendingImage(int tempToken, const QImage& image);
+    QImage takePendingImage(int tempToken);
+    bool resolvePendingImage(int tempToken, ImageId finalId);
+
+    // Extracts unique, ordered ImageIds from <img src="db://img/<id>"> tags (ignoring pending_*).
+    static std::vector<ImageId> extractImageIds(const QString& html);
 
     // Enforces NFR-21 default 1.25x proportional line spacing on all blocks.
     void applyDefaultLineSpacing();

@@ -1,15 +1,20 @@
 #pragma once
 
 #include "utils/FontRegistry.h"
+#include "utils/Types.h"
 
 #include <QColor>
+#include <QImage>
 #include <QMetaObject>
+#include <QPoint>
 #include <QTextEdit>
 #include <Qt>
 
 #include <functional>
+#include <memory>
 
 class QContextMenuEvent;
+class QMenu;
 class QMimeData;
 class QMouseEvent;
 class QPaintEvent;
@@ -91,6 +96,16 @@ public:
     // Optional confirmation callback invoked when promptForRichPasteEnabled() is true
     // and pasted MIME data contains HTML. If unset, paste falls back to plain text.
     void setRichPasteConfirmCallback(std::function<bool()> callback);
+    void setImageFilePickerCallback(std::function<QString()> callback);
+    std::unique_ptr<QMenu> createEditorContextMenu(const QPoint& pos = QPoint{});
+
+    // Inline image insertion (FR-21, NFR-11): renders immediately from RAM under
+    // db://img/pending_<token> and emits imageInsertRequested(). Returns tempToken (0 on failure).
+    int insertInlineImage(const QImage& image);
+    bool resolvePendingImage(int tempToken, ImageId finalId, int width, int height);
+    static bool resolvePendingImageInDocument(NoteDocument* doc, int tempToken, ImageId finalId,
+                                              int width, int height);
+
     void jumpToBlock(int blockNumber);
     void triggerVisibleImagesLoad();
 
@@ -98,8 +113,10 @@ signals:
     void zoomPercentChanged(int percent);
     void formatStateChanged(const ste::EditorFormatState& state);
     void activeDocumentContentsChanged();
+    void imageInsertRequested(int tempToken, const QImage& image);
 
 protected:
+    bool canInsertFromMimeData(const QMimeData* source) const override;
     void insertFromMimeData(const QMimeData* source) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -112,6 +129,7 @@ private:
     void rescaleDocumentFontSizes(int fromZoomPercent, int toZoomPercent);
     void applyCharFormat(const QTextCharFormat& format);
     void emitFormatStateChanged();
+    void triggerInsertImageFromFile();
     int logicalPointSizeForFormat(const QTextCharFormat& format) const;
     FontCategory fontCategoryForFormat(const QTextCharFormat& format) const;
 
@@ -124,7 +142,9 @@ private:
     int m_zoomPercent = kDefaultZoomPercent;
     bool m_internalFormatUpdate = false;
     bool m_promptForRichPasteEnabled = false;
+    int m_nextPendingImageToken = 1;
     std::function<bool()> m_richPasteConfirmCallback;
+    std::function<QString()> m_imageFilePickerCallback;
 };
 
 } // namespace ste
