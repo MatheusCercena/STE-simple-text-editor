@@ -111,6 +111,8 @@ set(STE_APP_SOURCES
 set(STE_UI_SOURCES
         src/ui/MainToolbar.h
         src/ui/MainToolbar.cpp
+        src/ui/MainToolbar_Icons.cpp
+        src/ui/MainToolbar_Sections.cpp
         src/ui/MainWindow.h
         src/ui/MainWindow.cpp
         src/ui/NoteDocument.h

@@ -11,6 +11,7 @@
 
 class QAction;
 class QComboBox;
+class QIcon;
 class QLabel;
 class QMenu;
 class QToolButton;
@@ -25,62 +26,62 @@ public:
     explicit MainToolbar(QWidget* parent = nullptr);
 
     // Navigation / global controls (FR-02, FR-05).
-    QToolButton* hamburgerButton() const noexcept;
-    QMenu* hamburgerMenu() const noexcept;
-    QToolButton* pinButton() const noexcept;
+    QToolButton* hamburgerButton() const noexcept { return m_hamburgerButton; }
+    QMenu* hamburgerMenu() const noexcept { return m_hamburgerMenu; }
+    QToolButton* pinButton() const noexcept { return m_pinButton; }
 
-    QAction* newFileAction() const noexcept;
-    QAction* openFileAction() const noexcept;
-    QAction* saveFileAction() const noexcept;
-    QAction* saveAsAction() const noexcept;
-    QAction* exportPdfAction() const noexcept;
-    QAction* exportDatabaseAction() const noexcept;
-    QAction* trashAction() const noexcept;
-    QAction* settingsAction() const noexcept;
+    QAction* newFileAction() const noexcept { return m_newFileAction; }
+    QAction* openFileAction() const noexcept { return m_openFileAction; }
+    QAction* saveFileAction() const noexcept { return m_saveFileAction; }
+    QAction* saveAsAction() const noexcept { return m_saveAsAction; }
+    QAction* exportPdfAction() const noexcept { return m_exportPdfAction; }
+    QAction* exportDatabaseAction() const noexcept { return m_exportDatabaseAction; }
+    QAction* trashAction() const noexcept { return m_trashAction; }
+    QAction* settingsAction() const noexcept { return m_settingsAction; }
 
     // FR-13 Section 1: Basic actions.
-    QToolButton* cutButton() const noexcept;
-    QToolButton* copyButton() const noexcept;
-    QToolButton* pasteButton() const noexcept;
-    QToolButton* undoButton() const noexcept;
-    QToolButton* redoButton() const noexcept;
+    QToolButton* cutButton() const noexcept { return m_cutButton; }
+    QToolButton* copyButton() const noexcept { return m_copyButton; }
+    QToolButton* pasteButton() const noexcept { return m_pasteButton; }
+    QToolButton* undoButton() const noexcept { return m_undoButton; }
+    QToolButton* redoButton() const noexcept { return m_redoButton; }
 
     // FR-13 Section 2: Typography.
-    QComboBox* fontComboBox() const noexcept;
-    QComboBox* fontSizeComboBox() const noexcept;
-    QComboBox* headingComboBox() const noexcept;
+    QComboBox* fontComboBox() const noexcept { return m_fontComboBox; }
+    QComboBox* fontSizeComboBox() const noexcept { return m_fontSizeComboBox; }
+    QComboBox* headingComboBox() const noexcept { return m_headingComboBox; }
 
     // FR-13 Section 3: Character style.
-    QToolButton* boldButton() const noexcept;
-    QToolButton* italicButton() const noexcept;
-    QToolButton* underlineButton() const noexcept;
-    QToolButton* textColorButton() const noexcept;
-    QToolButton* highlightColorButton() const noexcept;
-    QToolButton* toggleCaseButton() const noexcept;
+    QToolButton* boldButton() const noexcept { return m_boldButton; }
+    QToolButton* italicButton() const noexcept { return m_italicButton; }
+    QToolButton* underlineButton() const noexcept { return m_underlineButton; }
+    QToolButton* textColorButton() const noexcept { return m_textColorButton; }
+    QToolButton* highlightColorButton() const noexcept { return m_highlightColorButton; }
+    QToolButton* toggleCaseButton() const noexcept { return m_toggleCaseButton; }
 
     // FR-13 Section 4: Paragraph.
-    QToolButton* alignLeftButton() const noexcept;
-    QToolButton* alignCenterButton() const noexcept;
-    QToolButton* alignRightButton() const noexcept;
-    QToolButton* alignJustifyButton() const noexcept;
-    QToolButton* decreaseIndentButton() const noexcept;
-    QToolButton* increaseIndentButton() const noexcept;
+    QToolButton* alignLeftButton() const noexcept { return m_alignLeftButton; }
+    QToolButton* alignCenterButton() const noexcept { return m_alignCenterButton; }
+    QToolButton* alignRightButton() const noexcept { return m_alignRightButton; }
+    QToolButton* alignJustifyButton() const noexcept { return m_alignJustifyButton; }
+    QToolButton* decreaseIndentButton() const noexcept { return m_decreaseIndentButton; }
+    QToolButton* increaseIndentButton() const noexcept { return m_increaseIndentButton; }
 
     // FR-13 Section 5: Lists.
-    QToolButton* listButton() const noexcept;
-    QMenu* listMenu() const noexcept;
-    QAction* bulletListAction() const noexcept;
-    QAction* arrowListAction() const noexcept;
-    QAction* numberedListAction() const noexcept;
-    QAction* removeListAction() const noexcept;
+    QToolButton* listButton() const noexcept { return m_listButton; }
+    QMenu* listMenu() const noexcept { return m_listMenu; }
+    QAction* bulletListAction() const noexcept { return m_bulletListAction; }
+    QAction* arrowListAction() const noexcept { return m_arrowListAction; }
+    QAction* numberedListAction() const noexcept { return m_numberedListAction; }
+    QAction* removeListAction() const noexcept { return m_removeListAction; }
 
     // FR-13 Section 6: Text zoom.
-    QToolButton* zoomOutButton() const noexcept;
-    QToolButton* zoomResetButton() const noexcept;
-    QToolButton* zoomInButton() const noexcept;
+    QToolButton* zoomOutButton() const noexcept { return m_zoomOutButton; }
+    QToolButton* zoomResetButton() const noexcept { return m_zoomResetButton; }
+    QToolButton* zoomInButton() const noexcept { return m_zoomInButton; }
 
     // FR-07: Discreet save status indicator.
-    QLabel* saveStatusLabel() const noexcept;
+    QLabel* saveStatusLabel() const noexcept { return m_saveStatusLabel; }
 
     bool isPinned() const noexcept;
     void setPinned(bool pinned);
@@ -130,8 +131,32 @@ signals:
     void zoomInRequested();
 
 private:
+    static constexpr int kIconLogicalSize = 16;
+    static constexpr int kCompactButtonSize = 24;
+
+    // Procedural icon and compact button factories (implemented in MainToolbar_Icons.cpp).
+    static QIcon makeHamburgerIcon();
+    static QIcon makePinIcon();
+    static QIcon makeCutIcon();
+    static QIcon makeCopyIcon();
+    static QIcon makePasteIcon();
+    static QIcon makeUndoIcon();
+    static QIcon makeRedoIcon();
+    static QIcon makeAlignIcon(Qt::Alignment alignment);
+    static QIcon makeIndentIcon(bool increase);
+    static QIcon makeListIcon();
+    static QIcon makeTextColorIcon(const QColor& color);
+    static QIcon makeHighlightColorIcon(const QColor& color);
+    static QToolButton* makeIconButton(QWidget* parent, const QString& objectName,
+                                       const QIcon& icon, const QString& tooltip,
+                                       bool checkable = false);
+    static QToolButton* makeTextButton(QWidget* parent, const QString& objectName,
+                                       const QString& text, const QString& tooltip,
+                                       bool checkable = false, int width = kCompactButtonSize);
+
     void updatePinButtonVisuals(bool pinned);
     void updateColorButtonIcons(const QColor& textColor, const QColor& highlightColor);
+    // FR-13 section builders (implemented in MainToolbar_Sections.cpp).
     void buildBasicSection();
     void buildTypographySection();
     void buildCharacterStyleSection();
