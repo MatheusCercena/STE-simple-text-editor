@@ -108,6 +108,8 @@ set(STE_CORE_SOURCES
         src/app/SingleInstanceLock.cpp
         src/persistence/SqliteConnection.h
         src/persistence/SqliteConnection.cpp
+        src/persistence/DatabaseRepository.h
+        src/persistence/DatabaseRepository.cpp
 )
 
 if(STE_CORE_SOURCES)

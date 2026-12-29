@@ -39,6 +39,9 @@ public:
     Result<bool> syncNodeImageRefs(NodeId nodeId, const std::vector<ImageId>& referencedIds);
 
     Result<std::vector<SearchHit>> searchFts(const QString& query);
+
+private:
+    SqliteConnection& m_conn;
 };
 
 } // namespace ste

@@ -41,3 +41,14 @@ target_link_libraries(test_sqlite_connection PRIVATE
 )
 
 add_test(NAME test_sqlite_connection COMMAND test_sqlite_connection)
+
+add_executable(test_database_repository
+        test_database_repository.cpp
+)
+
+target_link_libraries(test_database_repository PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_database_repository COMMAND test_database_repository)
