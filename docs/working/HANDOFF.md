@@ -4,12 +4,12 @@
 
 * **Date:** 2026-12-29
 * **Current milestone:** M1 — Encrypted Persistence & Hierarchical Tree
-* **Last green commit:** `074ce73` (`chore(format): enable clang-format with .clang-format.yaml and format sources`)
-* **Last completed task:** Activated `clang-format` 23.1.7 using `.clang-format.yaml` and formatted existing C++ files
+* **Last green commit:** `eb2545a` (`chore(format): rename clang config files to standard dotfiles`)
+* **Last completed task:** Renamed `.clang-format.yaml`/`.clang-tidy.yaml` to standard `.clang-format`/`.clang-tidy` dotfiles
 
 ## Build and Test Status
 * **Build (`debug`):** Passing cleanly (`simple-text-editor` + `test_smoke`, 0 warnings; GCC 16.2.1, Ninja)
-* **Format (`clang-format`):** Passing cleanly across all `.h`/`.cpp` files (`--style=file:.clang-format.yaml`)
+* **Format (`clang-format`):** Passing cleanly with auto-discovery across all `.h`/`.cpp` files (`clang-format --dry-run --Werror`)
 * **Tests (`ctest`):** Passing (`1/1 test_smoke`, 0.03 s) — Qt6::Core, SQLCipher 3.53.4, OpenSSL 4.1.1, libwebp 1.6.0, hunspell 1.7.6
 
 ## Current Open Items / Blockers
