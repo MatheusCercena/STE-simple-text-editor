@@ -137,6 +137,8 @@ set(STE_MODEL_SOURCES
 )
 
 set(STE_SERVICE_SOURCES
+        src/services/ImagePipeline.h
+        src/services/ImagePipeline.cpp
         src/services/NoteCache.h
         src/services/NoteCache.cpp
 )

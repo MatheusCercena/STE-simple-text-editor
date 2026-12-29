@@ -242,3 +242,17 @@ add_test(NAME test_special_char_picker COMMAND test_special_char_picker)
 set_tests_properties(test_special_char_picker PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_image_pipeline
+        test_image_pipeline.cpp
+)
+
+target_link_libraries(test_image_pipeline PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_image_pipeline COMMAND test_image_pipeline)
+set_tests_properties(test_image_pipeline PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
