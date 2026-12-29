@@ -3,30 +3,37 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M2.4-refactor`
-- **Title:** Extract `SidebarWidget` (`src/ui/`) from `MainWindow` and segment `CMakeLists.txt` source lists by layer
+- **ID:** `M2.4a`
+- **Title:** Implement `NoteCache` (LRU 10 pages / 15 MB) and `SessionController` (auto-save, dirty tracking, save status, hibernation hooks)
 
 ## Allowed Reading (Strict)
-- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/ui/MainWindow.h`, `src/ui/MainWindow.cpp`
-- **Header only (API contract — do NOT read `.cpp`):** `src/models/NodeTreeModel.h`
-- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `CMakeLists.txt` (`ste_core` source list block), `docs/living/ARCHITECTURE.md` (Section 2 `Directory Mapping` & `Responsibility Extraction Rule`)
+- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/services/NoteCache.h`
+- **Header only (API contract — do NOT read `.cpp`):** `src/utils/Types.h`, `src/persistence/DatabaseWorker.h`
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/living/SPEC.md` (`FR-07`, `NFR-17`), `docs/living/ARCHITECTURE.md` (Section 3 & Section 4.3), `docs/living/DATA_MODEL.md` (Section 4), `CMakeLists.txt` (`STE_APP_SOURCES`, `STE_SERVICE_SOURCES`), `tests/CMakeLists.txt` (test registration block)
 
 ## Scope and Deliverables
-1. Create `SidebarWidget` (`src/ui/SidebarWidget.h/.cpp`) owning the left sidebar vertical `QSplitter`, `NodeTreeModel`, `QTreeView`, hidden-by-default `headingIndexContainer`, `F2` rename shortcut, sidebar context menu creation (FR-11), `expandAll`/`collapseAll` (FR-10), expansion-state preservation across `applyTreeNodesUpdate()`, and confirmation callback hook.
-2. Refactor `MainWindow` (`src/ui/MainWindow.h/.cpp`) to embed `SidebarWidget` and keep all existing public getters/slots/signals intact via thin delegation so existing tests (`test_main_layout`, `test_sidebar_tree`, `test_toolbar_formatting`) pass unchanged.
-3. Keep pure-black `#000000` theme contrast (FR-04) and zero UI animations (`setAnimated(false)`, ADR 0005).
-4. Segment the `ste_core` source list in `CMakeLists.txt` by architectural layer (`STE_APP_SOURCES`, `STE_UI_SOURCES`, `STE_MODEL_SOURCES`, `STE_SERVICE_SOURCES`, `STE_PERSISTENCE_SOURCES`, `STE_UTIL_SOURCES`) per `CONVENTIONS.md` §2.1, registering `src/ui/SidebarWidget.h` and `src/ui/SidebarWidget.cpp` in `STE_UI_SOURCES`.
-5. No behavior change: all existing tests must pass cleanly without weakening or modifying assertions.
+1. Implement `NoteCache` (`src/services/NoteCache.cpp`) using an LRU (`std::list` + `std::unordered_map`) enforcing both hard caps from `DATA_MODEL.md` §4 (max **10 pages** or **15 MB**, whichever is reached first), byte-cost accounting on `html` + `plainText`, invalidation on edit/delete, and `clear()`.
+2. Create `SessionController` (`src/app/SessionController.h/.cpp`, `QObject` living on the UI thread) decoupled from `MainWindow` widgets:
+   - Tracks active `NodeId`, `isDirty` flag, and a `SaveState` enum (`Clean`, `Dirty`, `Saving`, `Saved`, `Error`) emitting status updates with timestamp on successful save (FR-07).
+   - Holds a `NoteCache` instance for instant note switching, requests content asynchronously from `DatabaseWorker::fetchNodeContent()` on cache miss, and invalidates/updates cache entries on save and node deletion/trash.
+   - Manages the single-shot or repeating 60,000 ms auto-save `QTimer` that skips cycles when `isDirty == false`, plus an explicit `flushNow()` method and `saveFailed` / `statusChanged` signals.
+   - Exposes `handleMinimized()` and `handleRestored()` (NFR-17): on minimize, triggers preventive flush if dirty, pauses the auto-save timer, and invokes `DatabaseWorker::releaseMemory()` without closing the connection or clearing `NoteCache`; on restore, resumes the auto-save timer.
+   - Handles `clearSession()` on database close/lock (clears `NoteCache`, resets state, stops timer).
+3. Register `src/services/NoteCache.cpp` in `STE_SERVICE_SOURCES` and `src/app/SessionController.h/.cpp` in `STE_APP_SOURCES` in `CMakeLists.txt`.
+4. Add unit tests `tests/test_note_cache.cpp` (LRU eviction by page count and by byte cap, update/re-insert recency, `invalidate`, `clear`) and `tests/test_session_controller.cpp` (cache hit vs. worker fetch, dirty tracking + timer skip when clean, auto-save / `flushNow()`, FR-07 status transitions, NFR-17 minimize/restore behavior), registered in `tests/CMakeLists.txt`.
 
 ## Files Allowed to Create/Edit
-- `src/ui/SidebarWidget.h`
-- `src/ui/SidebarWidget.cpp`
-- `src/ui/MainWindow.h`
-- `src/ui/MainWindow.cpp`
+- `src/services/NoteCache.h`
+- `src/services/NoteCache.cpp`
+- `src/app/SessionController.h`
+- `src/app/SessionController.cpp`
 - `CMakeLists.txt`
+- `tests/test_note_cache.cpp`
+- `tests/test_session_controller.cpp`
+- `tests/CMakeLists.txt`
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `SidebarWidget` encapsulates sidebar tree, context menu, F2 rename, expansion preservation, and heading container with clean signals/slots.
-- [ ] `MainWindow.cpp` drops well below 500 lines while keeping existing public contracts and behavior identical.
-- [ ] `CMakeLists.txt` organizes `ste_core` sources into the 6 layer variables defined in `CONVENTIONS.md` §2.1.
-- [ ] Build has 0 errors and 0 warnings; all 14 existing tests pass unchanged.
+- [ ] `NoteCache` enforces both max-page (10) and max-byte (15 MB) LRU caps accurately with `invalidate()` and `clear()`.
+- [ ] `SessionController` coordinates `NoteCache`, `isDirty` tracking, 60 s auto-save timer (skipping clean cycles), FR-07 status state transitions with timestamp, and NFR-17 minimize/restore hooks without touching widget classes.
+- [ ] `tests/test_note_cache.cpp` and `tests/test_session_controller.cpp` are registered in `tests/CMakeLists.txt` and pass cleanly.
+- [ ] Build has 0 errors and 0 warnings; all tests pass.
