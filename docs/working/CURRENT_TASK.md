@@ -6,7 +6,6 @@
 
 - **ID:** `M1.1`
 - **Title:** Implement `SecureBuffer` and `SingleInstanceLock` with Unit Tests
-- **Executor:** Antigravity CLI (Helium High)
 
 ## Allowed Reading (Strict)
 
@@ -40,14 +39,11 @@
 - `tests/CMakeLists.txt`
 - `tests/test_secure_buffer.cpp`
 - `tests/test_single_instance_lock.cpp`
-- `docs/working/HANDOFF.md`
-- `docs/working/ROADMAP.md`
+
 
 ## Acceptance Criteria (Definition of Done)
 
+- [ ] `SecureBuffer` wipes memory via `OPENSSL_cleanse()` on `clear()`, `assign()` overwrite, and destruction, uses best-effort `mlock()`/`munlock()`, and supports safe move semantics.
+- [ ] `SingleInstanceLock` prevents concurrent locks on the same canonical database path, releases cleanly on `release()` and destruction, and disables copying.
 - [ ] `ste_core` and `simple-text-editor` compile with 0 errors and 0 warnings via `cmake --build --preset debug`.
 - [ ] All tests pass via `ctest --preset debug --output-on-failure` (`test_smoke`, `test_secure_buffer`, `test_single_instance_lock`).
-- [ ] `docs/working/ROADMAP.md` (`M1.1`) checked off and `docs/working/CURRENT_TASK.md` advanced to the next task (`M1.2`).
-- [ ] Task changes committed automatically via Conventional Commits (without `git push`).
-- [ ] `docs/working/HANDOFF.md` updated (<= 25 lines, English only) with the green commit hash and committed.
-- [ ] No changes outside allowed files (plus `docs/working/` workflow updates).

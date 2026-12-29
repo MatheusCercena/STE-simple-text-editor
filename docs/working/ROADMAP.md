@@ -1,6 +1,6 @@
 # ROADMAP — Milestones and Vertical Slices
 
-> **Rule:** Each subtask should touch at most 1–3 files, keep the project compiling (`cmake --build`) and passing tests (`ctest`), and end in a clean commit followed by `/clear`.
+> **Rule:** Each subtask should cover at most 1–3 production components, keep the project compiling (`cmake --build`) and passing tests (`ctest`), and end in a clean commit followed by `/clear`.
 
 ---
 

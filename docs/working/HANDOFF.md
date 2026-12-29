@@ -3,6 +3,7 @@
 > **Rule:** Overwrite this file at the end of every task. Strict maximum of 25 lines. Do not use as a cumulative diary (history belongs in `git log`).
 
 * **Date:** 2026-12-29
+* **Status:** READY
 * **Current milestone:** M1 — Encrypted Persistence & Hierarchical Tree
 * **Last green commit:** `eb2545a` (`chore(format): rename clang config files to standard dotfiles`)
 * **Last completed task:** Renamed `.clang-format.yaml`/`.clang-tidy.yaml` to standard `.clang-format`/`.clang-tidy` dotfiles
@@ -16,4 +17,4 @@
 * None.
 
 ## Next Task
-* Start `M1.1` (`SecureBuffer` + `SingleInstanceLock` with unit tests) per `docs/working/CURRENT_TASK.md`.
+* `M1.1`: Implement `SecureBuffer` and `SingleInstanceLock` with Unit Tests

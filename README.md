@@ -16,7 +16,7 @@ An ultra-lightweight, 100% offline, locally encrypted hierarchical rich text edi
 
 - **Language & UI:** C++20, Qt 6 Widgets (CPU-first raster rendering)
 - **Build & Test:** CMake >= 3.25, Ninja, CTest / QtTest
-- **Libraries:** SQLCipher 4.x, OpenSSL 3.x+ (`libcrypto`), `libwebp`, `libhunspell` *(optional: `libzip`)*
+- **Libraries:** SQLCipher 4.x, OpenSSL 3.x+ (`libcrypto`), `libwebp`, `libhunspell`
 
 ## Prerequisites (Arch Linux)
 

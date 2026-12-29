@@ -44,7 +44,6 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(SQLCIPHER REQUIRED IMPORTED_TARGET sqlcipher)
 pkg_check_modules(LIBWEBP REQUIRED IMPORTED_TARGET libwebp)
 pkg_check_modules(HUNSPELL REQUIRED IMPORTED_TARGET hunspell)
-pkg_check_modules(LIBZIP QUIET IMPORTED_TARGET libzip)
 
 # ------------------------------------------------------------------------------
 # Shared dependencies and compiler flags target (app + lib + tests)
@@ -67,11 +66,6 @@ target_link_libraries(ste_deps INTERFACE
         PkgConfig::LIBWEBP
         PkgConfig::HUNSPELL
 )
-
-if(LIBZIP_FOUND)
-    target_link_libraries(ste_deps INTERFACE PkgConfig::LIBZIP)
-    target_compile_definitions(ste_deps INTERFACE STE_HAS_LIBZIP=1)
-endif()
 
 target_compile_definitions(ste_deps INTERFACE
         SQLITE_HAS_CODEC=1

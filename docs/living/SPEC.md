@@ -175,6 +175,7 @@ NFR-07 - Encrypted database and native access:
       PRAGMA synchronous = NORMAL;
       PRAGMA foreign_keys = ON;
       PRAGMA secure_delete = ON; (overwrites deleted data in the file)
+      PRAGMA busy_timeout = 3000;
   - Keep a single connection open during the active session (avoids re-running the KDF on every query).
 
 NFR-08 - Data modeling and N-ary tree:
