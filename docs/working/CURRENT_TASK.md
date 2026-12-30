@@ -31,12 +31,13 @@
 3. **CLI profiling & benchmark runner (`scripts/profile_perf.sh`):**
    - Builds `bench_performance` (and `simple-text-editor` if used for startup/idle checks) on the `profile` preset (`-O2 -g -fno-omit-frame-pointer`, no sanitizers).
    - Runs the full `10,000+` node `bench_performance` suite under `QT_QPA_PLATFORM=offscreen`.
+   - Captures `test_qa_soak` on the `profile` preset in **both** modes — with `STE_SOAK_UNBOUNDED_ARENAS=1` (faithful to current unoptimized production `glibc` behavior, which does not yet call `mallopt`) and in the default 2-arena mode — recording both side by side in `docs/working/PERF_BASELINE.md`.
    - Captures Main Thread CPU hotspots via `perf record -F 999 -g --call-graph fp` (falling back to `--call-graph dwarf` only if frame-pointer stacks are truncated across Qt frames) and prints `perf report --stdio --no-children --percent-limit 1`.
    - Captures disk I/O syscalls via `strace -f -e trace=write,pwrite64,fsync,fdatasync -c` to prove **0** database writes/fsyncs during a 2-minute idle window (`NFR-05`) and count writes/`fsync`s during a single edited auto-save cycle.
 4. **CMake registration (`tests/CMakeLists.txt`):**
    - Register `bench_performance` (linking `ste_core` + `Qt6::Test`, included in `STE_CORE_TEST_TARGETS` for PCH reuse) and register a fast CTest smoke run with `QT_QPA_PLATFORM=offscreen` and `STE_BENCH_QUICK=1`.
 5. **Baseline report (`docs/working/PERF_BASELINE.md`) + manual `radeontop` handoff:**
-   - Record commit hash, compiler/flags, hardware summary, `M5.2` soak baseline (including the unbounded `glibc` arena vs. `M_ARENA_MAX=2` and `NoteEditor::m_lastNormalizedImage` findings), and all automated `M5.3` tables (`bench_performance`, `perf report`, `strace` idle + auto-save counts, and `sqlite3_db_status`).
+   - Record commit hash, compiler/flags, hardware summary, `test_qa_soak` baseline on the `profile` preset in **both** `STE_SOAK_UNBOUNDED_ARENAS=1` (real current production behavior) and default 2-arena mode (plus the `NoteEditor::m_lastNormalizedImage` finding), and all automated `M5.3` tables (`bench_performance`, `perf report`, `strace` idle + auto-save counts, and `sqlite3_db_status`).
    - Explicitly document OS page-cache condition (**warm** vs. **cold**) for every disk benchmark.
    - Include a clearly marked **Pending Manual Validation: KDE Plasma / Wayland VRAM & GTT (`radeontop`)** section in `docs/working/PERF_BASELINE.md` (since real compositor VRAM measurement requires an active graphical KDE Plasma/Wayland session and `sudo`). At the end of `M5.3`, print the exact manual commands for the user to run and paste the output back.
 
@@ -53,5 +54,5 @@
 - [ ] `bench_performance` builds with zero extra dependencies (no Google Benchmark) and runs on the `profile` preset measuring 10,000+ node vault open/load/`NodeTreeModel` reset + `Private_Dirty`, FTS5 rare/common/accented latency, `ImagePipeline` encode/decode profiles, cold startup time, and `sqlite3_db_status(SQLITE_DBSTATUS_CACHE_USED)` before/after `releaseMemory()`.
 - [ ] `perf record -F 999 -g --call-graph fp` + `perf report --stdio --no-children --percent-limit 1` runs on the `profile` preset and maps Main Thread CPU hotspots.
 - [ ] `strace -f -e trace=write,pwrite64,fsync,fdatasync -c` proves 0 DB writes/fsyncs during an idle window (`NFR-05`) and counts writes/`fsync`s for a single edited auto-save cycle.
-- [ ] `docs/working/PERF_BASELINE.md` records all automated baseline tables with explicit warm/cold page-cache annotations and a pending manual KDE Plasma/Wayland `radeontop` VRAM section (with exact commands printed in the final report).
+- [ ] `docs/working/PERF_BASELINE.md` records all automated baseline tables (including `test_qa_soak` under both `STE_SOAK_UNBOUNDED_ARENAS=1` and default 2-arena mode) with explicit warm/cold page-cache annotations and a pending manual KDE Plasma/Wayland `radeontop` VRAM section (with exact commands printed in the final report).
 - [ ] Build has 0 errors and 0 warnings; all tests pass (`ctest --preset debug --output-on-failure`).

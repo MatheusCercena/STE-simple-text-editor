@@ -95,11 +95,11 @@
 ## M5.4 — Data-Driven Optimization Pass
 
 ### Recorded M5.2 Findings (Actionable Targets for M5.4 — Do Not Alter Production in M5.3)
-1. **Multi-thread `glibc` arena retention (`mallopt(M_ARENA_MAX, 2)` + quiescent `malloc_trim(0)`):**
-   - Production (`src/main.cpp`) currently uses default `glibc` multi-thread arenas (`8 * nproc`, no `malloc_trim`).
-   - Note on `test_qa_soak`: `tests/test_qa_soak.cpp` does **not** set `MALLOC_ARENA_MAX=2` via CMake/env; its own `main()` calls `::mallopt(M_ARENA_MAX, 2)` under `#if defined(__GLIBC__)` (bypassable via `STE_SOAK_UNBOUNDED_ARENAS=1`) and logs both raw (pre-trim) and post-`malloc_trim(0)` metrics so the `<= 3 MB` plateau gate isolates true logical leaks from allocator arena noise.
-   - Measured M5.2 delta: unbounded default `glibc` inflated soak `Private_Dirty` to `59.2–67.6 MB` (`VmHWM = 126.5 MB`), whereas `M_ARENA_MAX=2` reduced `Private_Dirty` to `34.1 MB` (`VmHWM = 101.9 MB`) — a `-25` to `-33 MB` RSS win and `-24.6 MB` peak reduction.
-   - M5.4 action: add `#if defined(__GLIBC__)` `mallopt(M_ARENA_MAX, 2)` at production startup (`src/main.cpp` / shared bootstrap) and `malloc_trim(0)` strictly at quiescent points (vault close, dictionary unload, minimize hibernation), then verify before/after with `STE_SOAK_UNBOUNDED_ARENAS=1`.
+1. **Multi-thread `glibc` arena retention & dynamic `M_MMAP_THRESHOLD` (`mallopt(M_ARENA_MAX, 2)` + `M_MMAP_THRESHOLD` + quiescent `malloc_trim(0)`):**
+   - Production (`src/main.cpp`) currently uses default `glibc` multi-thread arenas (`8 * nproc`, dynamic `M_MMAP_THRESHOLD` up to `32 MB`, no `malloc_trim`).
+   - Note on `test_qa_soak`: `tests/test_qa_soak.cpp` does **not** set `MALLOC_ARENA_MAX=2` via CMake/env; its own `main()` calls `::mallopt(M_ARENA_MAX, 2)` and `::mallopt(M_MMAP_THRESHOLD, 256 * 1024)` under `#if defined(__GLIBC__)` (bypassable via `STE_SOAK_UNBOUNDED_ARENAS=1`), takes purely raw checkpoint measurements (no intermediate `malloc_trim`), and runs a single diagnostic `malloc_trim(0)` only after the final raw checkpoint.
+   - Measured M5.2 delta: unbounded default `glibc` (`STE_SOAK_UNBOUNDED_ARENAS=1`) showed `51.9–67.7 MB` `Private_Dirty` (`VmHWM = 126.5 MB`), whereas `M_ARENA_MAX=2` + `M_MMAP_THRESHOLD=256 KB` brought quiescent `Private_Dirty` down to `19.7 MB` (`VmHWM = 87.1 MB`) — up to `-48 MB` `Private_Dirty` and `-39.4 MB` peak RSS reduction.
+   - M5.4 action: extract `#if defined(__GLIBC__)` `mallopt(M_ARENA_MAX, 2)` (and empirically evaluate `M_MMAP_THRESHOLD`) into a **shared helper** in `ste_core` called by **both** `src/main.cpp` and `tests/test_qa_soak.cpp` (eliminating divergence between test and production), place `malloc_trim(0)` strictly at quiescent points (vault close, dictionary unload, minimize hibernation), and verify before/after against the M5.3 baseline.
 2. **`NoteEditor::m_lastNormalizedImage` transient `8.3 MB` retention:**
    - Inserting a `1920x1080` `QImage` leaves ~`8.3 MB` (`1920 * 1080 * 4` bytes) retained in `NoteEditor::m_lastNormalizedImage` until `m_clipboardCacheTimer` fires.
    - M5.4 action: review `NoteEditor`'s normalization/clipboard cache lifecycle, bound its size or release `m_lastNormalizedImage` promptly after submission/downscaling, and measure before/after in `test_qa_soak` and `heaptrack`.
