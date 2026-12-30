@@ -62,6 +62,7 @@ private slots:
     void displaysPopulatedHierarchy();
     void dragDropAndExpandCollapseAll();
     void contextMenuActionStatesAndSignals();
+    void emptySidebarContextMenuAddsRootNode();
     void f2TriggersInlineRename();
     void deleteConfirmationsSingleAndDouble();
     void preservesExpandedBranchesAcrossMutations();
@@ -229,6 +230,61 @@ void TestSidebarTree::contextMenuActionStatesAndSignals() {
         QCOMPARE(duplicateSpy.count(), 1);
         QCOMPARE(duplicateSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{4});
     }
+}
+
+void TestSidebarTree::emptySidebarContextMenuAddsRootNode() {
+    ste::MainWindow window;
+
+    // Empty-area context menu (also used when the sidebar has no nodes yet).
+    {
+        auto menu = window.createSidebarContextMenu(QModelIndex{});
+        QVERIFY(menu != nullptr);
+        QAction* addRootAction = findAction(menu.get(), QStringLiteral("addRootNodeAction"));
+        QVERIFY(addRootAction != nullptr);
+        QVERIFY(findAction(menu.get(), QStringLiteral("addChildAction")) == nullptr);
+        QVERIFY(findAction(menu.get(), QStringLiteral("renameNodeAction")) == nullptr);
+        QVERIFY(findAction(menu.get(), QStringLiteral("moveToTrashAction")) == nullptr);
+        QVERIFY(findAction(menu.get(), QStringLiteral("deletePermanentlyAction")) == nullptr);
+
+        QSignalSpy addSiblingSpy(&window, &ste::MainWindow::addSiblingRequested);
+        addRootAction->trigger();
+        QCOMPARE(addSiblingSpy.count(), 1);
+        QCOMPARE(addSiblingSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{0});
+    }
+
+    // Worker-backed empty sidebar: triggering the empty-area menu creates the first root node.
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString dbPath = tempDir.filePath(QStringLiteral("empty-vault.db"));
+
+    QThread workerThread;
+    ste::DatabaseWorker worker;
+    worker.moveToThread(&workerThread);
+    workerThread.start();
+
+    window.bindDatabaseWorker(&worker);
+    QSignalSpy openedSpy(&worker, &ste::DatabaseWorker::databaseOpened);
+    QSignalSpy treeSpy(&worker, &ste::DatabaseWorker::treeNodesUpdated);
+
+    const auto pass = makePassphrase("empty-sidebar-pass");
+    QVERIFY(QMetaObject::invokeMethod(
+        &worker, "openDatabase", Qt::QueuedConnection, Q_ARG(QString, dbPath),
+        Q_ARG(std::shared_ptr<ste::SecureBuffer>, pass), Q_ARG(int, 30)));
+    QVERIFY(openedSpy.wait(5000));
+    QCOMPARE(window.nodeTreeModel()->rowCount(), 0);
+
+    auto menu = window.createSidebarContextMenu(QModelIndex{});
+    QVERIFY(menu != nullptr);
+    findAction(menu.get(), QStringLiteral("addRootNodeAction"))->trigger();
+    QVERIFY(treeSpy.wait(5000));
+    QTRY_COMPARE(window.nodeTreeModel()->rowCount(), 1);
+
+    window.bindDatabaseWorker(nullptr);
+    QVERIFY(QMetaObject::invokeMethod(&worker, "closeDatabase", Qt::BlockingQueuedConnection,
+                                      Q_ARG(bool, false), Q_ARG(int, 0),
+                                      Q_ARG(QString, QString{})));
+    workerThread.quit();
+    QVERIFY(workerThread.wait(5000));
 }
 
 void TestSidebarTree::f2TriggersInlineRename() {

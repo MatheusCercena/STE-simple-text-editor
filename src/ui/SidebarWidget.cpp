@@ -217,7 +217,18 @@ void SidebarWidget::setConfirmationCallback(ConfirmationCallback callback) {
 }
 
 std::unique_ptr<QMenu> SidebarWidget::createContextMenu(const QModelIndex& index) {
-    if (!index.isValid() || index.model() != m_nodeTreeModel) {
+    if (!index.isValid()) {
+        auto menu = std::make_unique<QMenu>(this);
+        menu->setObjectName(QStringLiteral("sidebarContextMenu"));
+
+        QAction* addNodeAction = menu->addAction(QStringLiteral("Add node"));
+        addNodeAction->setObjectName(QStringLiteral("addRootNodeAction"));
+        connect(addNodeAction, &QAction::triggered, this,
+                [this]() { emit addSiblingRequested(0); });
+        return menu;
+    }
+
+    if (index.model() != m_nodeTreeModel) {
         return nullptr;
     }
 
@@ -469,11 +480,10 @@ void SidebarWidget::syncHeadingListWidget() {
 
 void SidebarWidget::showContextMenu(const QPoint& pos) {
     const QModelIndex index = m_treeView->indexAt(pos);
-    if (!index.isValid()) {
-        return;
+    if (index.isValid()) {
+        m_treeView->setCurrentIndex(index);
     }
 
-    m_treeView->setCurrentIndex(index);
     auto menu = createContextMenu(index);
     if (menu) {
         menu->exec(m_treeView->viewport()->mapToGlobal(pos));
