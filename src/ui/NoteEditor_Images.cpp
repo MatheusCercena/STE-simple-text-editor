@@ -73,12 +73,15 @@ std::vector<ImageId> collectOrderedVisibleImageIds(const NoteEditor* editor, Not
             }
 
             if (blockLayout != nullptr && blockLayout->lineCount() > 0) {
-                const QTextLine line =
-                    blockLayout->lineForTextPosition(fragment.position() - block.position());
-                if (line.isValid()) {
-                    const qreal lineTop = blockRect.top() + line.y();
-                    const qreal lineBottom = lineTop + line.height();
-                    if (lineBottom < minY || lineTop > maxY) {
+                const int fragStart = fragment.position() - block.position();
+                const int fragEnd = fragStart + std::max(1, fragment.length()) - 1;
+                const QTextLine firstLine = blockLayout->lineForTextPosition(fragStart);
+                const QTextLine lastLine =
+                    (fragEnd > fragStart) ? blockLayout->lineForTextPosition(fragEnd) : firstLine;
+                if (firstLine.isValid() && lastLine.isValid()) {
+                    const qreal spanTop = blockRect.top() + firstLine.y();
+                    const qreal spanBottom = blockRect.top() + lastLine.y() + lastLine.height();
+                    if (spanBottom < minY || spanTop > maxY) {
                         continue;
                     }
                 }

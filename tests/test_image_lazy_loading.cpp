@@ -442,6 +442,38 @@ private slots:
         workerThread.quit();
         workerThread.wait();
     }
+
+    void mergedConsecutiveIdenticalImageFragmentStaysVisibleWhenScrolled() {
+        NoteEditor editor;
+        editor.resize(480, 260);
+        editor.show();
+        QCoreApplication::processEvents();
+
+        // 12 consecutive identical <img> tags inside ONE paragraph without newlines:
+        // Qt merges all 12 U+FFFC characters into a single QTextFragment of length 12.
+        QString imgs;
+        for (int i = 0; i < 12; ++i) {
+            imgs += QStringLiteral("<img src=\"db://img/1\" width=\"300\" height=\"400\">");
+        }
+        editor.loadLogicalHtml(QStringLiteral("<p>%1</p>").arg(imgs));
+        editor.applyDecodedImage(1, makeSolidImage(300, 400, QColor(0x44, 0xAA, 0xFF)));
+        QCoreApplication::processEvents();
+
+        QScrollBar* vbar = editor.verticalScrollBar();
+        QVERIFY(vbar->maximum() > 1500);
+
+        // Scroll to the middle and bottom of the single merged fragment: ImageId 1 must remain
+        // detected as visible and must NOT be unloaded into a gray placeholder.
+        vbar->setValue(vbar->maximum() / 2);
+        QCoreApplication::processEvents();
+        QVERIFY(editor.visibleImageIds().contains(1));
+        QVERIFY(editor.noteDocument()->hasDecodedImage(1));
+
+        vbar->setValue(vbar->maximum());
+        QCoreApplication::processEvents();
+        QVERIFY(editor.visibleImageIds().contains(1));
+        QVERIFY(editor.noteDocument()->hasDecodedImage(1));
+    }
 };
 
 } // namespace ste
