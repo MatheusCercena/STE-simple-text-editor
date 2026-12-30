@@ -17,8 +17,10 @@
 #include <vector>
 
 class QAction;
+class QByteArray;
 class QCloseEvent;
 class QEvent;
+class QImage;
 class QMenu;
 class QResizeEvent;
 class QShowEvent;
@@ -91,6 +93,18 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private:
+    enum class ImageActionKind {
+        Zoom,
+        Edit,
+    };
+
+    struct PendingImageAction {
+        ImageActionKind kind = ImageActionKind::Zoom;
+        int docPosition = -1;
+        ImageId imageId = 0;
+        QPointer<NoteDocument> document;
+    };
+
     QColor pickColor(const QColor& initialColor, const QString& title);
     void wireToolbarToEditor();
     void wireSessionController();
@@ -101,6 +115,10 @@ private:
     void handleNodeInvalidated(NodeId id);
     void updateRevealButtonGeometry();
     void handleWorkerOperationFailed(const QString& operation, const QString& error);
+    void handleImageActionRequest(ImageActionKind kind, int docPosition, ImageId imageId);
+    void handleImageBlobLoadedForAction(ImageId imageId, const QByteArray& webpBlob);
+    void openImageZoomDialog(const QImage& image);
+    void openImageCropDialog(int docPosition, const QImage& image);
 
     struct CachedNodeDocument {
         std::unique_ptr<NoteDocument> document;
@@ -120,6 +138,7 @@ private:
     std::vector<QMetaObject::Connection> m_workerConnections;
     std::list<NodeId> m_documentLruOrder;
     std::unordered_map<NodeId, CachedNodeDocument> m_nodeDocuments;
+    std::optional<PendingImageAction> m_pendingImageAction;
     ColorPickerCallback m_colorPickerCallback;
     bool m_toolbarPinned = true;
     bool m_loadingNoteContent = false;

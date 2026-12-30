@@ -1,17 +1,27 @@
 #include "app/SessionController.h"
 #include "models/NodeTreeModel.h"
+#include "persistence/DatabaseWorker.h"
+#include "services/ImagePipeline.h"
+#include "ui/ImageCropDialog.h"
+#include "ui/ImageZoomDialog.h"
 #include "ui/MainToolbar.h"
 #include "ui/MainWindow.h"
 #include "ui/NoteDocument.h"
 #include "ui/NoteEditor.h"
 #include "ui/SidebarWidget.h"
 
+#include <QByteArray>
+#include <QImage>
 #include <QItemSelectionModel>
+#include <QMetaObject>
 #include <QModelIndex>
+#include <QPointer>
 #include <QScopedValueRollback>
 #include <QString>
 #include <QTextDocument>
+#include <QThreadPool>
 #include <QTreeView>
+#include <QUrl>
 
 #include <memory>
 #include <utility>
@@ -81,6 +91,14 @@ void MainWindow::wireSessionController() {
                 &SessionController::submitPendingImage);
         connect(m_noteEditor, &NoteEditor::imageLoadRequested, m_sessionController,
                 &SessionController::requestImageLoad);
+        connect(m_noteEditor, &NoteEditor::imageZoomRequested, this,
+                [this](int docPosition, ImageId id) {
+                    handleImageActionRequest(ImageActionKind::Zoom, docPosition, id);
+                });
+        connect(m_noteEditor, &NoteEditor::imageEditRequested, this,
+                [this](int docPosition, ImageId id) {
+                    handleImageActionRequest(ImageActionKind::Edit, docPosition, id);
+                });
         connect(m_sessionController, &SessionController::imageDecoded, m_noteEditor,
                 &NoteEditor::applyDecodedImage);
         connect(m_sessionController, &SessionController::imageLoadFailed, m_noteEditor,
@@ -187,6 +205,7 @@ void MainWindow::clearEditorContent() {
 }
 
 void MainWindow::clearCachedDocuments() {
+    m_pendingImageAction.reset();
     if (m_noteEditor != nullptr) {
         const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
         m_noteEditor->setActiveNoteDocument(nullptr);
@@ -217,6 +236,114 @@ void MainWindow::handleNodeInvalidated(NodeId id) {
     m_sessionController->invalidateNode(id);
     if (wasActive && !m_sessionController->activeNodeId().has_value()) {
         clearEditorContent();
+    }
+}
+
+void MainWindow::handleImageActionRequest(ImageActionKind kind, int docPosition, ImageId imageId) {
+    if (m_noteEditor == nullptr || imageId <= 0) {
+        return;
+    }
+
+    NoteDocument* doc = m_noteEditor->noteDocument();
+    if (doc != nullptr && doc->hasDecodedImage(imageId)) {
+        const QUrl url(QStringLiteral("db://img/%1").arg(imageId));
+        const QImage cached =
+            qvariant_cast<QImage>(doc->resource(QTextDocument::ImageResource, url));
+        if (!cached.isNull()) {
+            if (kind == ImageActionKind::Zoom) {
+                openImageZoomDialog(cached);
+            } else {
+                openImageCropDialog(docPosition, cached);
+            }
+            return;
+        }
+    }
+
+    if (!m_databaseWorker) {
+        return;
+    }
+
+    m_pendingImageAction = PendingImageAction{
+        .kind = kind,
+        .docPosition = docPosition,
+        .imageId = imageId,
+        .document = QPointer<NoteDocument>(doc),
+    };
+
+    DatabaseWorker* target = m_databaseWorker.data();
+    QMetaObject::invokeMethod(
+        target, [target, imageId]() { target->fetchImageBlob(imageId); }, Qt::QueuedConnection);
+}
+
+void MainWindow::handleImageBlobLoadedForAction(ImageId imageId, const QByteArray& webpBlob) {
+    if (!m_pendingImageAction.has_value() || m_pendingImageAction->imageId != imageId) {
+        return;
+    }
+
+    const PendingImageAction action = *m_pendingImageAction;
+    m_pendingImageAction.reset();
+
+    if (webpBlob.isEmpty()) {
+        emit databaseErrorOccurred(QStringLiteral("loadImage"),
+                                   QStringLiteral("Image BLOB is empty or missing."));
+        return;
+    }
+
+    QPointer<MainWindow> self(this);
+    QThreadPool::globalInstance()->start([self, action, webpBlob]() {
+        const Result<QImage> decoded = ImagePipeline::decodeWebP(webpBlob);
+        QMetaObject::invokeMethod(
+            self,
+            [self, action, decoded]() {
+                if (!self) {
+                    return;
+                }
+                if (!decoded.ok() || decoded.value->isNull()) {
+                    emit self->databaseErrorOccurred(
+                        QStringLiteral("decodeImage"),
+                        decoded.error.isEmpty() ? QStringLiteral("Failed to decode WebP image.")
+                                                : decoded.error);
+                    return;
+                }
+
+                if (self->m_noteEditor != nullptr && action.document != nullptr &&
+                    self->m_noteEditor->noteDocument() == action.document) {
+                    self->m_noteEditor->applyDecodedImage(action.imageId, *decoded.value);
+                }
+
+                if (action.kind == ImageActionKind::Zoom) {
+                    self->openImageZoomDialog(*decoded.value);
+                } else if (self->m_noteEditor != nullptr &&
+                           self->m_noteEditor->noteDocument() == action.document) {
+                    self->openImageCropDialog(action.docPosition, *decoded.value);
+                }
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::openImageZoomDialog(const QImage& image) {
+    if (image.isNull()) {
+        return;
+    }
+    auto* dialog = new ImageZoomDialog(image, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
+}
+
+void MainWindow::openImageCropDialog(int docPosition, const QImage& image) {
+    if (image.isNull() || m_noteEditor == nullptr) {
+        return;
+    }
+    ImageCropDialog dialog(image, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const QImage cropped = dialog.croppedImage();
+    if (!cropped.isNull()) {
+        m_noteEditor->replaceInlineImage(docPosition, cropped);
     }
 }
 

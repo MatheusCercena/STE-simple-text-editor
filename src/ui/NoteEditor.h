@@ -110,6 +110,7 @@ public:
     // Inline image insertion (FR-21, NFR-11): renders immediately from RAM under
     // db://img/pending_<token> and emits imageInsertRequested(). Returns tempToken (0 on failure).
     int insertInlineImage(const QImage& image);
+    int replaceInlineImage(int docPosition, const QImage& image);
     bool resolvePendingImage(int tempToken, ImageId finalId, int width, int height);
     static bool resolvePendingImageInDocument(NoteDocument* doc, int tempToken, ImageId finalId,
                                               int width, int height,

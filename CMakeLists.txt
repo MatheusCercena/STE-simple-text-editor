@@ -109,6 +109,10 @@ set(STE_APP_SOURCES
 )
 
 set(STE_UI_SOURCES
+        src/ui/ImageCropDialog.h
+        src/ui/ImageCropDialog.cpp
+        src/ui/ImageZoomDialog.h
+        src/ui/ImageZoomDialog.cpp
         src/ui/MainToolbar.h
         src/ui/MainToolbar.cpp
         src/ui/MainToolbar_Icons.cpp

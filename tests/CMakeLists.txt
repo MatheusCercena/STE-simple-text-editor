@@ -298,3 +298,17 @@ add_test(NAME test_image_resize COMMAND test_image_resize)
 set_tests_properties(test_image_resize PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_image_dialogs
+        test_image_dialogs.cpp
+)
+
+target_link_libraries(test_image_dialogs PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_image_dialogs COMMAND test_image_dialogs)
+set_tests_properties(test_image_dialogs PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

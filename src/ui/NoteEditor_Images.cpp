@@ -282,6 +282,71 @@ void NoteEditor::resizeEvent(QResizeEvent* event) {
     triggerVisibleImagesLoad();
 }
 
+int NoteEditor::replaceInlineImage(int docPosition, const QImage& image) {
+    if (m_noteDocument == nullptr || docPosition < 0 || image.isNull()) {
+        return 0;
+    }
+
+    const QTextBlock block = m_noteDocument->findBlock(docPosition);
+    if (!block.isValid()) {
+        return 0;
+    }
+
+    const int posInBlock = docPosition - block.position();
+    const QString blockText = block.text();
+    if (posInBlock < 0 || posInBlock >= blockText.size() ||
+        blockText.at(posInBlock) != QChar::ObjectReplacementCharacter) {
+        return 0;
+    }
+
+    bool isImageAtPos = false;
+    for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+        const QTextFragment fragment = it.fragment();
+        if (!fragment.isValid()) {
+            continue;
+        }
+        if (docPosition >= fragment.position() &&
+            docPosition < fragment.position() + fragment.length()) {
+            isImageAtPos = fragment.charFormat().isImageFormat();
+            break;
+        }
+    }
+    if (!isImageAtPos) {
+        return 0;
+    }
+
+    const QImage normalized = normalizeInlineImage(image);
+    if (normalized.isNull()) {
+        return 0;
+    }
+
+    const int tempToken = m_nextPendingImageToken++;
+    m_noteDocument->registerPendingImage(tempToken, normalized);
+
+    QTextImageFormat updatedFormat;
+    updatedFormat.setName(QStringLiteral("db://img/pending_%1").arg(tempToken));
+    updatedFormat.setWidth(static_cast<qreal>(normalized.width()));
+    updatedFormat.setHeight(static_cast<qreal>(normalized.height()));
+
+    {
+        const QScopedValueRollback<bool> suppressGuard(m_suppressClearSelectionOnCursorChange,
+                                                       true);
+        QTextCursor editCursor(m_noteDocument);
+        editCursor.beginEditBlock();
+        editCursor.setPosition(docPosition);
+        editCursor.setPosition(docPosition + 1, QTextCursor::KeepAnchor);
+        editCursor.setCharFormat(updatedFormat);
+        editCursor.endEditBlock();
+    }
+
+    if (viewport() != nullptr) {
+        viewport()->update();
+    }
+
+    emit imageInsertRequested(tempToken, normalized);
+    return tempToken;
+}
+
 bool NoteEditor::hasSelectedImage() const noexcept {
     return m_selectedImagePosition >= 0;
 }

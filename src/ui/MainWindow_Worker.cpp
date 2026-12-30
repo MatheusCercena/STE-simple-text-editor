@@ -115,6 +115,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
     m_workerConnections.push_back(connect(worker, &DatabaseWorker::operationFailed, this,
                                           &MainWindow::handleWorkerOperationFailed,
                                           Qt::QueuedConnection));
+    m_workerConnections.push_back(connect(worker, &DatabaseWorker::imageBlobLoaded, this,
+                                          &MainWindow::handleImageBlobLoadedForAction,
+                                          Qt::QueuedConnection));
 
     if (m_sessionController != nullptr) {
         m_workerConnections.push_back(
