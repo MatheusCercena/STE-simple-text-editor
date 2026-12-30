@@ -3,50 +3,50 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M5.4a`
-- **Title:** Extract shared `glibc` allocator tuning helper (`MemoryTuning`), wire production startup and quiescent `malloc_trim(0)` hooks, and record before/after deltas in `PERF_BASELINE.md`
+- **ID:** `M5.4b`
+- **Title:** Optimize editor and image hot paths (`NoteEditor::m_lastNormalizedImage`, `ImagePipeline::needsWhiteBackground`, and `NoteDocument` load/zoom/cache paths) and finalize `Baseline vs. Post-M5.4` in `PERF_BASELINE.md`
 
 ## Allowed Reading (Strict)
-- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/main.cpp`, `src/persistence/DatabaseWorker.cpp`, `src/services/SpellChecker.cpp`, `tests/test_qa_soak.cpp`, `docs/working/PERF_BASELINE.md`
-- **Header only (API contract — do NOT read `.cpp`):** `src/persistence/DatabaseWorker.h`, `src/persistence/SqliteConnection.h`, `src/services/SpellChecker.h`
-- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/working/M5_PERF_PLAYBOOK.md` (`Global Invariants` and `## M5.4`), `docs/living/SPEC.md` (`NFR-17`, `NFR-22`), `CMakeLists.txt` (`STE_UTIL_SOURCES`), `tests/CMakeLists.txt` (`STE_CORE_TEST_TARGETS` and test registration)
+- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/ui/NoteEditor.h`, `src/ui/NoteEditor.cpp`, `src/ui/NoteEditor_Images.cpp`, `src/ui/NoteEditor_Zoom.cpp`, `src/ui/NoteEditor_Internal.h`, `src/services/ImagePipeline.h`, `src/services/ImagePipeline.cpp`, `src/ui/NoteDocument.h`, `src/ui/NoteDocument.cpp`, `docs/working/PERF_BASELINE.md`
+- **Header only (API contract — do NOT read `.cpp`):** `src/utils/Types.h`, `src/services/NoteCache.h`
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/working/M5_PERF_PLAYBOOK.md` (`Global Invariants` and `## M5.4`), `docs/living/SPEC.md` (`NFR-12`, `NFR-14`, `NFR-22`), `tests/test_image_pipeline.cpp`, `tests/test_image_insertion.cpp`, `tests/test_image_lazy_loading.cpp`, `tests/test_note_editor.cpp`
 
 ## Scope and Deliverables
-1. **Shared allocator tuning helper (`src/utils/MemoryTuning.h`, `src/utils/MemoryTuning.cpp`):**
-   - Strictly guarded under `#if defined(__GLIBC__)` (no-op on non-glibc platforms and skipped when compiled under ASan `__SANITIZE_ADDRESS__` / `__has_feature(address_sanitizer)`).
-   - Expose `configureProcessAllocator()` applying `::mallopt(M_ARENA_MAX, 2)` and `::mallopt(M_MMAP_THRESHOLD, 256 * 1024)` (respecting opt-out env var `STE_SOAK_UNBOUNDED_ARENAS` for A/B soak verification) before `QApplication` / thread-pool initialization.
-   - Expose `trimProcessHeap()` calling `::malloc_trim(0)` (no-op under ASan/non-glibc) for strictly quiescent teardown/hibernation points — never on keystrokes or hot loops.
-   - Register in `CMakeLists.txt` under `STE_UTIL_SOURCES`.
-2. **Production & soak wiring (`src/main.cpp`, `tests/test_qa_soak.cpp`):**
-   - Call `ste::configureProcessAllocator()` at startup in `src/main.cpp` (before `QApplication`) and replace the duplicated `#if defined(__GLIBC__)` `mallopt` block in `tests/test_qa_soak.cpp` with `ste::configureProcessAllocator()` so test and production share the exact same allocator policy.
-   - Note: preserve `test_qa_soak`'s zero-observer-effect measurement discipline (do NOT add intermediate `malloc_trim` calls inside `test_qa_soak` checkpoints; keep `test_qa_soak`'s `STE_SOAK_UNBOUNDED_ARENAS=1` A/B toggle functional).
-3. **Quiescent `malloc_trim(0)` hooks (`src/persistence/DatabaseWorker.cpp`, `src/services/SpellChecker.cpp`):**
-   - Call `ste::trimProcessHeap()` at strictly quiescent transitions:
-     - `DatabaseWorker::releaseMemory()` (immediately after `m_connection.releaseMemory()` on window minimize `NFR-17`, returning freed SQLite pager pages to the OS).
-     - `DatabaseWorker::closeDatabase()` (after `m_connection.close()` on vault close / lock session).
-     - `SpellChecker::unloadDictionary()` (after destroying the Hunspell instance when spell-check is toggled off / unloaded).
-   - Confirm via `bench_performance` (`sqlite-pager` check) and `test_qa_soak` that `Private_Dirty` returns freed pages to the OS at quiescent points without introducing latency regressions.
-4. **Unit test (`tests/test_memory_tuning.cpp`) & CMake registration (`tests/CMakeLists.txt`):**
-   - Verify `configureProcessAllocator()` and `trimProcessHeap()` are safe, idempotent, and cleanly no-op when `STE_SOAK_UNBOUNDED_ARENAS` is set (or under ASan). Register in `tests/CMakeLists.txt` (including `STE_CORE_TEST_TARGETS`).
-5. **Before/after measurement & report update (`docs/working/PERF_BASELINE.md`):**
-   - Re-run `./scripts/profile_memory.sh test_qa_soak` (`debug-asan` 0 leaks/errors + `profile` `heaptrack`) and `./scripts/profile_perf.sh --skip-perf --skip-strace` (`profile` benchmarks + `test_qa_soak`).
-   - Append a `Post-M5.4a Delta` subsection to `docs/working/PERF_BASELINE.md` documenting exact before/after numbers (`Private_Dirty`, `VmRSS`, `VmHWM`, SQLite pager `releaseMemory()` OS return, and `test_qa_soak` drift).
+1. **Eliminate `NoteEditor::m_lastNormalizedImage` transient `~8.3 MB` retention (`src/ui/NoteEditor*`):**
+   - Review `m_lastNormalizedImage` and its lifecycle across image paste/insertion/normalization.
+   - Bound its memory footprint or release it promptly after submission/downscaling (preserving clipboard paste/dedup behavior and all existing tests) so large `1920x1080` bitmaps do not stay resident unnecessarily.
+   - Add or extend unit test assertions (`tests/test_image_insertion.cpp` or `tests/test_note_editor.cpp`) verifying `m_lastNormalizedImage` does not retain full-resolution bitmaps after insertion settles.
+2. **Optimize `ImagePipeline::needsWhiteBackground` & image copy paths (`src/services/ImagePipeline.cpp`):**
+   - Replace per-pixel `QImage::pixelColor()` calls in `needsWhiteBackground()` with a direct scanline (`constScanLine` / `QRgb`) pass over the already-normalized RGBA/ARGB32 buffer, avoiding unnecessary format conversions or deep copies while preserving identical luminance/alpha thresholding semantics.
+   - Verify no regression in `tests/test_image_pipeline.cpp` (add edge-case coverage if needed) and measure encode latency before/after on `bench_performance`.
+3. **Audit & optimize `NoteDocument` load/zoom layout passes and `QCache` costing (`src/ui/NoteDocument.{h,cpp}`, `src/ui/NoteEditor*.cpp`):**
+   - Verify `QCache<ImageId, QImage>` cost accurately accounts for `image.sizeInBytes()` (`NFR-12`) and evicts/clears deterministically on node switch.
+   - Inspect `NoteEditor::loadLogicalHtml()` -> `NoteDocument::setAppliedZoomPercent()` / `applyDefaultLineSpacingToRange()` (flagged at `3.08%` Main Thread inclusive CPU in `M5.3` `perf`) and eliminate any redundant document layout pass or full-document re-application when zoom/spacing is already unchanged or can be batched cleanly.
+   - Keep only changes backed by measured improvement or clear simplicity/correctness win (per `M5_PERF_PLAYBOOK.md` closed-loop workflow).
+4. **Full before/after verification & `PERF_BASELINE.md` finalization:**
+   - Re-run `./scripts/profile_memory.sh test_qa_soak` (`debug-asan` 0 errors/leaks + `profile` `heaptrack`) and `./scripts/profile_perf.sh --skip-strace` (`profile` microbenchmarks + `test_qa_soak` + `perf` hotspot check).
+   - Append a `Baseline vs. Post-M5.4` summary table in `docs/working/PERF_BASELINE.md` covering memory (`Private_Dirty`, `VmRSS`, `VmHWM`, `heaptrack` peak, SQLite pager OS return), CPU hotspots (`perf`), and microbenchmark latencies.
 
 ## Files Allowed to Create/Edit
-- `src/utils/MemoryTuning.h`
-- `src/utils/MemoryTuning.cpp`
-- `src/main.cpp`
-- `src/persistence/DatabaseWorker.cpp`
-- `src/services/SpellChecker.cpp`
-- `tests/test_qa_soak.cpp`
-- `tests/test_memory_tuning.cpp`
-- `CMakeLists.txt`
-- `tests/CMakeLists.txt`
+- `src/ui/NoteEditor.h`
+- `src/ui/NoteEditor.cpp`
+- `src/ui/NoteEditor_Images.cpp`
+- `src/ui/NoteEditor_Zoom.cpp`
+- `src/ui/NoteEditor_Internal.h`
+- `src/services/ImagePipeline.h`
+- `src/services/ImagePipeline.cpp`
+- `src/ui/NoteDocument.h`
+- `src/ui/NoteDocument.cpp`
+- `tests/test_image_pipeline.cpp`
+- `tests/test_image_insertion.cpp`
+- `tests/test_image_lazy_loading.cpp`
+- `tests/test_note_editor.cpp`
 - `docs/working/PERF_BASELINE.md`
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `src/utils/MemoryTuning.{h,cpp}` encapsulates all `#if defined(__GLIBC__)` `mallopt`/`malloc_trim` calls and is used by both `src/main.cpp` and `tests/test_qa_soak.cpp` (zero duplicated `mallopt` logic).
-- [ ] Quiescent `trimProcessHeap()` is wired into `DatabaseWorker::releaseMemory()`, `DatabaseWorker::closeDatabase()`, and `SpellChecker::unloadDictionary()` only (never on keystrokes or hot paths).
+- [ ] `NoteEditor::m_lastNormalizedImage` no longer retains unbounded full-resolution bitmaps after image insertion; unit tests verify the lifecycle.
+- [ ] `ImagePipeline::needsWhiteBackground()` uses a direct scanline pass with identical behavioral output and all `test_image_pipeline` cases passing.
+- [ ] `NoteDocument` `QCache` byte costing (`sizeInBytes()`) and note-load/zoom layout paths are verified/optimized without visual or functional regressions.
 - [ ] `./scripts/profile_memory.sh test_qa_soak` passes all 4 phases (`debug-asan` 0 errors/0 LSan leaks + `profile` `heaptrack`).
-- [ ] `docs/working/PERF_BASELINE.md` records measured before/after `M5.4a` deltas on the `profile` preset.
+- [ ] `docs/working/PERF_BASELINE.md` contains the finalized `Baseline vs. Post-M5.4` comparison table from the `profile` preset.
 - [ ] Build has 0 errors and 0 warnings; all tests pass (`ctest --preset debug --output-on-failure`).
