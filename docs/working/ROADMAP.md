@@ -52,11 +52,19 @@
 - [ ] **M4.5:** Implement Settings dialog (strict <= 4 clicks limit, FR-03), Encrypt Vault with Password (for unencrypted saves) / Change Password, Lock Session, and spell-check language selector (switch between installed Hunspell dictionaries + short Arch Linux install guide).
 - [ ] **M4.6:** Milestone M4 review (file-size audit, ASan/UBSan verification, manual user validation and adjustments, and explicit user confirmation before tagging `v0.4.0-alpha.1`).
 
-## M5 — Portable Mode, Packaging & Profiling (`v1.0.0`)
-- [ ] **M5.1:** Implement `AppPaths` (`portable.flag`, local INI vs. XDG), Arch `PKGBUILD` system font deps, and portable packaging (`scripts/` + `$ORIGIN/lib` RPATH + adjacent `fonts/` with Noto `.ttf` and `OFL.txt`, FR-14/ADR 0006, FR-29).
-- [ ] **M5.2:** Run profiling (ASan/UBSan, Heaptrack, `perf`, `strace`, `radeontop`) and microbenchmarks (10,000+ nodes, FTS5, WebP, NFR-22).
-- [ ] **M5.3:** Final requirements review and `README.md` documentation (including reviewing default welcome text/starter nodes and evaluating an optional bundled quick-guide `.db` save inside the app directory).
-- [ ] **M5.4:** Milestone M5 review (final manual user validation and explicit user confirmation before tagging `v1.0.0`).
+## M5 — Performance, Memory Optimization & QA Stress Testing (`v0.5.0-beta.1`)
+- [ ] **M5.1:** Configure/verify profiling and sanitizer build presets (`debug-asan` with ASan/LSan/UBSan and profiling-ready release symbols) plus automated CLI profiling scripts (`scripts/profile_memory.sh` wrapping `heaptrack` + `heaptrack_print`).
+- [ ] **M5.2:** Implement a deterministic, seeded `QtTest` offscreen QA soak test (`test_qa_soak`) exercising realistic mixed UI workflows (tree CRUD, rapid note switching, typing, Undo/Redo, spell-check toggle + `suggest()` corrections, FTS5 search, image insert/resize, minimize/restore hibernation) with warmup + multi-iteration `VmRSS` plateau checks and leak verification under ASan/LSan.
+- [ ] **M5.3:** Implement automated microbenchmarks and hardware profiling per `NFR-22` (10,000+ node tree load/navigation, FTS5 search latency, `libwebp` encode/decode, cold startup time, `perf` CPU hotspots, `strace` auto-save disk I/O / `fsync` counts, `sqlite3_db_status`, `radeontop` VRAM) and capture a baseline report.
+- [ ] **M5.4:** Execute a data-driven memory and runtime optimization pass guided by `M5.1`–`M5.3` findings (eliminating leaks, tuning caches/Qt widgets/SQLite pager/glibc heap retention, fixing micro-stutters) and re-run `test_qa_soak` + benchmarks to verify measurable before/after gains.
+- [ ] **M5.5:** Milestone M5 review (file-size audit `wc -l`, full `debug-asan` + `release` test verification, manual user validation of RSS/responsiveness, and explicit user confirmation before tagging `v0.5.0-beta.1`).
+
+## M6 — Native Arch Distribution, Portable Mode & Release (`v1.0.0`)
+- [ ] **M6.1:** Implement `AppPaths` and `AppConfig` (`portable.flag` detection via `QCoreApplication::applicationDirPath()`, local INI vs. XDG paths for config, default vaults, backups, adjacent fonts, and portable Hunspell dictionaries — `FR-29`, `NFR-03`) and wire them across `MainWindow`, `BackupService`, `SpellChecker`, and font loading.
+- [ ] **M6.2:** Implement native Arch Linux packaging: CMake `install()` rules (binary, `.desktop` file, icons, license) and Arch `PKGBUILD` with system dependencies including Noto fonts (`FR-14` / `ADR 0006`) and optional Hunspell dictionaries, validated via a clean native build/install.
+- [ ] **M6.3:** Implement portable mode packaging script (`scripts/package_portable.sh`) with `$ORIGIN/lib` RPATH, `qt.conf`, bundled Qt 6 libraries/plugins (Wayland/XCB, imageformats, iconengines), native deps, adjacent `fonts/` (Noto `.ttf` + `OFL.txt`), portable Hunspell dictionaries, and `portable.flag`; validate dependency isolation (`ldd`) and self-contained offline operation.
+- [ ] **M6.4:** Final requirements review against `SPEC.md`, `README.md` documentation, review default welcome note/starter nodes (`src/app/WelcomeContent.cpp`), evaluate bundling an optional quick-guide `.db` save inside the app directory, and run a final release/portable smoke check (startup time, idle RSS, `radeontop` VRAM, and `strace` zero-network verification per `FR-23`).
+- [ ] **M6.5:** Milestone M6 review (final manual user validation on both native Arch and portable builds, and explicit user confirmation before tagging `v1.0.0`).
 
 ## Product & UX Backlog TODOs
 - [ ] Review default welcome note text (`src/app/WelcomeContent.cpp`) and decide which default starter nodes should appear on a fresh vault.

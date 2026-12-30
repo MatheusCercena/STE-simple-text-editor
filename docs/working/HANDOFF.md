@@ -14,7 +14,7 @@
 ## Current Open Items / Blockers
 * **TODO (M4.5 Settings):** Add *Settings -> Encrypt vault with password* for unencrypted vaults alongside Change Password.
 * **TODO (Later review):** Review default welcome note text (`src/app/WelcomeContent.cpp`) and starter nodes; evaluate bundling an optional quick-guide `.db` save inside the program directory.
-* **TODO (M5 packaging):** Add Arch `PKGBUILD` system font deps and copy Noto `.ttf` + `OFL.txt` into `<dist>/fonts/` for the portable build.
+* **TODO (M6 packaging):** Add Arch `PKGBUILD` system font deps and copy Noto `.ttf` + `OFL.txt` into `<dist>/fonts/` for the portable build.
 * None blocking `M4.5`.
 
 ## Next Task
