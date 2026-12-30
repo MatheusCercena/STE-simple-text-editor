@@ -3,17 +3,18 @@
 * **Date:** 2026-12-30
 * **Status:** READY
 * **Current milestone:** M5 — Performance, Memory Optimization & QA Stress Testing (`v0.5.0-beta.1`)
-* **Last green commit:** `10f1798` (`test(qa): eliminate soak observer effect and add quiescent/FD/thread/lock-reopen checks`)
-* **Last completed task:** `M5.2` — Seeded offscreen QA soak test refined (`settleToQuiescentState`, raw checkpoints, 2 lock/reopen cycles, FD/thread/midpoint checks)
+* **Last green commit:** `4a8ebd0` (`perf(benchmarks): add native microbenchmarks, perf/strace runner, and baseline report`)
+* **Last completed task:** `M5.3` — Native C++20/Qt6 benchmarks, `perf`/`strace`/SQLite pager profiling (`NFR-22`), and `PERF_BASELINE.md`
 
 ## Build and Test Status
-* **Debug (`debug`):** Passing (`31/31` tests, 35.91 s, 0 errors, 0 warnings); `test_qa_soak` raw `Private_Dirty` drift `-128 kB` (`-144 kB` 2nd half), `FDs=20`, `Threads=10`, `QObjects=427/24`
-* **Profile & Sanitizer (`./scripts/profile_memory.sh test_qa_soak`):** Passing all 4 phases (`debug-asan` 0 errors/0 LSan leaks; `profile` + `heaptrack_print` peak heap `42.89 MB`)
+* **Debug (`debug`):** Passing (`32/32` tests, 23.07 s, 0 errors, 0 warnings), including `bench_performance_smoke` (1.03 s)
+* **Profile (`./scripts/profile_perf.sh --idle-seconds 120`):** Passing; 10,050-node vault open `86.08 ms`, `loadAllActiveNodes` `2.28 ms`, `NodeTreeModel::reset` `0.53 ms`, FTS5 rare `0.04 ms` / common `22.92 ms` / accented `4.63–4.71 ms`, SQLite pager freed `99.8%` (`2,053 -> 4.9 kB`), `strace` 120s idle `0` DB writes (`NFR-05`), single autosave `23 pwrite64 + 1 fdatasync`
+* **Soak baseline (`profile`):** Unbounded prod `glibc` `Private_Dirty=53.5 MB` (`+3,476 kB` drift, `VmHWM=125.7 MB`) vs. 2-arena `17.8 MB` (`-128 kB` drift, `VmHWM=86.1 MB`)
 
 ## Current Open Items / Blockers
-* **M5.3 environment ready:** `perf`, `strace`, `radeontop`, `heaptrack` installed; `kernel.perf_event_paranoid=0`; native C++20/Qt6 benchmarks (no Google Benchmark). Capture `test_qa_soak` under both `STE_SOAK_UNBOUNDED_ARENAS=1` (prod behavior) and default 2-arena mode in `PERF_BASELINE.md`; `radeontop` VRAM check remains manual.
-* **Tracked for M5.4 (do not touch prod in M5.3; see `M5_PERF_PLAYBOOK.md §M5.4`):** (1) Extract `#if defined(__GLIBC__)` `mallopt(M_ARENA_MAX, 2)` (+ evaluate `M_MMAP_THRESHOLD` & quiescent `malloc_trim(0)`) into a shared helper used by `src/main.cpp` and `test_qa_soak` (`19.7 MB` vs. `51.9–67.7 MB` `Private_Dirty`); (2) `NoteEditor::m_lastNormalizedImage` `~8.3 MB` transient retention.
+* **Manual GPU/VRAM validation (optional, KDE Plasma / Wayland):** Section 6 of `docs/working/PERF_BASELINE.md` lists exact `intel_gpu_top` / `drm-` fdinfo (and `radeontop` for AMD) commands for real compositor verification.
+* **M5.4 split into `M5.4a` (glibc allocator tuning + quiescent `malloc_trim(0)`) and `M5.4b` (`NoteEditor::m_lastNormalizedImage` + `ImagePipeline`/`NoteDocument` hot paths).**
 * **Deferred:** `M5.0-refactor` deferred by user; `M6` TODOs tracked in `ROADMAP.md`.
 
 ## Next Task
-* `M5.3`: Native C++20/Qt6 microbenchmarks (`profile` preset), `perf`/`strace`/SQLite pager profiling (`NFR-22`), and `docs/working/PERF_BASELINE.md`
+* `M5.4a`: Shared `glibc` allocator tuning (`MemoryTuning`), quiescent `malloc_trim(0)` hooks, and before/after deltas in `PERF_BASELINE.md`
