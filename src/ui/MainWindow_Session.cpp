@@ -10,11 +10,15 @@
 #include "ui/NoteDocument.h"
 #include "ui/NoteEditor.h"
 #include "ui/SidebarWidget.h"
+#include "utils/SecureBuffer.h"
 
 #include <QByteArray>
+#include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QImage>
 #include <QItemSelectionModel>
+#include <QLockFile>
 #include <QMetaObject>
 #include <QModelIndex>
 #include <QPointer>
@@ -48,6 +52,12 @@ void MainWindow::wireSessionController() {
     connect(m_sessionController, &SessionController::statusChanged, m_mainToolbar,
             &MainToolbar::setSaveStatus);
     if (m_mainToolbar != nullptr) {
+        connect(m_mainToolbar, &MainToolbar::newFileRequested, this,
+                &MainWindow::handleNewFileRequested);
+        connect(m_mainToolbar, &MainToolbar::openFileRequested, this,
+                &MainWindow::handleOpenFileRequested);
+        connect(m_mainToolbar, &MainToolbar::saveAsRequested, this,
+                &MainWindow::handleSaveAsRequested);
         connect(m_mainToolbar, &MainToolbar::exportPdfRequested, this,
                 &MainWindow::handleExportPdfRequested);
         connect(m_mainToolbar, &MainToolbar::exportDatabaseRequested, this,
@@ -356,8 +366,291 @@ void MainWindow::openImageCropDialog(int docPosition, const QImage& image) {
     }
 }
 
+QString MainWindow::activeDatabasePath() const {
+    return m_activeDbPath;
+}
+
 void MainWindow::setSaveFileCallback(SaveFileCallback callback) {
     m_saveFileCallback = std::move(callback);
+}
+
+void MainWindow::setOpenFileCallback(OpenFileCallback callback) {
+    m_openFileCallback = std::move(callback);
+}
+
+void MainWindow::setPasswordCallback(PasswordCallback callback) {
+    m_passwordCallback = std::move(callback);
+}
+
+std::shared_ptr<SecureBuffer> MainWindow::requestPassword(PasswordDialog::Mode mode,
+                                                          const QString& dbPath) {
+    if (m_passwordCallback) {
+        return m_passwordCallback(mode, dbPath);
+    }
+    PasswordDialog dialog(mode, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return nullptr;
+    }
+    return dialog.takePassphrase();
+}
+
+void MainWindow::closeCurrentVault() {
+    if (m_sessionController != nullptr) {
+        m_sessionController->flushNow();
+        m_sessionController->clearSession();
+    }
+
+    clearCachedDocuments();
+    clearEditorContent();
+    m_globalSearchHits.clear();
+    m_currentGlobalHitIndex = -1;
+    m_pendingSearchTargetNodeId.reset();
+    m_pendingTargetInNodeIndex = 0;
+
+    if (NodeTreeModel* model = nodeTreeModel(); model != nullptr) {
+        model->resetFromMetadata({});
+    }
+
+    if (m_databaseWorker && m_hasOpenDatabase) {
+        DatabaseWorker* target = m_databaseWorker.data();
+        QMetaObject::invokeMethod(
+            target, [target]() { target->closeDatabase(false, 0, QString{}); },
+            Qt::QueuedConnection);
+    }
+
+    m_vaultLock.reset();
+    m_activeDbPath.clear();
+    m_hasOpenDatabase = false;
+}
+
+void MainWindow::handleNewFileRequested() {
+    if (!m_databaseWorker) {
+        const QString error = QStringLiteral("Database worker is not available.");
+        emit vaultOpened(false, QString{}, error);
+        emit databaseErrorOccurred(QStringLiteral("newFile"), error);
+        return;
+    }
+
+    const QString title = tr("Create New Notebook");
+    const QString defaultFileName = QStringLiteral("notebook.db");
+    const QString filter = tr("SQLCipher Database (*.db)");
+    QString targetPath = m_saveFileCallback
+                             ? m_saveFileCallback(title, defaultFileName, filter)
+                             : QFileDialog::getSaveFileName(this, title, defaultFileName, filter);
+    if (targetPath.trimmed().isEmpty()) {
+        return;
+    }
+    if (!targetPath.endsWith(QLatin1StringView(".db"), Qt::CaseInsensitive)) {
+        targetPath += QStringLiteral(".db");
+    }
+
+    std::shared_ptr<SecureBuffer> passphrase =
+        requestPassword(PasswordDialog::Mode::Create, targetPath);
+    if (!passphrase || passphrase->view().empty()) {
+        return;
+    }
+
+    closeCurrentVault();
+
+    auto lock = std::make_unique<SingleInstanceLock>();
+    const Result<bool> lockResult = lock->acquire(targetPath);
+    if (!lockResult.ok()) {
+        const QString error = lockResult.error.isEmpty()
+                                  ? QStringLiteral("Database is already open in another instance.")
+                                  : lockResult.error;
+        emit vaultOpened(false, targetPath, error);
+        emit databaseErrorOccurred(QStringLiteral("newFile"), error);
+        return;
+    }
+
+    // Overwriting an existing file for a new vault starts from a clean encrypted database.
+    QFile::remove(targetPath);
+    QFile::remove(targetPath + QStringLiteral("-wal"));
+    QFile::remove(targetPath + QStringLiteral("-shm"));
+
+    m_pendingVaultLock = std::move(lock);
+    m_pendingOpenDbPath = targetPath;
+
+    DatabaseWorker* target = m_databaseWorker.data();
+    QMetaObject::invokeMethod(
+        target,
+        [target, targetPath, passphrase]() {
+            target->openDatabase(targetPath, passphrase, kDefaultTrashRetentionDays);
+        },
+        Qt::QueuedConnection);
+}
+
+void MainWindow::handleOpenFileRequested() {
+    if (!m_databaseWorker) {
+        const QString error = QStringLiteral("Database worker is not available.");
+        emit vaultOpened(false, QString{}, error);
+        emit databaseErrorOccurred(QStringLiteral("openFile"), error);
+        return;
+    }
+
+    const QString title = tr("Open Notebook");
+    const QString filter = tr("SQLCipher Database (*.db)");
+    const QString targetPath = m_openFileCallback
+                                   ? m_openFileCallback(title, filter)
+                                   : QFileDialog::getOpenFileName(this, title, QString{}, filter);
+    if (targetPath.trimmed().isEmpty()) {
+        return;
+    }
+
+    if (!QFileInfo::exists(targetPath)) {
+        const QString error = QStringLiteral("Database file does not exist.");
+        emit vaultOpened(false, targetPath, error);
+        emit databaseErrorOccurred(QStringLiteral("openFile"), error);
+        return;
+    }
+
+    const QString canonicalTarget = QFileInfo(targetPath).canonicalFilePath();
+    const QString canonicalActive =
+        m_activeDbPath.isEmpty() ? QString{} : QFileInfo(m_activeDbPath).canonicalFilePath();
+    const bool reopeningSameFile = !canonicalActive.isEmpty() && !canonicalTarget.isEmpty() &&
+                                   canonicalTarget == canonicalActive;
+
+    std::unique_ptr<SingleInstanceLock> lock;
+    if (!reopeningSameFile) {
+        lock = std::make_unique<SingleInstanceLock>();
+        const Result<bool> lockResult = lock->acquire(targetPath);
+        if (!lockResult.ok()) {
+            const QString error =
+                lockResult.error.isEmpty()
+                    ? QStringLiteral("Database is already open in another instance.")
+                    : lockResult.error;
+            emit vaultOpened(false, targetPath, error);
+            emit databaseErrorOccurred(QStringLiteral("openFile"), error);
+            return;
+        }
+    }
+
+    std::shared_ptr<SecureBuffer> passphrase =
+        requestPassword(PasswordDialog::Mode::Open, targetPath);
+    if (!passphrase || passphrase->view().empty()) {
+        return;
+    }
+
+    closeCurrentVault();
+
+    if (reopeningSameFile) {
+        lock = std::make_unique<SingleInstanceLock>();
+        const Result<bool> lockResult = lock->acquire(targetPath);
+        if (!lockResult.ok()) {
+            const QString error =
+                lockResult.error.isEmpty()
+                    ? QStringLiteral("Database is already open in another instance.")
+                    : lockResult.error;
+            emit vaultOpened(false, targetPath, error);
+            emit databaseErrorOccurred(QStringLiteral("openFile"), error);
+            return;
+        }
+    }
+
+    m_pendingVaultLock = std::move(lock);
+    m_pendingOpenDbPath = targetPath;
+
+    DatabaseWorker* target = m_databaseWorker.data();
+    QMetaObject::invokeMethod(
+        target,
+        [target, targetPath, passphrase]() {
+            target->openDatabase(targetPath, passphrase, kDefaultTrashRetentionDays);
+        },
+        Qt::QueuedConnection);
+}
+
+void MainWindow::handleSaveAsRequested() {
+    if (!m_databaseWorker || !m_hasOpenDatabase) {
+        const QString error = QStringLiteral("No database is currently open.");
+        emit databaseExportCompleted(false, QString{}, error);
+        emit databaseErrorOccurred(QStringLiteral("saveAs"), error);
+        return;
+    }
+
+    const QString title = tr("Save Notebook As");
+    QString defaultFileName = QStringLiteral("notebook.db");
+    if (!m_activeDbPath.isEmpty()) {
+        defaultFileName = QFileInfo(m_activeDbPath).fileName();
+    }
+    const QString filter = tr("SQLCipher Database (*.db)");
+    QString targetPath = m_saveFileCallback
+                             ? m_saveFileCallback(title, defaultFileName, filter)
+                             : QFileDialog::getSaveFileName(this, title, defaultFileName, filter);
+    if (targetPath.trimmed().isEmpty()) {
+        return;
+    }
+    if (!targetPath.endsWith(QLatin1StringView(".db"), Qt::CaseInsensitive)) {
+        targetPath += QStringLiteral(".db");
+    }
+
+    if (m_sessionController != nullptr) {
+        m_sessionController->flushNow();
+    }
+
+    if (m_exportResultConnection) {
+        disconnect(m_exportResultConnection);
+    }
+
+    DatabaseWorker* target = m_databaseWorker.data();
+    m_exportResultConnection = connect(
+        target, &DatabaseWorker::databaseExported, this,
+        [this](bool ok, const QString& exportedPath, const QString& error) {
+            if (m_exportResultConnection) {
+                disconnect(m_exportResultConnection);
+            }
+            emit databaseExportCompleted(ok, exportedPath, error);
+            if (!ok) {
+                emit databaseErrorOccurred(QStringLiteral("saveAs"), error);
+            }
+        },
+        Qt::AutoConnection);
+
+    QMetaObject::invokeMethod(
+        target, [target, targetPath]() { target->exportDatabase(targetPath); },
+        Qt::QueuedConnection);
+}
+
+void MainWindow::handleDatabaseOpened(bool ok, const QString& error,
+                                      std::vector<NodeMeta> activeNodes) {
+    if (!m_pendingOpenDbPath.has_value()) {
+        m_hasOpenDatabase = ok;
+        emit vaultOpened(ok, m_activeDbPath, error);
+        return;
+    }
+
+    const QString dbPath = *m_pendingOpenDbPath;
+    m_pendingOpenDbPath.reset();
+
+    if (!ok) {
+        m_pendingVaultLock.reset();
+        m_hasOpenDatabase = false;
+        m_activeDbPath.clear();
+        emit vaultOpened(false, dbPath, error);
+        emit databaseErrorOccurred(QStringLiteral("openDatabase"), error);
+        return;
+    }
+
+    m_vaultLock = std::move(m_pendingVaultLock);
+    m_activeDbPath = dbPath;
+    m_hasOpenDatabase = true;
+
+    if (m_sessionController != nullptr) {
+        m_sessionController->startSession();
+    }
+
+    if (NodeTreeModel* model = nodeTreeModel(); model != nullptr) {
+        model->resetFromMetadata(std::move(activeNodes));
+        const QModelIndex firstIdx = model->index(0, 0);
+        if (firstIdx.isValid() && sidebarTreeView() != nullptr &&
+            sidebarTreeView()->selectionModel() != nullptr) {
+            sidebarTreeView()->selectionModel()->setCurrentIndex(
+                firstIdx, QItemSelectionModel::ClearAndSelect);
+        } else {
+            clearEditorContent();
+        }
+    }
+
+    emit vaultOpened(true, m_activeDbPath, QString{});
 }
 
 void MainWindow::handleExportPdfRequested() {

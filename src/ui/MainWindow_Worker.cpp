@@ -31,6 +31,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
         QObject::disconnect(conn);
     }
     m_workerConnections.clear();
+    if (m_exportResultConnection) {
+        QObject::disconnect(m_exportResultConnection);
+    }
 
     if (m_sessionController != nullptr) {
         m_sessionController->clearSession();
@@ -40,6 +43,11 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
     m_currentGlobalHitIndex = -1;
     m_pendingSearchTargetNodeId.reset();
     m_pendingTargetInNodeIndex = 0;
+    m_vaultLock.reset();
+    m_pendingVaultLock.reset();
+    m_pendingOpenDbPath.reset();
+    m_activeDbPath.clear();
+    m_hasOpenDatabase = false;
     if (hadWorker) {
         clearEditorContent();
     }
@@ -109,6 +117,8 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
                                           &DatabaseWorker::deletePermanently,
                                           Qt::QueuedConnection));
 
+    m_workerConnections.push_back(connect(worker, &DatabaseWorker::databaseOpened, this,
+                                          &MainWindow::handleDatabaseOpened, Qt::QueuedConnection));
     m_workerConnections.push_back(connect(worker, &DatabaseWorker::treeNodesUpdated,
                                           m_sidebarWidget, &SidebarWidget::applyTreeNodesUpdate,
                                           Qt::QueuedConnection));

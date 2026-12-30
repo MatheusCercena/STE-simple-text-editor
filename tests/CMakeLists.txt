@@ -368,3 +368,17 @@ add_test(NAME test_exporters COMMAND test_exporters)
 set_tests_properties(test_exporters PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_vault_lifecycle
+        test_vault_lifecycle.cpp
+)
+
+target_link_libraries(test_vault_lifecycle PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_vault_lifecycle COMMAND test_vault_lifecycle)
+set_tests_properties(test_vault_lifecycle PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

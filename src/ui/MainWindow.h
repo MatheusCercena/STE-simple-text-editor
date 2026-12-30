@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/SingleInstanceLock.h"
+#include "ui/PasswordDialog.h"
 #include "utils/Types.h"
 
 #include <QColor>
@@ -38,6 +40,7 @@ class MainToolbar;
 class NodeTreeModel;
 class NoteDocument;
 class NoteEditor;
+class SecureBuffer;
 class SessionController;
 class SidebarWidget;
 class TrashDialog;
@@ -54,6 +57,9 @@ public:
     using MissingDictionaryCallback = std::function<void()>;
     using SaveFileCallback = std::function<QString(
         const QString& title, const QString& defaultFileName, const QString& filter)>;
+    using OpenFileCallback = std::function<QString(const QString& title, const QString& filter)>;
+    using PasswordCallback = std::function<std::shared_ptr<SecureBuffer>(PasswordDialog::Mode mode,
+                                                                         const QString& dbPath)>;
 
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
@@ -71,12 +77,15 @@ public:
     TrashDialog* trashDialog() const noexcept;
     bool isToolbarPinned() const noexcept;
     bool isSidebarVisible() const noexcept;
+    QString activeDatabasePath() const;
 
     void bindDatabaseWorker(DatabaseWorker* worker);
     void setConfirmationCallback(ConfirmationCallback callback);
     void setColorPickerCallback(ColorPickerCallback callback);
     void setMissingDictionaryCallback(MissingDictionaryCallback callback);
     void setSaveFileCallback(SaveFileCallback callback);
+    void setOpenFileCallback(OpenFileCallback callback);
+    void setPasswordCallback(PasswordCallback callback);
     void setSpellMinimizeUnloadDelayMs(int ms);
     std::unique_ptr<QMenu> createSidebarContextMenu(const QModelIndex& index);
 
@@ -98,6 +107,7 @@ signals:
     void deletePermanentlyRequested(ste::NodeId id);
     void pdfExportCompleted(bool ok, const QString& outputPath, const QString& error);
     void databaseExportCompleted(bool ok, const QString& outputPath, const QString& error);
+    void vaultOpened(bool ok, const QString& dbPath, const QString& error);
     void databaseErrorOccurred(const QString& operation, const QString& error);
 
 protected:
@@ -124,6 +134,12 @@ private:
     void notifyMissingSpellDictionary();
     void wireToolbarToEditor();
     void wireSessionController();
+    std::shared_ptr<SecureBuffer> requestPassword(PasswordDialog::Mode mode, const QString& dbPath);
+    void closeCurrentVault();
+    void handleNewFileRequested();
+    void handleOpenFileRequested();
+    void handleSaveAsRequested();
+    void handleDatabaseOpened(bool ok, const QString& error, std::vector<NodeMeta> activeNodes);
     void handleExportPdfRequested();
     void handleExportDatabaseRequested();
     void applyNoteContent(NodeId id, const NodeContent& content);
@@ -160,6 +176,7 @@ private:
 
     static constexpr std::size_t kMaxCachedDocuments = 10;
     static constexpr int kMinimizeSpellUnloadDelayMs = 10'000;
+    static constexpr int kDefaultTrashRetentionDays = 30;
 
     MainToolbar* m_mainToolbar = nullptr;
     QToolButton* m_toolbarRevealButton = nullptr;
@@ -187,7 +204,14 @@ private:
     ColorPickerCallback m_colorPickerCallback;
     MissingDictionaryCallback m_missingDictionaryCallback;
     SaveFileCallback m_saveFileCallback;
+    OpenFileCallback m_openFileCallback;
+    PasswordCallback m_passwordCallback;
     QMetaObject::Connection m_exportResultConnection;
+    std::unique_ptr<SingleInstanceLock> m_vaultLock;
+    std::unique_ptr<SingleInstanceLock> m_pendingVaultLock;
+    QString m_activeDbPath;
+    std::optional<QString> m_pendingOpenDbPath;
+    bool m_hasOpenDatabase = false;
     int m_lastSidebarWidth = 260;
     bool m_toolbarPinned = true;
     bool m_sidebarVisible = true;

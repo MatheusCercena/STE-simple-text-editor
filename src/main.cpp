@@ -100,15 +100,13 @@ int main(int argc, char* argv[]) {
     QTemporaryDir tempDir;
     QThread workerThread;
     ste::DatabaseWorker worker;
-    bool demoActive = false;
+    worker.moveToThread(&workerThread);
+    workerThread.start();
+    window.bindDatabaseWorker(&worker);
 
     if (parser.isSet(demoOption) && tempDir.isValid()) {
         const QString dbPath = tempDir.filePath(QStringLiteral("demo-vault.db"));
         seedDemoDatabase(dbPath);
-
-        worker.moveToThread(&workerThread);
-        workerThread.start();
-        window.bindDatabaseWorker(&worker);
 
         QObject::connect(
             &worker, &ste::DatabaseWorker::databaseOpened, &window,
@@ -131,20 +129,17 @@ int main(int argc, char* argv[]) {
         QMetaObject::invokeMethod(
             &worker, [&worker, dbPath, openPass]() { worker.openDatabase(dbPath, openPass, 30); },
             Qt::QueuedConnection);
-        demoActive = true;
     }
 
     window.show();
     const int exitCode = app.exec();
 
-    if (demoActive) {
-        window.bindDatabaseWorker(nullptr);
-        QMetaObject::invokeMethod(
-            &worker, [&worker]() { worker.closeDatabase(false, 0, QString{}); },
-            Qt::BlockingQueuedConnection);
-        workerThread.quit();
-        workerThread.wait();
-    }
+    window.bindDatabaseWorker(nullptr);
+    QMetaObject::invokeMethod(
+        &worker, [&worker]() { worker.closeDatabase(false, 0, QString{}); },
+        Qt::BlockingQueuedConnection);
+    workerThread.quit();
+    workerThread.wait();
 
     return exitCode;
 }
