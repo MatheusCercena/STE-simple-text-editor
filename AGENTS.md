@@ -19,15 +19,23 @@
 # Configure (Debug)
 cmake --preset debug
  
-# Build
+# Targeted incremental build (during intermediate steps)
+cmake --build --preset debug --target <target>
+ 
+# Full build (task completion / before commit)
 cmake --build --preset debug
  
-# Run tests
+# Run tests (always sequential; SQLCipher PBKDF2 can cause timeouts under ctest -j)
 ctest --preset debug --output-on-failure
  
 # Format changed files
 clang-format -i <files>
 ```
+
+**Incremental Build Rule (Mandatory):**
+* During intermediate development steps, prefer `cmake --build --preset debug --target <target>` (e.g., `test_<module>` or `simple-text-editor`) to avoid relinking all 30+ executables on every edit.
+* Reserve the full preset build (`cmake --build --preset debug`) and the full sequential test suite (`ctest --preset debug --output-on-failure`) for task closure and before committing.
+* Check `ccache -s` when diagnosing build-cache behavior or unexpectedly slow rebuilds.
  
 ## 4. Invariants ("Never Do")
 * **NEVER** use `QtSql`, `QVariant` for database BLOBs, Qt Quick/QML, Qt WebEngine, or OpenCV.

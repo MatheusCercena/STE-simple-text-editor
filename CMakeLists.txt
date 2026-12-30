@@ -21,6 +21,50 @@ option(STE_BUILD_TESTS "Build unit tests (CTest / QtTest)" ON)
 option(STE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(STE_ENABLE_LTO "Enable Link-Time Optimization (IPO/LTO) in Release" OFF)
 option(STE_PORTABLE_BUILD "Configure relative RPATH ($ORIGIN/lib) for portable mode" OFF)
+option(STE_ENABLE_PCH "Enable conservative Precompiled Headers for faster builds" ON)
+option(STE_USE_FAST_LINKER "Use fastest available modern linker (mold or lld) when LTO is off" ON)
+option(STE_USE_CCACHE "Auto-detect ccache/sccache as compiler launcher when available" ON)
+
+set(STE_COMPILE_JOBS "4" CACHE STRING "Max concurrent compile jobs for Ninja job pool (0 = unlimited)")
+set(STE_LINK_JOBS "4" CACHE STRING "Max concurrent link jobs for Ninja job pool (0 = unlimited)")
+
+# ------------------------------------------------------------------------------
+# Build performance helpers (ccache, Ninja job pools, fast linker)
+# ------------------------------------------------------------------------------
+if(STE_USE_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+    find_program(STE_CCACHE_PROGRAM NAMES ccache sccache)
+    if(STE_CCACHE_PROGRAM)
+        get_filename_component(_ste_cache_name "${STE_CCACHE_PROGRAM}" NAME)
+        if(STE_ENABLE_PCH AND _ste_cache_name STREQUAL "ccache")
+            set(CMAKE_CXX_COMPILER_LAUNCHER
+                    "${CMAKE_COMMAND}" -E env
+                    "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
+                    "CCACHE_PCH_EXTERNAL_CHECKSUM=true"
+                    "${STE_CCACHE_PROGRAM}"
+            )
+        else()
+            set(CMAKE_CXX_COMPILER_LAUNCHER "${STE_CCACHE_PROGRAM}")
+        endif()
+        unset(_ste_cache_name)
+        message(STATUS "Using compiler cache: ${STE_CCACHE_PROGRAM}")
+    endif()
+endif()
+
+if(CMAKE_GENERATOR MATCHES "Ninja")
+    set(_ste_job_pools "")
+    if(STE_COMPILE_JOBS GREATER 0)
+        list(APPEND _ste_job_pools "ste_compile=${STE_COMPILE_JOBS}")
+        set(CMAKE_JOB_POOL_COMPILE ste_compile)
+    endif()
+    if(STE_LINK_JOBS GREATER 0)
+        list(APPEND _ste_job_pools "ste_link=${STE_LINK_JOBS}")
+        set(CMAKE_JOB_POOL_LINK ste_link)
+    endif()
+    if(_ste_job_pools)
+        set_property(GLOBAL PROPERTY JOB_POOLS ${_ste_job_pools})
+    endif()
+    unset(_ste_job_pools)
+endif()
 
 # ------------------------------------------------------------------------------
 # Dependencies (strictly Qt 6 Widgets + native C/C++ libraries)
@@ -88,6 +132,10 @@ target_compile_options(ste_deps INTERFACE
         $<$<CONFIG:Release>:-O3>
 )
 
+if(STE_ENABLE_PCH AND STE_USE_CCACHE AND STE_CCACHE_PROGRAM AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(ste_deps INTERFACE -fpch-preprocess)
+endif()
+
 if(STE_ENABLE_SANITIZERS)
     target_compile_options(ste_deps INTERFACE
             -fsanitize=address,undefined
@@ -96,6 +144,18 @@ if(STE_ENABLE_SANITIZERS)
     target_link_options(ste_deps INTERFACE
             -fsanitize=address,undefined
     )
+endif()
+
+if(STE_USE_FAST_LINKER AND NOT STE_ENABLE_LTO)
+    find_program(STE_LINKER_MOLD mold)
+    find_program(STE_LINKER_LLD ld.lld)
+    if(STE_LINKER_MOLD)
+        target_link_options(ste_deps INTERFACE -fuse-ld=mold)
+        message(STATUS "Using fast linker: mold")
+    elseif(STE_LINKER_LLD)
+        target_link_options(ste_deps INTERFACE -fuse-ld=lld)
+        message(STATUS "Using fast linker: lld")
+    endif()
 endif()
 
 # ------------------------------------------------------------------------------
@@ -200,6 +260,31 @@ set(STE_CORE_SOURCES
 if(STE_CORE_SOURCES)
     add_library(ste_core STATIC ${STE_CORE_SOURCES})
     target_link_libraries(ste_core PUBLIC ste_deps)
+    if(STE_ENABLE_PCH)
+        target_precompile_headers(ste_core PRIVATE
+                <QByteArray>
+                <QColor>
+                <QDateTime>
+                <QImage>
+                <QMetaObject>
+                <QObject>
+                <QPointer>
+                <QSet>
+                <QSize>
+                <QString>
+                <QStringList>
+                <QTextBlock>
+                <QTextDocument>
+                <QWidget>
+                <algorithm>
+                <cstdint>
+                <functional>
+                <memory>
+                <optional>
+                <utility>
+                <vector>
+        )
+    endif()
 endif()
 
 # ------------------------------------------------------------------------------

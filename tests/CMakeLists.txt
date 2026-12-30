@@ -396,3 +396,64 @@ add_test(NAME test_settings_dialog COMMAND test_settings_dialog)
 set_tests_properties(test_settings_dialog PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+if(STE_ENABLE_PCH)
+    set(STE_CORE_TEST_TARGETS
+            test_secure_buffer
+            test_single_instance_lock
+            test_sqlite_connection
+            test_database_repository
+            test_database_worker
+            test_password_dialog
+            test_node_tree_model
+            test_main_layout
+            test_sidebar_tree
+            test_trash_dialog
+            test_note_editor
+            test_html_sanitizer
+            test_toolbar_formatting
+            test_note_cache
+            test_session_controller
+            test_session_wiring
+            test_heading_index
+            test_special_char_picker
+            test_image_pipeline
+            test_image_insertion
+            test_image_lazy_loading
+            test_image_resize
+            test_image_dialogs
+            test_search
+            test_spell_checker
+            test_backup_service
+            test_exporters
+            test_vault_lifecycle
+            test_settings_dialog
+    )
+
+    target_precompile_headers(test_secure_buffer PRIVATE
+            <QByteArray>
+            <QColor>
+            <QImage>
+            <QMetaObject>
+            <QObject>
+            <QSignalSpy>
+            <QString>
+            <QTemporaryDir>
+            <QTextBlock>
+            <QTextDocument>
+            <QWidget>
+            <QtTest>
+            <algorithm>
+            <memory>
+            <optional>
+            <utility>
+            <vector>
+    )
+
+    foreach(_ste_test_target IN LISTS STE_CORE_TEST_TARGETS)
+        if(NOT _ste_test_target STREQUAL "test_secure_buffer")
+            target_precompile_headers(${_ste_test_target} REUSE_FROM test_secure_buffer)
+        endif()
+    endforeach()
+    unset(_ste_test_target)
+endif()
