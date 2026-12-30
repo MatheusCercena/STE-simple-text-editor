@@ -1,1 +1,211 @@
+# Performance & Memory Baseline Report (M5.3)
 
+> **Purpose:** Reproducible, pre-optimization production baseline (`NFR-22`) captured on the `profile` preset (`-O2 -g -fno-omit-frame-pointer`, NO sanitizers, NO `strip`). No `M5.4` production optimizations are included in this baseline.
+
+## 1. Environment & Build Configuration
+
+| Property | Value |
+| :--- | :--- |
+| **Date** | `2026-12-30` |
+| **Baseline parent commit** | `b871923` (`chore(handoff): record 10f1798 as last green commit`) + `M5.3` instrumentation (`SqliteConnection::cacheUsedBytes()`, `bench_performance`, `scripts/profile_perf.sh`) |
+| **OS / Kernel** | Linux `6.18.71-2-lts` (`x86_64`, EndeavourOS / Arch Linux) |
+| **CPU** | `Intel(R) Processor U300` (hybrid Raptor Lake: 5 cores / 6 threads; P-core `cpu_core` + E-core `cpu_atom`) |
+| **RAM / Swap** | `7.4 GiB` RAM / `8.8 GiB` Swap |
+| **Storage** | `SAMSUNG MZVL4256HBJD-00B` NVMe SSD (`nvme0n1`, `ROTA=0`) |
+| **GPU** | `Intel Corporation Raptor Lake-P [UHD Graphics]` (`rev 04`) |
+| **Compiler** | `c++ (GCC) 16.2.1 20260810` |
+| **Linker / Cache** | `mold` + `ccache` |
+| **Build Preset** | `profile` (`RelWithDebInfo`: `-O2 -g -fno-omit-frame-pointer`, NO ASan/UBSan/LSan) |
+| **Key Libraries** | Qt `6.12.1`, SQLCipher `3.53.4` (SQLCipher 4.x codec), `libwebp` `1.6.0`, `libhunspell` `1.7.6` |
+| **Profiling Tools** | `perf 7.4-1` (`kernel.perf_event_paranoid=0`), `strace 7.4`, `heaptrack` |
+| **Display Backend (Automated)** | `QT_QPA_PLATFORM=offscreen` |
+
+### Reproduction Command
+```bash
+./scripts/profile_perf.sh --idle-seconds 120
+```
+
+---
+
+## 2. Automated Microbenchmarks (`tests/bench_performance.cpp`, `profile` Preset)
+
+### 2.1 10,050-Node Encrypted SQLCipher Vault (`WARM` OS Page Cache)
+
+* **Vault shape:** `10,050` active nodes (`50` roots, `500` subfolders, `9,500` leaf notes), AES-256 SQLCipher 4.x encrypted (`page_size=4096`, `journal_mode=WAL`, `synchronous=NORMAL`, `secure_delete=ON`).
+* **On-disk size (post-checkpoint):** `7.12 MB` (`7,467,008` bytes); seeded in `2,439.39 ms`.
+* **OS page-cache condition:** **WARM** (vault was created and read within the same session on NVMe/tmpfs without `echo 3 > /proc/sys/vm/drop_caches`). Cold-disk first-open latency will add storage read latency for page 1 + metadata B-tree pages (~7 MB sequential read on NVMe is `<5 ms`).
+
+| Benchmark | Samples (`n`) | Min (ms) | Median (ms) | p95 (ms) | Max (ms) | `Private_Dirty` | `VmRSS` | Notes |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `vault_sqlcipher_kdf_open` (**warm**) | 5 | 85.54 | **86.08** | 86.72 | 86.72 | 4,472 kB | 32,988 kB | SQLCipher 4.x PBKDF2-HMAC-SHA512 (256k iters) |
+| `repo_loadAllActiveNodes` (**warm**) | 10 | 2.12 | **2.28** | 3.46 | 3.46 | 7,880 kB | 36,396 kB | `10,050` nodes; `+3,104 kB` `Private_Dirty` delta |
+| `model_NodeTreeModel_reset` (RAM) | 10 | 0.37 | **0.53** | 0.55 | 0.55 | 7,892 kB | 36,536 kB | `50` roots / `10,050` total; `+12 kB` over load (`+3,116 kB` total) |
+
+### 2.2 FTS5 Global Search Latency over 10,050 Encrypted Nodes (`WARM` OS Page Cache)
+
+* **OS page-cache condition:** **WARM** (2 warmup queries per case before timing `n=25` iterations against the open encrypted vault).
+
+| Query Case | Hits | Samples (`n`) | Min (ms) | Median (ms) | p95 (ms) | Max (ms) | `Private_Dirty` | `VmRSS` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rare term (`"quasarflux99"`) | 5 | 25 | 0.04 | **0.04** | 0.05 | 0.06 | 7,892 kB | 36,680 kB |
+| High-match / common (`"encrypted"`) | 3,350 | 25 | 22.72 | **22.92** | 23.39 | 24.03 | 10,320 kB | 39,108 kB |
+| Accented (`"café"`) | 201 | 25 | 4.59 | **4.65** | 4.73 | 4.78 | 10,320 kB | 39,108 kB |
+| Diacritic-folded (`"cafe"`) | 201 | 25 | 4.58 | **4.64** | 4.78 | 4.86 | 10,320 kB | 39,108 kB |
+| Accented (`"ação"`) | 201 | 25 | 4.61 | **4.71** | 8.38 | 8.47 | 10,320 kB | 39,108 kB |
+| Diacritic-folded (`"acao"`) | 201 | 25 | 4.58 | **4.63** | 4.79 | 4.85 | 10,320 kB | 39,108 kB |
+
+* Diacritic parity verified: `café == cafe == 201` hits, `ação == acao == 201` hits (`unicode61 remove_diacritics 2`).
+
+### 2.3 `ImagePipeline` Encode & Decode (`libwebp` `1.6.0`, CPU-Only)
+
+| Operation & Profile | Input -> Output | WebP Size (Ratio vs RGBA) | Samples (`n`) | Min (ms) | Median (ms) | p95 (ms) | Max (ms) |
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| Encode: small `<600px` near-lossless | `480x320` -> `480x320` | `1,792 B` (`342.9x`) | 10 | 3.49 | **3.55** | 3.77 | 3.77 |
+| Decode: small near-lossless | `480x320` | — | 25 | 0.10 | **0.10** | 0.11 | 0.14 |
+| Encode: `2560x1440` downscaled lossy (`q=80`, `use_sharp_yuv=1`) | `2560x1440` -> `1280x720` | `136,676 B` (`107.9x`) | 10 | 109.14 | **110.37** | 111.20 | 111.20 |
+| Decode: downscaled lossy | `1280x720` | — | 25 | 7.59 | **7.65** | 7.76 | 8.15 |
+| Encode: transparent dark (`needsWhiteBackground == true`) | `512x384` -> `512x384` | `712 B` (`1104.5x`) | 10 | 2.40 | **2.46** | 2.70 | 2.70 |
+| Decode: transparent dark | `512x384` | — | 25 | 0.13 | **0.14** | 0.15 | 0.17 |
+
+### 2.4 Cold Startup Time (`QT_QPA_PLATFORM=offscreen`)
+
+* **OS page-cache condition:** **WARM** binaries and Qt shared libraries in OS page cache (child process freshly spawned per iteration via `QProcess`).
+
+| Metric | Samples (`n`) | First Run (ms) | Min (ms) | Median (ms) | p95 (ms) | Max (ms) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Process launch -> ready `MainWindow` (wall clock) | 7 | 81.33 | 79.45 | **86.37** | 93.48 | 93.48 |
+| `main()` entry -> `MainWindow` shown & events drained | 7 | 60.33 | 60.23 | **63.26** | 74.65 | 74.65 |
+
+### 2.5 SQLite Pager Memory (`NFR-17`, `SQLITE_DBSTATUS_CACHE_USED`)
+
+* Measured after scanning `1,000` encrypted node payloads + FTS5 queries on the `10,050`-node vault, then calling `SqliteConnection::releaseMemory()` (`sqlite3_db_release_memory`).
+
+| Metric | Before `releaseMemory()` | After `releaseMemory()` | Delta |
+| :--- | ---: | ---: | :--- |
+| `sqlite3_db_status(SQLITE_DBSTATUS_CACHE_USED)` | `2,102,680 B` (`2,053.4 kB`) | `5,016 B` (`4.9 kB`) | **`-2,097,664 B` (`-99.8%`)** in `0.045 ms` |
+| Process `Private_Dirty` (without `malloc_trim`) | `10,320 kB` | `10,320 kB` | `0 kB` (`glibc` retains freed pager pages in heap arena) |
+| Process `VmRSS` (without `malloc_trim`) | `39,108 kB` | `39,108 kB` | `0 kB` |
+
+> **M5.4 Signal:** SQLite releases `99.8%` of its internal pager cache on minimize (`NFR-17`), but Linux `glibc` retains the freed pages in its arena unless `malloc_trim(0)` is evaluated during quiescent hibernation.
+
+---
+
+## 3. QA Soak Memory Baseline (`test_qa_soak`, `profile` Preset)
+
+Side-by-side capture on the `profile` preset (`seed=42`, `iterations=60`, 2 full Lock/Reopen cycles, system Hunspell `en_US-large`):
+
+| Metric | Mode A: `STE_SOAK_UNBOUNDED_ARENAS=1` (Current Unoptimized Prod `glibc`) | Mode B: Default 2-Arena (`M_ARENA_MAX=2`, `M_MMAP_THRESHOLD=256 kB`) | Delta (B vs A) |
+| :--- | ---: | ---: | ---: |
+| `WARMUP_BASELINE #0` `Private_Dirty` | `50,040 kB` (`48.9 MB`) | `17,972 kB` (`17.6 MB`) | **`-32,068 kB` (`-64.1%`)** |
+| `CHECKPOINT #20` `Private_Dirty` | `53,408 kB` (`52.2 MB`) | `17,716 kB` (`17.3 MB`) | `-35,692 kB` |
+| `MIDPOINT #30` `Private_Dirty` | `65,868 kB` (`64.3 MB`) | `17,992 kB` (`17.6 MB`) | `-47,876 kB` |
+| `CHECKPOINT #40` `Private_Dirty` | `65,908 kB` (`64.4 MB`) | `17,984 kB` (`17.6 MB`) | `-47,924 kB` |
+| `FINAL #60` `Private_Dirty` | `53,516 kB` (`52.3 MB`) | `17,844 kB` (`17.4 MB`) | **`-35,672 kB` (`-66.7%`)** |
+| `FINAL #60` `VmRSS` | `95,164 kB` (`92.9 MB`) | `59,556 kB` (`58.2 MB`) | `-35,608 kB` |
+| Peak `VmHWM` | `125,744 kB` (`122.8 MB`) | `86,088 kB` (`84.1 MB`) | **`-39,656 kB` (`-31.5%`)** |
+| Total drift (`#0 -> #60`, limit `3,072 kB`) | `+3,476 kB` (**FAIL**) | **`-128 kB` (PASS)** | `-3,604 kB` |
+| Second-half drift (`#30 -> #60`, limit `1,536 kB`) | `-12,352 kB` | **`-148 kB` (PASS)** | — |
+| Diagnostic post-final `malloc_trim(0)` | `53,516 -> 53,352 kB` (`164 kB` main-arena trim) | `17,844 -> 17,664 kB` (`180 kB` trim) | — |
+| Open FDs / Threads / QObjects (`MainWindow` / `Editor`) | `20` / `10` / `427` / `24` (0 drift) | `20` / `10` / `427` / `24` (0 drift) | Identical |
+| `heaptrack` peak heap (from `M5.2` `profile` run) | — | `42.89 MB` (0 ASan/LSan leaks) | — |
+
+### Known Memory Findings Tracked for `M5.4`
+1. **`glibc` multi-arena retention (`~35.7 MB` `Private_Dirty` overhead in current unoptimized production):** Production `src/main.cpp` does not yet apply `#if defined(__GLIBC__)` `mallopt(M_ARENA_MAX, 2)` / `mallopt(M_MMAP_THRESHOLD, 256 * 1024)`. Multi-threaded allocations across `QThreadPool`, `DatabaseWorker`, and UI threads leave fragmented non-main arenas resident (`50.0–65.9 MB` `Private_Dirty`, vs `17.7–18.0 MB` with 2-arena tuning).
+2. **`NoteEditor::m_lastNormalizedImage` transient retention (`~8.3 MB`):** Retaining a full `1920x1080` `QImage` after image insertion/normalization keeps an `~8.3 MB` bitmap alive until overwritten (identified in `M5.2` `heaptrack`; tracked for `M5.4`).
+
+---
+
+## 4. CPU Hotspot Profiling (`perf record -F 999 -g --call-graph fp`)
+
+### 4.1 `bench_performance --mode perf-workload` (`10,050` nodes, `1,344` samples, `0` lost)
+
+* Top flat self-time hotspots (`--no-children --percent-limit 1`):
+  * `cpu_core/cycles/P` (`1K` samples): `libsharpyuv.so.0.1.2` (`SharpYuvConvertWithOptions` `1.81%`, plus SIMD inner loops `1.60%`, `1.41%`, `1.13%`, `1.03%` = `6.98%` self time inside `ImagePipeline::processAndEncode` -> `WebPPictureSharpARGBToYUVA`).
+  * `cpu_atom/cycles/P` (`274` samples): `libQt6Gui.so.6.12.1` (`1.08%`, background rasterization/scaling).
+
+### 4.2 Full Multi-Threaded App Workload (`test_qa_soak`, `~2.8K` samples, `0` lost)
+
+Breakdown of `ste::` inclusive hotspots (`--no-call-graph`) showing thread isolation and Main Thread candidates:
+
+| Thread | Inclusive % | Self % | Symbol / Subsystem | Assessment |
+| :--- | ---: | ---: | :--- | :--- |
+| `Thread (pooled)` | `19.00%` | `0.00%` | `ste::SpellChecker::startAsyncReload()` | Properly offloaded off Main Thread (Hunspell `en_US-large` parse) |
+| `Thread (pooled)` | `6.42%` | `0.00%` | `ste::ImagePipeline::decodeWebP()` | Properly offloaded off Main Thread |
+| `Thread (pooled)` | `4.61%` | `0.00%` | `ste::ImagePipeline::processAndEncode()` | Properly offloaded (`libsharpyuv` + `libwebp` + `needsWhiteBackground`) |
+| `Thread (pooled)` | `1.74%` | **`1.74%`** | `ste::ImagePipeline::needsWhiteBackground()` | **M5.4 candidate:** full pixel scan over RGBA image (`QImage::pixelColor` vs direct `constBits()` / scanline pass) |
+| `Main Thread` | `5.47%` | `0.00%` | `ste::SpellChecker::suggestions()` | Synchronous Hunspell suggestions on right-click context menu |
+| `Main Thread` | `4.29%` | `0.00%` | `ste::MainWindow::MainWindow()` -> `MainToolbar` (`4.25%`) -> `makeBoldIcon()` (`2.76%`) | One-time startup icon/font rasterization |
+| `Main Thread` | `3.08%` | `0.00%` | `ste::MainWindow::applyNoteContent()` -> `NoteEditor::loadLogicalHtml()` (`2.54%`) | **M5.4 candidate:** includes `NoteDocument::setAppliedZoomPercent` (`2.38%`) and `applyDefaultLineSpacingToRange` (`1.96%`) — verify no redundant layout pass on note load |
+| `Main Thread` | `2.59%` | `0.00%` | `ste::NoteEditor::paintEvent()` | Expected Qt Widgets raster painting |
+| `Main Thread` | `2.12%` | `0.00%` | `ste::SpellChecker::unloadDictionary()` | Expected toggle-off teardown |
+| `Main Thread` | `2.00%` | `0.17%` | `ste::MainToolbar::setSaveStatus()` | Frequent status-label updates during rapid save cycles |
+| `Main Thread` | `1.14%` | `0.00%` | `ste::NoteDocument::loadResource()` -> `placeholderForSize()` | Lazy image placeholder generation |
+| `QThread` (DB) | `2.83%` | `0.00%` | `ste::DatabaseWorker::saveNodeContent()` | Properly isolated on `DatabaseWorker` thread |
+| `QThread` (DB) | `1.54%` | `0.13%` | `ste::DatabaseWorker::fetchNodeContent()` | Properly isolated on `DatabaseWorker` thread |
+
+---
+
+## 5. Disk I/O Profiling (`strace -f -y -C -e trace=write,pwrite64,fsync,fdatasync`)
+
+### 5.1 Two-Minute Idle Window (`NFR-05` Zero-Write Verification)
+
+* **Setup:** Pre-existing encrypted vault opened in `MainWindow` with default `60,000 ms` auto-save timer active (`dirty=0`), then left completely idle for **`120 seconds`** (2 full auto-save timer cycles).
+* **OS page-cache condition:** **WARM** vault in `/tmp`.
+
+| Scope | `write` | `pwrite64` | `fsync` | `fdatasync` | Verdict |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| **DB / WAL files strictly inside 120s idle window** (`[STRACE_IDLE_BEGIN]` -> `[STRACE_IDLE_END]`) | **0** | **0** | **0** | **0** | **PASS (`NFR-05`: 0 disk writes while idle)** |
+| Full process lifetime (`-C`, includes Qt `eventfd` wakeups + open/close WAL bookkeeping) | 544 | 8 | 0 | 1 | `write` calls are Qt `anon_inode:[eventfd]` + stderr |
+
+### 5.2 Single Edited Auto-Save Cycle
+
+* **Setup:** Pre-existing encrypted vault opened in `MainWindow`, single line inserted into active `NoteEditor` (marking dirty), waiting for one automatic `SessionController` auto-save commit (`nodeSaveCompleted(ok=true)`).
+
+| Scope | `write` | `pwrite64` | `fsync` | `fdatasync` | Breakdown |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| **DB / WAL files strictly during single auto-save** (`[STRACE_AUTOSAVE_BEGIN]` -> `[STRACE_AUTOSAVE_END]`) | **0** | **23** | **0** | **1** | `1 x 32 B` WAL header + `11 x (24 B frame hdr + 4096 B encrypted page)` = `45,352 B` to `.db-wal`; `1 x fdatasync` (WAL header init; `synchronous=NORMAL`) |
+| Full process lifetime (`-C`, includes open/save/close checkpoint) | 557 | 42 | 0 | 5 | Includes clean shutdown WAL checkpoint |
+
+---
+
+## 6. Pending Manual Validation: KDE Plasma / Wayland GPU, VRAM & GTT (`NFR-01`)
+
+> **Status:** **PENDING USER VALIDATION** — Real compositor VRAM/GTT measurement requires an active graphical KDE Plasma / Wayland session (cannot be measured under `QT_QPA_PLATFORM=offscreen`) and elevated GPU performance-counter permissions (`sudo`).
+>
+> **Hardware Note:** This machine uses an integrated **Intel Raptor Lake-P [UHD Graphics]** GPU (`lspci: 00:02.0`), which shares unified system RAM (GTT/shmem) rather than dedicated discrete AMD VRAM. Use `intel_gpu_top` and Linux DRM `fdinfo` below (or `radeontop` if testing on an AMD Radeon machine).
+
+### Exact Manual Commands to Run on KDE Plasma / Wayland
+
+1. **Build the `profile` binary of the main app:**
+   ```bash
+   cmake --build --preset profile --target simple-text-editor
+   ```
+2. **Baseline before launching the app (Terminal 1):**
+   ```bash
+   # Intel UHD Graphics (this machine — Ctrl+C after ~5s):
+   sudo intel_gpu_top -J -s 1000 | head -n 40
+   # (On an AMD Radeon GPU instead, run:)
+   # sudo radeontop -d - -l 5
+   ```
+3. **Launch the app under Wayland (Terminal 2) and record per-process DRM memory + RSS across 3 states (Idle / Active Image Scrolling / Minimized):**
+   ```bash
+   ./build/profile/simple-text-editor &
+   STE_PID=$!
+   echo "PID=${STE_PID}"
+
+   # Inspect process RAM and any DRM/GPU GEM allocations (run in Idle, Active Scrolling, and Minimized):
+   grep -E "VmRSS|VmHWM" /proc/${STE_PID}/status
+   grep -E "Private_Dirty|Rss:" /proc/${STE_PID}/smaps_rollup
+   grep -H "drm-" /proc/${STE_PID}/fdinfo/* 2>/dev/null || echo "No direct DRM GPU fds opened (pure CPU raster confirmed)"
+   ```
+4. **While actively scrolling an image-heavy note and when minimized, re-check `intel_gpu_top` (and/or `radeontop` on AMD):**
+   ```bash
+   sudo intel_gpu_top -s 1000 -o - | head -n 20
+   ```
+
+| Scenario (KDE Plasma / Wayland) | GPU Engine Busy (%) | DRM / VRAM / GTT Delta | Process `VmRSS` / `Private_Dirty` | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| Desktop baseline (before launch) | _Pending_ | _Pending_ | — | |
+| App open & idle | _Pending_ | _Pending_ | _Pending_ | |
+| Active editing & image scrolling | _Pending_ | _Pending_ | _Pending_ | |
+| Minimized (`NFR-17`) | _Pending_ | _Pending_ | _Pending_ | |

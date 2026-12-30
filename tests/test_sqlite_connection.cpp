@@ -274,6 +274,7 @@ void SqliteConnectionTest::integrityChecksCheckpointAndReleaseMemory() {
     auto unusedKey = makePassphrase("unused");
     QVERIFY(!conn.rekey(unusedKey).ok());
     conn.releaseMemory();
+    QCOMPARE(conn.cacheUsedBytes(), std::int64_t{0});
     conn.close();
 
     // Behavior on open connection
@@ -281,7 +282,14 @@ void SqliteConnectionTest::integrityChecksCheckpointAndReleaseMemory() {
     auto openRes = conn.open(dbPath, key);
     QVERIFY2(openRes.ok(), qPrintable(openRes.error));
     QVERIFY(execSql(conn.raw(), "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);"));
-    QVERIFY(execSql(conn.raw(), "INSERT INTO items (name) VALUES ('one'), ('two');"));
+    QVERIFY(execSql(conn.raw(), "BEGIN TRANSACTION;"));
+    for (int i = 0; i < 64; ++i) {
+        const QByteArray sql =
+            QByteArray("INSERT INTO items (name) VALUES ('") + QByteArray(1500, 'x') + "');";
+        QVERIFY(execSql(conn.raw(), sql.constData()));
+    }
+    QVERIFY(execSql(conn.raw(), "COMMIT;"));
+    QCOMPARE(querySingleInt(conn.raw(), "SELECT count(*) FROM items;"), 64);
 
     auto quickRes = conn.runQuickCheck();
     QVERIFY2(quickRes.ok(), qPrintable(quickRes.error));
@@ -295,12 +303,22 @@ void SqliteConnectionTest::integrityChecksCheckpointAndReleaseMemory() {
     QVERIFY2(cpRes.ok(), qPrintable(cpRes.error));
     QVERIFY(*cpRes.value);
 
+    const std::int64_t cacheBeforeRelease = conn.cacheUsedBytes();
+    QVERIFY2(cacheBeforeRelease > 0, "Expected non-zero SQLite pager cache usage before release");
+
     conn.releaseMemory();
     QVERIFY(conn.isOpen());
+    const std::int64_t cacheAfterRelease = conn.cacheUsedBytes();
+    QVERIFY2(cacheAfterRelease < cacheBeforeRelease,
+             qPrintable(QStringLiteral("Expected pager cache to shrink after releaseMemory(): "
+                                       "before=%1 after=%2")
+                            .arg(cacheBeforeRelease)
+                            .arg(cacheAfterRelease)));
 
     conn.close();
     QVERIFY(!conn.isOpen());
     QCOMPARE(conn.raw(), nullptr);
+    QCOMPARE(conn.cacheUsedBytes(), std::int64_t{0});
     conn.close();
 }
 

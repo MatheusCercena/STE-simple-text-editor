@@ -411,6 +411,20 @@ set_tests_properties(test_qa_soak PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
 
+add_executable(bench_performance
+        bench_performance.cpp
+)
+
+target_link_libraries(bench_performance PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME bench_performance_smoke COMMAND bench_performance)
+set_tests_properties(bench_performance_smoke PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;STE_BENCH_QUICK=1"
+)
+
 if(STE_ENABLE_PCH)
     set(STE_CORE_TEST_TARGETS
             test_secure_buffer
@@ -443,6 +457,7 @@ if(STE_ENABLE_PCH)
             test_vault_lifecycle
             test_settings_dialog
             test_qa_soak
+            bench_performance
     )
 
     target_precompile_headers(test_secure_buffer PRIVATE

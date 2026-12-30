@@ -287,6 +287,18 @@ void SqliteConnection::releaseMemory() noexcept {
     }
 }
 
+std::int64_t SqliteConnection::cacheUsedBytes() const noexcept {
+    if (m_db == nullptr) {
+        return 0;
+    }
+    int current = 0;
+    int highwater = 0;
+    if (sqlite3_db_status(m_db, SQLITE_DBSTATUS_CACHE_USED, &current, &highwater, 0) != SQLITE_OK) {
+        return 0;
+    }
+    return static_cast<std::int64_t>(current);
+}
+
 sqlite3* SqliteConnection::raw() const noexcept {
     return m_db;
 }

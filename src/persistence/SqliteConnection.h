@@ -4,6 +4,8 @@
 
 #include <QString>
 
+#include <cstdint>
+
 struct sqlite3;
 
 namespace ste {
@@ -29,7 +31,8 @@ public:
     Result<bool> runQuickCheck();
     Result<bool> runIntegrityCheck();
     Result<bool> checkpointTruncate();
-    void releaseMemory() noexcept; // sqlite3_db_release_memory
+    void releaseMemory() noexcept;                // sqlite3_db_release_memory
+    std::int64_t cacheUsedBytes() const noexcept; // SQLITE_DBSTATUS_CACHE_USED
     sqlite3* raw() const noexcept;
 
 private:
