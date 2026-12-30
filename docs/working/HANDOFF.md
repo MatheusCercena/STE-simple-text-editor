@@ -3,7 +3,7 @@
 * **Date:** 2026-12-29
 * **Status:** READY
 * **Current milestone:** M3 — WebP Image Pipeline & Lazy Loading (`v0.3.0-alpha.1`)
-* **Last green commit:** `0674e01` (`perf(ui): return freed image buffers to OS via glibc mmap threshold and trim`)
+* **Last green commit:** `193b94e` (`fix(app): prevent multi-node pending image races and lazy-load stalls`)
 * **Last completed task:** `M3.3` — Viewport-based lazy loading (`QScrollBar::valueChanged`), exact-dimension placeholders in `loadResource()`, `QCache<ImageId, QImage>` (40 MB default), and async WebP fetch/decode wiring
 
 ## Build and Test Status
@@ -12,7 +12,7 @@
 * **Tests (`ctest`):** Passing (`22/22` in `debug`, 7.60 s)
 
 ## Current Open Items / Blockers
-* **File-size watchlist:** `HtmlSanitizer.cpp` (699, stable), `DatabaseRepository_Nodes.cpp` (546), `NoteEditor_Formatting.cpp` (536, stable), `SidebarWidget.cpp` (533), `DatabaseWorker.cpp` (497), `NoteEditor.cpp` (494; new `M3.4a` logic goes in `NoteEditor_Images.cpp`), `SessionController.cpp` (492).
+* **File-size watchlist:** `HtmlSanitizer.cpp` (699, stable), `SessionController.cpp` (641), `DatabaseRepository_Nodes.cpp` (546), `NoteEditor_Formatting.cpp` (536, stable), `SidebarWidget.cpp` (533), `NoteEditor.cpp` (530; new `M3.4a` logic goes in `NoteEditor_Images.cpp`), `NoteDocument.cpp` (525), `DatabaseWorker.cpp` (501).
 * **TODO (M5 packaging):** Add Arch `PKGBUILD` system font deps and copy Noto `.ttf` + `OFL.txt` into `<dist>/fonts/` for the portable build.
 * None blocking `M3.4a`.
 
