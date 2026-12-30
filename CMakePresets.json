@@ -29,10 +29,22 @@
     },
     {
       "name": "debug-asan",
-      "displayName": "Debug (ASan + UBSan)",
+      "displayName": "Debug (ASan + UBSan, O1)",
       "inherits": "debug",
       "cacheVariables": {
         "STE_ENABLE_SANITIZERS": "ON"
+      }
+    },
+    {
+      "name": "profile",
+      "displayName": "Profile (RelWithDebInfo, O2 + DWARF, no sanitizers)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "STE_BUILD_TESTS": "ON",
+        "STE_ENABLE_SANITIZERS": "OFF",
+        "STE_ENABLE_LTO": "OFF",
+        "STE_PORTABLE_BUILD": "OFF"
       }
     },
     {
@@ -67,6 +79,10 @@
       "configurePreset": "debug-asan"
     },
     {
+      "name": "profile",
+      "configurePreset": "profile"
+    },
+    {
       "name": "release",
       "configurePreset": "release"
     },
@@ -86,6 +102,13 @@
     {
       "name": "debug-asan",
       "configurePreset": "debug-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "profile",
+      "configurePreset": "profile",
       "output": {
         "outputOnFailure": true
       }

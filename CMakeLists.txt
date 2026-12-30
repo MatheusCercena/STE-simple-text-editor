@@ -130,6 +130,7 @@ target_compile_options(ste_deps INTERFACE
         -Wconversion
         -Wsign-conversion
         $<$<CONFIG:Release>:-O3>
+        $<$<CONFIG:RelWithDebInfo>:-O2;-g;-fno-omit-frame-pointer>
 )
 
 if(STE_ENABLE_PCH AND STE_USE_CCACHE AND STE_CCACHE_PROGRAM AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -138,8 +139,10 @@ endif()
 
 if(STE_ENABLE_SANITIZERS)
     target_compile_options(ste_deps INTERFACE
-            -fsanitize=address,undefined
+            -O1
+            -g
             -fno-omit-frame-pointer
+            -fsanitize=address,undefined
     )
     target_link_options(ste_deps INTERFACE
             -fsanitize=address,undefined
