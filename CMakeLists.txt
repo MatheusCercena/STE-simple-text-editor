@@ -243,6 +243,8 @@ set(STE_PERSISTENCE_SOURCES
 )
 
 set(STE_UTIL_SOURCES
+        src/utils/MemoryTuning.h
+        src/utils/MemoryTuning.cpp
         src/utils/SecureBuffer.h
         src/utils/SecureBuffer.cpp
         src/utils/FontRegistry.h

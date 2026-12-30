@@ -3,6 +3,7 @@
 #include "persistence/DatabaseWorker.h"
 #include "persistence/SqliteConnection.h"
 #include "ui/MainWindow.h"
+#include "utils/MemoryTuning.h"
 #include "utils/SecureBuffer.h"
 
 #include <QApplication>
@@ -19,10 +20,6 @@
 #include <optional>
 #include <string_view>
 #include <vector>
-
-#if defined(__GLIBC__)
-#include <malloc.h>
-#endif
 
 namespace {
 
@@ -69,11 +66,7 @@ void seedDemoDatabase(const QString& dbPath) {
 } // namespace
 
 int main(int argc, char* argv[]) {
-#if defined(__GLIBC__)
-    // Pin glibc's mmap threshold at 128 KiB so large QImage/libwebp buffers are returned
-    // immediately to the OS on free() instead of staying in per-thread heap arenas (NFR-12).
-    mallopt(M_MMAP_THRESHOLD, 128 * 1024);
-#endif
+    ste::configureProcessAllocator();
 
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("simple-text-editor"));

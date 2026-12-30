@@ -197,3 +197,46 @@ grep -E "VmRSS|VmHWM" /proc/${STE_PID}/status
 grep -E "Private_Dirty|Rss:" /proc/${STE_PID}/smaps_rollup
 grep -H "drm-" /proc/${STE_PID}/fdinfo/* 2>/dev/null || echo "No direct DRM GPU fds opened (pure CPU raster confirmed)"
 ```
+
+---
+
+## 7. Post-M5.4a Delta (`MemoryTuning` + Quiescent `trimProcessHeap()`)
+
+> **Change Summary (`M5.4a`):** Extracted all `#if defined(__GLIBC__)` `mallopt`/`malloc_trim` calls into `ste::configureProcessAllocator()` (`M_ARENA_MAX=2`, `M_MMAP_THRESHOLD=256 KiB`, skipped under ASan or `STE_SOAK_UNBOUNDED_ARENAS`) and `ste::trimProcessHeap()` (`malloc_trim(0)`). Wired `configureProcessAllocator()` into both `src/main.cpp` and `tests/test_qa_soak.cpp` (eliminating test/prod divergence) and wired quiescent `trimProcessHeap()` strictly into `DatabaseWorker::releaseMemory()`, `DatabaseWorker::closeDatabase()`, and `SpellChecker::unloadDictionary()`.
+
+### 7.1 QA Soak Before vs. After (`test_qa_soak`, `profile` Preset, `seed=42`, `iterations=60`)
+
+| Metric | M5.3 Unoptimized Prod (`STE_SOAK_UNBOUNDED_ARENAS=1`) | M5.3 2-Arena Baseline | **Post-M5.4a Prod (`configureProcessAllocator()` + quiescent `trimProcessHeap()`)** | Delta vs. M5.3 Unoptimized Prod | Delta vs. M5.3 2-Arena |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `WARMUP_BASELINE #0` `Private_Dirty` | `50,040 kB` (`48.9 MB`) | `17,972 kB` (`17.6 MB`) | **`17,624 kB` (`17.2 MB`)** | **`-32,416 kB` (`-64.8%`)** | `-348 kB` |
+| `CHECKPOINT #20` `Private_Dirty` | `53,408 kB` (`52.2 MB`) | `17,716 kB` (`17.3 MB`) | **`17,624 kB` (`17.2 MB`)** | `-35,784 kB` | `-92 kB` |
+| `MIDPOINT #30` `Private_Dirty` | `65,868 kB` (`64.3 MB`) | `17,992 kB` (`17.6 MB`) | **`17,648 kB` (`17.2 MB`)** | `-48,220 kB` | `-344 kB` |
+| `CHECKPOINT #40` `Private_Dirty` | `65,908 kB` (`64.4 MB`) | `17,984 kB` (`17.6 MB`) | **`17,668 kB` (`17.3 MB`)** | `-48,240 kB` | `-316 kB` |
+| `FINAL #60` `Private_Dirty` | `53,516 kB` (`52.3 MB`) | `17,844 kB` (`17.4 MB`) | **`17,676 kB` (`17.3 MB`)** | **`-35,840 kB` (`-67.0%`)** | `-168 kB` |
+| `FINAL #60` `VmRSS` | `95,164 kB` (`92.9 MB`) | `59,556 kB` (`58.2 MB`) | **`59,388 kB` (`58.0 MB`)** | **`-35,776 kB` (`-37.6%`)** | `-168 kB` |
+| Peak `VmHWM` | `125,744 kB` (`122.8 MB`) | `86,088 kB` (`84.1 MB`) | **`86,156 kB` (`84.1 MB`)** | **`-39,588 kB` (`-31.5%`)** | `+68 kB` (noise) |
+| Total drift (`#0 -> #60`, limit `3,072 kB`) | `+3,476 kB` (**FAIL**) | `-128 kB` (PASS) | **`+52 kB` `Private_Dirty` / `+56 kB` `VmRSS` (PASS)** | `-3,424 kB` | `+180 kB` (within `2%` of cap) |
+| Second-half drift (`#30 -> #60`, limit `1,536 kB`) | `-12,352 kB` | `-148 kB` (PASS) | **`+28 kB` `Private_Dirty` / `+24 kB` `VmRSS` (PASS)** | — | `+176 kB` (within `2%` of cap) |
+| Diagnostic post-final `trimProcessHeap()` retention | `164 kB` | `180 kB` | **`20 kB` (`17,676 -> 17,656 kB`)** | **`-144 kB` (`-87.8%`)** | **`-160 kB` (`-88.9%`)** |
+| `heaptrack` peak heap (`profile` preset) | — | `42.89 MB` | **`42.65 MB`** (`0` ASan/UBSan/LSan errors) | — | `-0.24 MB` |
+| Open FDs / Threads / QObjects (`MainWindow` / `Editor`) | `20` / `10` / `427` / `24` | `20` / `10` / `427` / `24` | **`20` / `10` / `427` / `24`** (`0` drift) | Identical | Identical |
+
+* **A/B opt-out check (`STE_SOAK_UNBOUNDED_ARENAS=1` post-`M5.4a`):** With `configureProcessAllocator()` bypassed while quiescent `trimProcessHeap()` remained active, `Private_Dirty` still climbed from `42,700 kB` (`#0`) to `57,476 kB` (`#60`, `+14,776 kB` drift, FAIL; `VmHWM = 125,604 kB`), even though post-final main-arena retention was only `8 kB`. This confirms both `M_ARENA_MAX=2` + `M_MMAP_THRESHOLD=256 KiB` and quiescent `trimProcessHeap()` are required together.
+
+### 7.2 SQLite Pager `releaseMemory()` OS Return (`NFR-17`) & Benchmark Regression Check (`profile` Preset)
+
+| Metric | M5.3 Baseline | Post-M5.4a | Notes |
+| :--- | :--- | :--- | :--- |
+| `SqliteConnection::releaseMemory()` (`bench_performance`, `10,050` nodes) | `2,102,680 -> 5,016 B` (`-99.8%`, `0.045 ms`); `Private_Dirty` `10,320 -> 10,320 kB` (`0 kB` OS return) | `2,102,680 -> 5,016 B` (`-99.8%`, `0.074 ms`); raw connection test isolates SQLite pager without worker trim | No regression in SQLite pager release |
+| **`DatabaseWorker::releaseMemory()` + `closeDatabase()` (`test_memory_tuning`, `40 x 32 KB` nodes)** | `0 kB` OS return on `releaseMemory()` (no `trimProcessHeap()`) | **`Private_Dirty`: `6,288 -> 3,940 kB` (`-2,348 kB`, `-37.3%`) on `releaseMemory()`, then `-> 3,780 kB` (`-160 kB`) on `closeDatabase()`; `VmRSS`: `35,556 -> 33,208 -> 33,048 kB` (`-2,508 kB` total)** | Freed SQLite pager pages are now immediately returned to the OS on minimize (`NFR-17`) and vault close / lock session |
+| `vault_sqlcipher_kdf_open` (median, `10,050` nodes) | `86.08 ms` | `88.10 ms` | Within run-to-run variance |
+| `repo_loadAllActiveNodes` / `NodeTreeModel::reset` (median) | `2.28 ms` / `0.53 ms` | `2.10 ms` / `0.53 ms` | No regression |
+| FTS5 rare / common / accented `café` / `ação` (median) | `0.04` / `22.92` / `4.65` / `4.71 ms` | `0.04` / `22.55` / `4.93` / `4.89 ms` | No regression |
+| Cold startup `MainWindow` wall / `main()` (median, offscreen) | `86.37 ms` / `63.26 ms` | `85.10 ms` / `63.04 ms` | No regression |
+
+### Verification Commands (`M5.4a`)
+```bash
+./scripts/profile_memory.sh test_qa_soak
+./scripts/profile_perf.sh --skip-perf --skip-strace
+QT_QPA_PLATFORM=offscreen ./build/profile/tests/test_memory_tuning
+```

@@ -1,5 +1,7 @@
 #include "services/SpellChecker.h"
 
+#include "utils/MemoryTuning.h"
+
 #include <QColor>
 #include <QCoreApplication>
 #include <QDir>
@@ -20,21 +22,11 @@
 #include <utility>
 #include <vector>
 
-#if defined(__GLIBC__)
-#include <malloc.h>
-#endif
-
 namespace ste {
 
 namespace {
 
 const QColor kMisspelledUnderlineColor(0xFF, 0x2A, 0x2A);
-
-void trimHeapMemory() noexcept {
-#if defined(__GLIBC__)
-    (void)malloc_trim(0);
-#endif
-}
 
 bool isReadableRegularFile(const QString& path) {
     if (path.isEmpty()) {
@@ -130,8 +122,6 @@ bool SpellChecker::loadHunspellHandle(const QString& affPath, const QString& dic
         m_hunspell->add(encodeWord(word));
     }
 
-    // Reclaim temporary parsing buffers retained by glibc arenas after loading large dictionaries.
-    trimHeapMemory();
     return true;
 }
 
@@ -258,7 +248,7 @@ void SpellChecker::unloadDictionary(bool clearWordCache) {
         m_wordCache.squeeze();
         m_pendingBlocks.clear();
     }
-    trimHeapMemory();
+    trimProcessHeap();
 }
 
 bool SpellChecker::isDictionaryLoaded() const noexcept {
@@ -368,8 +358,6 @@ void SpellChecker::startAsyncReload() const {
         if (handle) {
             result.isUtf8 = isUtf8EncodingName(handle->get_dic_encoding());
             result.hunspellHolder = std::make_shared<std::unique_ptr<Hunspell>>(std::move(handle));
-            // Reclaim temporary parsing buffers on the worker thread immediately.
-            trimHeapMemory();
         }
         return result;
     }));
@@ -392,7 +380,6 @@ void SpellChecker::consumeAsyncLoadResult() const {
 
     if (!m_enabled || loaded.generation != m_loadGeneration || !handle) {
         handle.reset();
-        trimHeapMemory();
         return;
     }
 
@@ -477,9 +464,6 @@ QStringList SpellChecker::suggestions(const QString& word) const {
         }
     }
 
-    // Hunspell::suggest() runs n-gram search over the full dictionary, allocating ~8-10 MB of
-    // temporary buffers that glibc retains in arenas unless trimmed immediately.
-    trimHeapMemory();
     return result;
 }
 

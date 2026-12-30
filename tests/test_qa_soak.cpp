@@ -9,6 +9,7 @@
 #include "ui/NoteDocument.h"
 #include "ui/NoteEditor.h"
 #include "ui/PasswordDialog.h"
+#include "utils/MemoryTuning.h"
 #include "utils/SecureBuffer.h"
 #include "utils/Types.h"
 
@@ -50,23 +51,9 @@
 #include <unordered_set>
 #include <vector>
 
-#if defined(__GLIBC__)
-#include <malloc.h>
-#endif
-
 namespace {
 
-#if defined(__SANITIZE_ADDRESS__)
-constexpr bool kRunningUnderAsan = true;
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-constexpr bool kRunningUnderAsan = true;
-#else
-constexpr bool kRunningUnderAsan = false;
-#endif
-#else
-constexpr bool kRunningUnderAsan = false;
-#endif
+constexpr bool kRunningUnderAsan = ste::isAddressSanitizerBuild();
 
 constexpr std::uint32_t kDefaultSeed = 42U;
 constexpr int kDefaultIterations = 60;
@@ -1376,11 +1363,10 @@ private slots:
 
             const MemorySnapshot& finalSnap = checkpoints.back();
 
-            // Diagnostic-only single malloc_trim(0) AFTER the final raw checkpoint to quantify
+            // Diagnostic-only single trimProcessHeap() AFTER the final raw checkpoint to quantify
             // glibc allocator arena retention without causing any observer effect during the soak.
-#if defined(__GLIBC__)
             if constexpr (!kRunningUnderAsan) {
-                ::malloc_trim(0);
+                ste::trimProcessHeap();
                 const std::int64_t trimmedDirtyKb =
                     parseProcIntField(QStringLiteral("/proc/self/smaps_rollup"), "Private_Dirty:");
                 const std::int64_t trimmedRssKb =
@@ -1400,7 +1386,6 @@ private slots:
                            .arg(finalSnap.vmRssKb)
                            .arg(trimmedRssKb);
             }
-#endif
 
             // Check 1: Zero worker / DB / image / save errors across the entire soak.
             QCOMPARE(fx.operationFailures, 0);
@@ -1566,15 +1551,7 @@ private slots:
 };
 
 int main(int argc, char* argv[]) {
-#if defined(__GLIBC__)
-    if (!kRunningUnderAsan && !qEnvironmentVariableIsSet("STE_SOAK_UNBOUNDED_ARENAS")) {
-        ::mallopt(M_ARENA_MAX, 2);
-        // Disable glibc's dynamic mmap-threshold ramp so large transient buffers (e.g., 8.3 MB
-        // 1920x1080 QImages) return via munmap on free instead of creating +/-8 MB sawtooth noise
-        // across raw checkpoints (live allocations still count 100% in Private_Dirty/VmRSS).
-        ::mallopt(M_MMAP_THRESHOLD, 256 * 1024);
-    }
-#endif
+    ste::configureProcessAllocator();
     QApplication app(argc, argv);
     TestQaSoak tc;
     QTEST_SET_MAIN_SOURCE_PATH

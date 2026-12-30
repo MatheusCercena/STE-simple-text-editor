@@ -9,6 +9,20 @@ target_link_libraries(test_smoke PRIVATE
 
 add_test(NAME test_smoke COMMAND test_smoke)
 
+add_executable(test_memory_tuning
+        test_memory_tuning.cpp
+)
+
+target_link_libraries(test_memory_tuning PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_memory_tuning COMMAND test_memory_tuning)
+set_tests_properties(test_memory_tuning PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
+
 add_executable(test_secure_buffer
         test_secure_buffer.cpp
 )
@@ -427,6 +441,7 @@ set_tests_properties(bench_performance_smoke PROPERTIES
 
 if(STE_ENABLE_PCH)
     set(STE_CORE_TEST_TARGETS
+            test_memory_tuning
             test_secure_buffer
             test_single_instance_lock
             test_sqlite_connection

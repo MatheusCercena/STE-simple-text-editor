@@ -3,6 +3,7 @@
 #include "app/WelcomeContent.h"
 #include "persistence/BackupService.h"
 #include "services/DatabaseExporter.h"
+#include "utils/MemoryTuning.h"
 #include "utils/SecureBuffer.h"
 
 #include <QDateTime>
@@ -180,15 +181,18 @@ void DatabaseWorker::closeDatabase(bool createBackup, int maxBackups, const QStr
         (void)m_connection.checkpointTruncate();
         m_connection.close();
         m_dbPath.clear();
+        trimProcessHeap();
     } catch (const std::exception& ex) {
         m_connection.close();
         m_dbPath.clear();
+        trimProcessHeap();
         if (createBackup && maxBackups > 0) {
             emit backupCompleted(false, QString{}, QString::fromUtf8(ex.what()));
         }
     } catch (...) {
         m_connection.close();
         m_dbPath.clear();
+        trimProcessHeap();
         if (createBackup && maxBackups > 0) {
             emit backupCompleted(false, QString{},
                                  QStringLiteral("Unknown error while closing database."));
@@ -793,6 +797,7 @@ void DatabaseWorker::releaseMemory() {
     try {
         if (m_connection.isOpen()) {
             m_connection.releaseMemory();
+            trimProcessHeap();
         }
     } catch (...) {
         // Ignore exceptions during best-effort memory release.
