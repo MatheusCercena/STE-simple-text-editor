@@ -102,7 +102,7 @@ NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
     darkPalette.setColor(QPalette::Base, QColor(Qt::black));
     darkPalette.setColor(QPalette::WindowText, QColor(Qt::white));
     darkPalette.setColor(QPalette::Text, QColor(Qt::white));
-    darkPalette.setColor(QPalette::Highlight, QColor(0x22, 0x22, 0x22));
+    darkPalette.setColor(QPalette::Highlight, QColor(0x48, 0x48, 0x48));
     darkPalette.setColor(QPalette::HighlightedText, QColor(Qt::white));
     setPalette(darkPalette);
     setAutoFillBackground(true);
@@ -116,7 +116,7 @@ NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
                                  "  background-color: #000000;"
                                  "  color: #FFFFFF;"
                                  "  border: none;"
-                                 "  selection-background-color: #222222;"
+                                 "  selection-background-color: #484848;"
                                  "  selection-color: #FFFFFF;"
                                  "}"));
 

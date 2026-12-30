@@ -74,7 +74,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     darkPalette.setColor(QPalette::AlternateBase, QColor(0x0D, 0x0D, 0x0D));
     darkPalette.setColor(QPalette::WindowText, QColor(Qt::white));
     darkPalette.setColor(QPalette::Text, QColor(Qt::white));
-    darkPalette.setColor(QPalette::Highlight, QColor(0x22, 0x22, 0x22));
+    darkPalette.setColor(QPalette::Highlight, QColor(0x48, 0x48, 0x48));
     darkPalette.setColor(QPalette::HighlightedText, QColor(Qt::white));
     setPalette(darkPalette);
     setAutoFillBackground(true);
@@ -93,12 +93,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         "  outline: 0;"
         "}"
         "QTreeView#sidebarTreeView::item { padding: 3px 6px; }"
-        "QTreeView#sidebarTreeView::item:selected {"
-        "  background-color: #222222;"
+        "QTreeView#sidebarTreeView::item:hover {"
+        "  background-color: #242424;"
         "  color: #FFFFFF;"
         "}"
-        "QTreeView#sidebarTreeView::item:hover {"
-        "  background-color: #141414;"
+        "QTreeView#sidebarTreeView::item:selected {"
+        "  background-color: #484848;"
+        "  color: #FFFFFF;"
         "}"
         "QLabel#headingIndexHeader {"
         "  background-color: #000000;"
@@ -118,12 +119,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         "  border: none;"
         "  outline: 0;"
         "}"
-        "QListWidget#headingIndexList::item:selected {"
-        "  background-color: #222222;"
+        "QListWidget#headingIndexList::item:hover {"
+        "  background-color: #242424;"
         "  color: #FFFFFF;"
         "}"
-        "QListWidget#headingIndexList::item:hover {"
-        "  background-color: #141414;"
+        "QListWidget#headingIndexList::item:selected {"
+        "  background-color: #484848;"
+        "  color: #FFFFFF;"
         "}"
         "QToolButton#toolbarRevealButton {"
         "  background-color: #0D0D0D;"

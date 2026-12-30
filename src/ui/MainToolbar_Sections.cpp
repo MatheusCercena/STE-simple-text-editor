@@ -354,7 +354,7 @@ void MainToolbar::buildSearchSection() {
                                                    "  border: 1px solid #2A2A2A;"
                                                    "  border-radius: 3px;"
                                                    "  padding: 0 4px;"
-                                                   "  selection-background-color: #2A2A2A;"
+                                                   "  selection-background-color: #484848;"
                                                    "}"
                                                    "QLineEdit#searchLineEdit:focus {"
                                                    "  border-color: #555555;"

@@ -70,7 +70,8 @@ public:
             textColor = QColor(0xB0, 0xB0, 0xB0);
         }
 
-        if (opt.state.testFlag(QStyle::State_Selected)) {
+        if (opt.state.testFlag(QStyle::State_Selected) ||
+            opt.state.testFlag(QStyle::State_MouseOver)) {
             textColor = opt.palette.color(QPalette::HighlightedText);
         }
 
@@ -106,7 +107,7 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) 
     darkPalette.setColor(QPalette::AlternateBase, QColor(0x0D, 0x0D, 0x0D));
     darkPalette.setColor(QPalette::WindowText, QColor(Qt::white));
     darkPalette.setColor(QPalette::Text, QColor(Qt::white));
-    darkPalette.setColor(QPalette::Highlight, QColor(0x22, 0x22, 0x22));
+    darkPalette.setColor(QPalette::Highlight, QColor(0x48, 0x48, 0x48));
     darkPalette.setColor(QPalette::HighlightedText, QColor(Qt::white));
     setPalette(darkPalette);
     setAutoFillBackground(true);
@@ -122,6 +123,10 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) 
     m_treeView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_treeView->setUniformRowHeights(true);
     m_treeView->setAnimated(false);
+    m_treeView->setMouseTracking(true);
+    if (m_treeView->viewport() != nullptr) {
+        m_treeView->viewport()->setAttribute(Qt::WA_Hover, true);
+    }
     m_treeView->setPalette(darkPalette);
     m_treeView->setDragEnabled(true);
     m_treeView->setAcceptDrops(true);
@@ -159,6 +164,10 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) 
     m_headingListWidget->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_headingListWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_headingListWidget->setTextElideMode(Qt::ElideRight);
+    m_headingListWidget->setMouseTracking(true);
+    if (m_headingListWidget->viewport() != nullptr) {
+        m_headingListWidget->viewport()->setAttribute(Qt::WA_Hover, true);
+    }
     m_headingListWidget->setPalette(darkPalette);
     m_headingListWidget->setAutoFillBackground(true);
     m_headingListWidget->setItemDelegate(new HeadingItemDelegate(m_headingListWidget));
