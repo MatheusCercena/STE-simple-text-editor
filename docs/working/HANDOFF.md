@@ -3,13 +3,13 @@
 * **Date:** 2026-12-30
 * **Status:** READY
 * **Current milestone:** M4 — FTS5 Search, Spell Check, Backups & Export (`v0.4.0-alpha.1`, gated by `M4.6` review)
-* **Last green commit:** `589d8f3` (`feat(ui): polish vault onboarding, password retry, sidebar toggle, and save-as encryption`)
-* **Last completed task:** `M4.4b` + UX polish (PasswordDialog height & wrong-password retry, square overlay sidebar toggle, double-click expand/rename, optional encryption onboarding + welcome note, Save As with/without password, milestone review gate)
+* **Last green commit:** `9b7e366` (`fix(ui): allow Enter on empty paragraphs and dismiss color pickers on outside click`)
+* **Last completed task:** `M4.4b` + UX polish (`a50afb2`: PasswordDialog spacing, Ctrl+Wheel 5% zoom, white tree guides, `Node Headings` / Welcome titles; `9b7e366`: Enter on empty paragraphs with 125% spacing, popup color pickers closing on outside click)
 
 ## Build and Test Status
 * **Build (`debug`):** Passing cleanly (`ste_core`, `simple-text-editor`, 29 test targets; 0 errors, 0 warnings)
 * **Format (`clang-format`):** Passing cleanly on all changed `.h`/`.cpp` files
-* **Tests (`ctest`):** Passing (`29/29` in `debug`)
+* **Tests (`ctest`):** Passing (`29/29` in `debug`; `test_sidebar_tree` passed on isolated rerun in 1.50 s after transient load timeout)
 
 ## Current Open Items / Blockers
 * **TODO (M4.5 Settings):** Add *Settings -> Encrypt vault with password* for unencrypted vaults alongside Change Password.
