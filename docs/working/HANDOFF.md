@@ -2,20 +2,20 @@
 
 * **Date:** 2026-12-30
 * **Status:** READY
-* **Current milestone:** M4 — FTS5 Search, Spell Check, Backups & Export (`v0.4.0-alpha.1`, gated by `M4.6` review)
+* **Current milestone:** M5 — Performance, Memory Optimization & QA Stress Testing (`v0.5.0-beta.1`)
 * **Last green commit:** `8e031bc` (`feat(ui): implement settings dialog, rekey/encrypt vault, lock session, and spell language selector`)
-* **Last completed task:** `M4.5` — SettingsDialog (FR-03), Encrypt Vault / Change Password (`DatabaseWorker::rekeyDatabase`), Lock Session, Spell Check language selector, Storage controls
+* **Last completed task:** `M4.6` — Milestone M4 review signed off and tagged `v0.4.0-alpha.1` (30/30 `debug-asan` tests passed)
 
 ## Build and Test Status
-* **Build (`debug`):** Passing cleanly (`ste_core`, `simple-text-editor`, 30 test targets; 0 errors, 0 warnings)
-* **Format (`clang-format`):** Passing cleanly on all changed `.h`/`.cpp` files
-* **Tests (`ctest`):** Passing (`30/30` in `debug`, 30.52 s)
+* **ASan/UBSan (`debug-asan`):** Passing (`30/30` tests, 42.10 s, 0 errors, 0 sanitizer findings; use `-j 2` if parallel build OOMs on `test_sidebar_tree.cpp`)
+* **Debug (`debug`):** Passing (`30/30` tests at `8e031bc`, 0 errors, 0 warnings)
+* **Milestone tag:** `v0.4.0-alpha.1` created on closing commit
 
 ## Current Open Items / Blockers
-* **File-size audit note for `M4.6`:** `MainWindow_Session.cpp` (1196), `MainToolbar.cpp` (1039), `NoteEditor_Images.cpp` (874), `DatabaseWorker.cpp` (802) exceed 450–500 lines — review in `M4.6` before `M5`.
+* **User decision:** `M5.0-refactor` removed from `ROADMAP.md` (deferred; oversized files noted from `M4.6` audit remain acceptable for now).
 * **TODO (M6 packaging):** Add Arch `PKGBUILD` system font deps and copy Noto `.ttf` + `OFL.txt` into `<dist>/fonts/` for the portable build.
 * **TODO (Later review):** Review `src/app/WelcomeContent.cpp` and starter nodes; evaluate bundling an optional quick-guide `.db` save.
-* None blocking `M4.6`.
+* None blocking `M5.1`.
 
 ## Next Task
-* `M4.6`: Milestone M4 review (file-size audit, `debug-asan`, manual user validation, and explicit confirmation before tagging `v0.4.0-alpha.1`)
+* `M5.1`: Configure/verify `debug-asan` and `profile` presets plus `scripts/profile_memory.sh` (`heaptrack` + `heaptrack_print`)
