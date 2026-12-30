@@ -380,6 +380,7 @@ void SpellChecker::consumeAsyncLoadResult() const {
 
     if (!m_enabled || loaded.generation != m_loadGeneration || !handle) {
         handle.reset();
+        trimProcessHeap();
         return;
     }
 

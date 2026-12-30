@@ -202,11 +202,11 @@ grep -H "drm-" /proc/${STE_PID}/fdinfo/* 2>/dev/null || echo "No direct DRM GPU 
 
 ## 7. Post-M5.4a Delta (`MemoryTuning` + Quiescent `trimProcessHeap()`)
 
-> **Change Summary (`M5.4a`):** Extracted all `#if defined(__GLIBC__)` `mallopt`/`malloc_trim` calls into `ste::configureProcessAllocator()` (`M_ARENA_MAX=2`, `M_MMAP_THRESHOLD=256 KiB`, skipped under ASan or `STE_SOAK_UNBOUNDED_ARENAS`) and `ste::trimProcessHeap()` (`malloc_trim(0)`). Wired `configureProcessAllocator()` into both `src/main.cpp` and `tests/test_qa_soak.cpp` (eliminating test/prod divergence) and wired quiescent `trimProcessHeap()` strictly into `DatabaseWorker::releaseMemory()`, `DatabaseWorker::closeDatabase()`, and `SpellChecker::unloadDictionary()`.
+> **Change Summary (`M5.4a`):** Extracted all `#if defined(__GLIBC__)` `mallopt`/`malloc_trim` calls in `main.cpp`, `DatabaseWorker.cpp`, `SpellChecker.cpp`, and `test_qa_soak.cpp` into `ste::configureProcessAllocator()` (`M_ARENA_MAX=2`, `M_MMAP_THRESHOLD=256 KiB`, skipped under ASan or when `STE_DISABLE_ALLOCATOR_TUNING` is truthy: non-empty and not `"0"`) and `ste::trimProcessHeap()` (`malloc_trim(0)`). Wired `configureProcessAllocator()` into `src/main.cpp`, `tests/test_qa_soak.cpp`, and `tests/bench_performance.cpp`, and wired quiescent `trimProcessHeap()` strictly into `DatabaseWorker::releaseMemory()`, `DatabaseWorker::closeDatabase()`, `SpellChecker::unloadDictionary()`, and `SpellChecker::consumeAsyncLoadResult()` (stale discarded handle teardown).
 
 ### 7.1 QA Soak Before vs. After (`test_qa_soak`, `profile` Preset, `seed=42`, `iterations=60`)
 
-| Metric | M5.3 Unoptimized Prod (`STE_SOAK_UNBOUNDED_ARENAS=1`) | M5.3 2-Arena Baseline | **Post-M5.4a Prod (`configureProcessAllocator()` + quiescent `trimProcessHeap()`)** | Delta vs. M5.3 Unoptimized Prod | Delta vs. M5.3 2-Arena |
+| Metric | M5.3 Unoptimized Prod (`STE_DISABLE_ALLOCATOR_TUNING=1`) | M5.3 2-Arena Baseline | **Post-M5.4a Prod (`configureProcessAllocator()` + quiescent `trimProcessHeap()`)** | Delta vs. M5.3 Unoptimized Prod | Delta vs. M5.3 2-Arena |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `WARMUP_BASELINE #0` `Private_Dirty` | `50,040 kB` (`48.9 MB`) | `17,972 kB` (`17.6 MB`) | **`17,624 kB` (`17.2 MB`)** | **`-32,416 kB` (`-64.8%`)** | `-348 kB` |
 | `CHECKPOINT #20` `Private_Dirty` | `53,408 kB` (`52.2 MB`) | `17,716 kB` (`17.3 MB`) | **`17,624 kB` (`17.2 MB`)** | `-35,784 kB` | `-92 kB` |
@@ -221,18 +221,59 @@ grep -H "drm-" /proc/${STE_PID}/fdinfo/* 2>/dev/null || echo "No direct DRM GPU 
 | `heaptrack` peak heap (`profile` preset) | — | `42.89 MB` | **`42.65 MB`** (`0` ASan/UBSan/LSan errors) | — | `-0.24 MB` |
 | Open FDs / Threads / QObjects (`MainWindow` / `Editor`) | `20` / `10` / `427` / `24` | `20` / `10` / `427` / `24` | **`20` / `10` / `427` / `24`** (`0` drift) | Identical | Identical |
 
-* **A/B opt-out check (`STE_SOAK_UNBOUNDED_ARENAS=1` post-`M5.4a`):** With `configureProcessAllocator()` bypassed while quiescent `trimProcessHeap()` remained active, `Private_Dirty` still climbed from `42,700 kB` (`#0`) to `57,476 kB` (`#60`, `+14,776 kB` drift, FAIL; `VmHWM = 125,604 kB`), even though post-final main-arena retention was only `8 kB`. This confirms both `M_ARENA_MAX=2` + `M_MMAP_THRESHOLD=256 KiB` and quiescent `trimProcessHeap()` are required together.
+* **A/B opt-out check (`STE_DISABLE_ALLOCATOR_TUNING=1` post-`M5.4a`):** With `configureProcessAllocator()` disabled while quiescent `trimProcessHeap()` remained active, `Private_Dirty` still climbed from `42,700 kB` (`#0`) to `57,476 kB` (`#60`, `+14,776 kB` drift, FAIL; `VmHWM = 125,604 kB`), even though post-final main-arena retention was only `8 kB`. This confirms both `M_ARENA_MAX=2` + `M_MMAP_THRESHOLD=256 KiB` and quiescent `trimProcessHeap()` are required together.
 
-### 7.2 SQLite Pager `releaseMemory()` OS Return (`NFR-17`) & Benchmark Regression Check (`profile` Preset)
+### 7.2 Full A/B `bench_performance` & SQLite Pager OS Return (`profile` Preset)
 
-| Metric | M5.3 Baseline | Post-M5.4a | Notes |
-| :--- | :--- | :--- | :--- |
-| `SqliteConnection::releaseMemory()` (`bench_performance`, `10,050` nodes) | `2,102,680 -> 5,016 B` (`-99.8%`, `0.045 ms`); `Private_Dirty` `10,320 -> 10,320 kB` (`0 kB` OS return) | `2,102,680 -> 5,016 B` (`-99.8%`, `0.074 ms`); raw connection test isolates SQLite pager without worker trim | No regression in SQLite pager release |
-| **`DatabaseWorker::releaseMemory()` + `closeDatabase()` (`test_memory_tuning`, `40 x 32 KB` nodes)** | `0 kB` OS return on `releaseMemory()` (no `trimProcessHeap()`) | **`Private_Dirty`: `6,288 -> 3,940 kB` (`-2,348 kB`, `-37.3%`) on `releaseMemory()`, then `-> 3,780 kB` (`-160 kB`) on `closeDatabase()`; `VmRSS`: `35,556 -> 33,208 -> 33,048 kB` (`-2,508 kB` total)** | Freed SQLite pager pages are now immediately returned to the OS on minimize (`NFR-17`) and vault close / lock session |
-| `vault_sqlcipher_kdf_open` (median, `10,050` nodes) | `86.08 ms` | `88.10 ms` | Within run-to-run variance |
-| `repo_loadAllActiveNodes` / `NodeTreeModel::reset` (median) | `2.28 ms` / `0.53 ms` | `2.10 ms` / `0.53 ms` | No regression |
-| FTS5 rare / common / accented `café` / `ação` (median) | `0.04` / `22.92` / `4.65` / `4.71 ms` | `0.04` / `22.55` / `4.93` / `4.89 ms` | No regression |
-| Cold startup `MainWindow` wall / `main()` (median, offscreen) | `86.37 ms` / `63.26 ms` | `85.10 ms` / `63.04 ms` | No regression |
+Same-binary A/B comparison on `./build/profile/tests/bench_performance` (`STE_DISABLE_ALLOCATOR_TUNING=1` vs. production `M_ARENA_MAX=2` + `M_MMAP_THRESHOLD=256 KiB`):
+
+| Metric (median unless noted) | `STE_DISABLE_ALLOCATOR_TUNING=1` (Unbounded `glibc`) | **Post-M5.4a (`M_ARENA_MAX=2`, `256 KiB`)** | Latency Delta | `Private_Dirty` Delta |
+| :--- | ---: | ---: | ---: | ---: |
+| `vault_sqlcipher_kdf_open` (`10,050` nodes, warm) | `85.85 ms` | **`86.05 ms`** | `+0.20 ms` (`+0.2%`) | `-304 kB` (`5,272 -> 4,968 kB`) |
+| `repo_loadAllActiveNodes` (`10,050` nodes, warm) | `2.27 ms` | **`2.44 ms`** | `+0.17 ms` (`+7.5%`) | **`-2,456 kB`** (`8,484 -> 6,028 kB`) |
+| `model_NodeTreeModel_reset` (`10,050` nodes) | `0.53 ms` | **`0.56 ms`** | `+0.03 ms` (`+5.7%`) | `-1,324 kB` (`8,612 -> 7,288 kB`) |
+| `fts5_rare_quasarflux99` (`5` hits) | `0.04 ms` | **`0.04 ms`** | `0.00 ms` (`0.0%`) | `-1,208 kB` |
+| `fts5_common_encrypted` (`3,350` hits) | `22.92 ms` | **`23.09 ms`** | `+0.17 ms` (`+0.7%`) | `-996 kB` (`11,020 -> 10,024 kB`) |
+| `fts5_accented_cafe_with` / `cafe_plain` (`201` hits) | `4.69` / `4.69 ms` | **`4.69` / `4.70 ms`** | `0.0%` / `+0.2%` | `-996 kB` |
+| `fts5_accented_acao_with` / `acao_plain` (`201` hits) | `4.67` / `4.72 ms` | **`4.73` / `4.74 ms`** | `+1.3%` / `+0.4%` | `-996 kB` |
+| `img_enc_480x320_near_lossless` (`600 KiB` RGBA) | `3.58 ms` | **`4.42 ms`** | `+0.84 ms` (`+23.5%`) | `-1,716 kB` (`28,280 -> 26,564 kB`) |
+| `img_dec_480x320_near_lossless` (`600 KiB` RGBA) | `0.10 ms` | **`0.30 ms`** | `+0.20 ms` (`+200.0%`) | `-1,716 kB` (`28,280 -> 26,564 kB`) |
+| `img_enc_2560x1440_downscale_lossy` (`14.7 MB` RGBA) | `109.83 ms` | **`113.07 ms`** | `+3.24 ms` (`+2.9%`) | `-2,020 kB` (`31,796 -> 29,776 kB`) |
+| `img_dec_1280x720_lossy` (`3.52 MiB` RGBA) | `7.67 ms` | **`8.28 ms`** | `+0.61 ms` (`+8.0%`) | **`-5,492 kB`** (`35,268 -> 29,776 kB`) |
+| `img_enc_512x384_transparent_dark` (`768 KiB` RGBA) | `2.55 ms` | **`3.84 ms`** | `+1.29 ms` (`+50.6%`) | **`-4,028 kB`** (`30,932 -> 26,904 kB`) |
+| `img_dec_512x384_transparent_dark` (`768 KiB` RGBA) | `0.14 ms` | **`0.25 ms`** | `+0.11 ms` (`+78.6%`) | **`-4,028 kB`** (`30,932 -> 26,904 kB`) |
+| `startup_mainwindow_wall` (offscreen) | `79.59 ms` | **`78.66 ms`** | `-0.93 ms` (`-1.2%`) | `-4,084 kB` (`30,216 -> 26,132 kB`) |
+| `startup_mainwindow_main` (offscreen) | `59.36 ms` | **`58.93 ms`** | `-0.43 ms` (`-0.7%`) | `-4,084 kB` |
+| `SqliteConnection::releaseMemory()` (`10,050` nodes) | `0.052 ms` (`-99.8%` pager; `0 kB` OS return) | **`0.053 ms`** (`-99.8%` pager; raw connection) | `+0.001 ms` | `-996 kB` baseline |
+| **`DatabaseWorker::releaseMemory()` + `closeDatabase()`** (`test_memory_tuning`, `40 x 32 KB` nodes) | `0 kB` OS return (pre-M5.4a) | **`Private_Dirty`: `6,288 -> 3,940 kB` (`-2,348 kB`, `-37.3%`) on `releaseMemory()`, then `-> 3,780 kB` (`-160 kB`) on `closeDatabase()`** | — | **`-2,508 kB` returned to OS** (`VmRSS`: `35,556 -> 33,208 -> 33,048 kB`) |
+
+* **Explicit `M_MMAP_THRESHOLD = 256 KiB` trade-off rationale (accepted):** Buffers for `480x320` (`600 KiB`) and `512x384` (`768 KiB`) images cross the fixed `256 KiB` threshold, so tight-loop `ImagePipeline` benchmarks incur `mmap`/`munmap` + zero-page fault overhead (`+0.11 ms` to `+1.29 ms` absolute, `+23.5%` to `+200%` relative). Because all `ImagePipeline` encode/decode work runs asynchronously off the Main Thread in `QThreadPool` (keeping total decode latency at `0.25–0.30 ms`, <2% of a 16.6 ms frame), this sub-millisecond background cost is imperceptible in the UI while delivering `-1.7 MB` to `-5.5 MB` `Private_Dirty` savings in `bench_performance` and `-35.8 MB` in `test_qa_soak`.
+
+### 7.3 `SpellChecker` Retention Probe (`en_US-large` and `pt_BR`, `profile` Preset, `2 Arenas` + `256 KiB`)
+
+Measured against real installed Hunspell dictionaries (`/usr/share/hunspell/en_US-large.{aff,dic}` and `/usr/share/hunspell/pt_BR.{aff,dic}`, where `pt_BR` has a `999 kB` `.aff` + `4.64 MB` `.dic`):
+
+#### `en_US-large` (`suggestions("helo")`, `"wrold"`, `"xyzqwrty"`)
+| Stage | `Private_Dirty` (no extra trim) | After `trimProcessHeap()` | Retained |
+| :--- | ---: | ---: | ---: |
+| Baseline before load | `2,924 kB` | — | — |
+| Sync `loadDictionary()` (`loadHunspellHandle`) | `7,148 kB` | `7,144 kB` | `4 kB` |
+| 3x `suggestions()` | `7,212 kB` | `7,212 kB` | `0 kB` |
+| `unloadDictionary()` (calls `trimProcessHeap()`) | `3,044 kB` | `3,048 kB` | `0 kB` (`-4,168 kB` returned) |
+| `reloadDictionaryAsync()` (`startAsyncReload`) | `7,328 kB` | `7,316 kB` | `12 kB` |
+| Stale async discard (`consumeAsyncLoadResult`, before trim restore) | `3,308 kB` | `3,280 kB` | `28 kB` |
+
+#### `pt_BR` (`suggestions("ortgrafia")`, `"excecao"`, `"aplicatvo"`)
+| Stage | Before restoring `consumeAsyncLoadResult` trim (`no trim -> +trim`, retained) | **After restoring `trimProcessHeap()` in `consumeAsyncLoadResult()` (`no trim -> +trim`, retained)** |
+| :--- | :--- | :--- |
+| Baseline before load | `2,908 kB` | `2,804 kB` |
+| Sync `loadDictionary()` (`loadHunspellHandle`) | `26,972 -> 26,972 kB` (`0 kB`) | `26,880 -> 26,880 kB` (`0 kB`) |
+| 3x `suggestions()` | `26,972 -> 26,972 kB` (`0 kB`) | `26,944 -> 26,944 kB` (`0 kB`) |
+| `unloadDictionary()` (calls `trimProcessHeap()`) | `3,140 -> 3,140 kB` (`0 kB`; `-23,832 kB` returned) | `3,112 -> 3,112 kB` (`0 kB`; `-23,832 kB` returned) |
+| `reloadDictionaryAsync()` (`startAsyncReload`) | `27,228 -> 27,212 kB` (`16 kB`) | `27,200 -> 27,184 kB` (`16 kB`) |
+| **Stale async discard (`consumeAsyncLoadResult`)** | **`26,104 -> 3,492 kB` (`22,612 kB` / `22.1 MB` retained!)** | **`3,468 -> 3,464 kB` (`4 kB` retained; `-22,636 kB` returned immediately)** |
+
+* **Conclusion:** `loadHunspellHandle`, `startAsyncReload`, and `suggestions()` retain `0–16 kB` on both `en_US-large` and `pt_BR` and do not need heap trims. Conversely, discarding a stale in-flight `pt_BR` dictionary in `consumeAsyncLoadResult()` retained `22.1 MB` without a trim; restoring `ste::trimProcessHeap()` strictly in that quiescent teardown branch immediately returned `22.1 MB` to the OS.
 
 ### Verification Commands (`M5.4a`)
 ```bash

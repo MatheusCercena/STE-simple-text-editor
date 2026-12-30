@@ -68,16 +68,31 @@ class TestMemoryTuning : public QObject {
 
 private slots:
     void testConfigureAllocatorOptOutViaEnv() {
-        EnvVarGuard guard(ste::kUnboundedArenasEnvVar);
-        qputenv(ste::kUnboundedArenasEnvVar, "1");
+        EnvVarGuard guard(ste::kDisableAllocatorTuningEnvVar);
 
+        // Truthy values ("1") disable allocator tuning.
+        qputenv(ste::kDisableAllocatorTuningEnvVar, "1");
         QCOMPARE(ste::configureProcessAllocator(), false);
         QCOMPARE(ste::configureProcessAllocator(), false);
+
+        // Falsy values ("0" and empty string "") do NOT disable allocator tuning.
+        constexpr bool kExpectedWhenEnabled =
+#if defined(__GLIBC__)
+            !ste::isAddressSanitizerBuild();
+#else
+            false;
+#endif
+
+        qputenv(ste::kDisableAllocatorTuningEnvVar, "0");
+        QCOMPARE(ste::configureProcessAllocator(), kExpectedWhenEnabled);
+
+        qputenv(ste::kDisableAllocatorTuningEnvVar, "");
+        QCOMPARE(ste::configureProcessAllocator(), kExpectedWhenEnabled);
     }
 
     void testConfigureAllocatorDefaultAndIdempotent() {
-        EnvVarGuard guard(ste::kUnboundedArenasEnvVar);
-        qunsetenv(ste::kUnboundedArenasEnvVar);
+        EnvVarGuard guard(ste::kDisableAllocatorTuningEnvVar);
+        qunsetenv(ste::kDisableAllocatorTuningEnvVar);
 
         const bool first = ste::configureProcessAllocator();
         const bool second = ste::configureProcessAllocator();

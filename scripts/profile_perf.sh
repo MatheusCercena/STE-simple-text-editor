@@ -10,7 +10,7 @@ Runs the M5.3 hardware profiling and benchmarking suite on the 'profile' preset
   1. Builds 'bench_performance' and 'test_qa_soak' on the 'profile' preset.
   2. Runs native C++20/Qt6 microbenchmarks (10,000+ node vault, FTS5, ImagePipeline,
      cold startup, SQLite pager cacheUsedBytes before/after releaseMemory).
-  3. Runs 'test_qa_soak' under both STE_SOAK_UNBOUNDED_ARENAS=1 (current prod glibc)
+  3. Runs 'test_qa_soak' under both STE_DISABLE_ALLOCATOR_TUNING=1 (unbounded glibc)
      and default 2-arena mode.
   4. Captures Main Thread CPU hotspots with 'perf record -F 999 -g --call-graph fp'
      (falling back to '--call-graph dwarf' if frame-pointer stacks are truncated)
@@ -131,8 +131,8 @@ if [[ "${SKIP_SOAK}" -eq 0 ]]; then
     echo "========================================================================"
     echo "[3/5] Running test_qa_soak on profile preset (unbounded vs 2-arena)"
     echo "========================================================================"
-    echo "--- Mode A: STE_SOAK_UNBOUNDED_ARENAS=1 (current unoptimized prod glibc) ---"
-    QT_QPA_PLATFORM=offscreen STE_SOAK_UNBOUNDED_ARENAS=1 "${SOAK_BIN}" || true
+    echo "--- Mode A: STE_DISABLE_ALLOCATOR_TUNING=1 (unbounded glibc) ---"
+    QT_QPA_PLATFORM=offscreen STE_DISABLE_ALLOCATOR_TUNING=1 "${SOAK_BIN}" || true
     echo
     echo "--- Mode B: Default 2-arena mode (M_ARENA_MAX=2, M_MMAP_THRESHOLD=256k) ---"
     QT_QPA_PLATFORM=offscreen "${SOAK_BIN}"

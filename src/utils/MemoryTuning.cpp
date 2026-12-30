@@ -1,6 +1,7 @@
 #include "utils/MemoryTuning.h"
 
 #include <cstdlib>
+#include <string_view>
 
 #if defined(__GLIBC__)
 #include <malloc.h>
@@ -8,12 +9,24 @@
 
 namespace ste {
 
+namespace {
+
+bool isTruthyEnvVar(const char* name) noexcept {
+    const char* raw = std::getenv(name);
+    if (raw == nullptr || raw[0] == '\0') {
+        return false;
+    }
+    return std::string_view(raw) != "0";
+}
+
+} // namespace
+
 bool configureProcessAllocator() noexcept {
 #if defined(__GLIBC__)
     if constexpr (isAddressSanitizerBuild()) {
         return false;
     } else {
-        if (std::getenv(kUnboundedArenasEnvVar) != nullptr) {
+        if (isTruthyEnvVar(kDisableAllocatorTuningEnvVar)) {
             return false;
         }
         const int arenaOk = ::mallopt(M_ARENA_MAX, kAllocatorMaxArenas);

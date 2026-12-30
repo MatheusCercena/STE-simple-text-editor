@@ -9,8 +9,9 @@ inline constexpr int kAllocatorMaxArenas = 2;
 // allocations (QImage bitmaps, libwebp buffers) return to the OS via munmap() on free().
 inline constexpr int kAllocatorMmapThresholdBytes = 256 * 1024;
 
-// Environment variable that opts out of configureProcessAllocator() for A/B soak verification.
-inline constexpr const char* kUnboundedArenasEnvVar = "STE_SOAK_UNBOUNDED_ARENAS";
+// Environment variable that disables configureProcessAllocator() when set to a truthy value
+// (non-empty and not "0") for A/B allocator benchmarking.
+inline constexpr const char* kDisableAllocatorTuningEnvVar = "STE_DISABLE_ALLOCATOR_TUNING";
 
 // Returns true when built with AddressSanitizer enabled.
 constexpr bool isAddressSanitizerBuild() noexcept {
@@ -29,8 +30,8 @@ constexpr bool isAddressSanitizerBuild() noexcept {
 
 // Configures process-wide glibc malloc arena count and mmap threshold.
 // Must be called at startup before QApplication or worker threads are created.
-// No-op (returns false) on non-glibc platforms, under ASan, or when STE_SOAK_UNBOUNDED_ARENAS
-// is set in the environment.
+// No-op (returns false) on non-glibc platforms, under ASan, or when STE_DISABLE_ALLOCATOR_TUNING
+// is set to a truthy value (non-empty and not "0").
 bool configureProcessAllocator() noexcept;
 
 // Requests glibc to return free heap pages at the top of arenas back to the OS via

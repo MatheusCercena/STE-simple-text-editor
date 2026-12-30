@@ -8,6 +8,7 @@
 #include "ui/MainWindow.h"
 #include "ui/NoteEditor.h"
 #include "ui/PasswordDialog.h"
+#include "utils/MemoryTuning.h"
 #include "utils/SecureBuffer.h"
 #include "utils/Types.h"
 
@@ -1033,6 +1034,7 @@ int runFullBenchmarkSuite(bool quick, const QString& optionalVaultPath) {
 
 int main(int argc, char* argv[]) {
     const auto mainStart = SteadyClock::now();
+    ste::configureProcessAllocator();
 
     QString mode = QStringLiteral("all");
     QString vaultPath;
