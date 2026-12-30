@@ -30,13 +30,14 @@ namespace ste {
 
 namespace {
 
-constexpr int kFontComboWidth = 112;
-constexpr int kFontSizeComboWidth = 48;
-constexpr int kHeadingComboWidth = 68;
-constexpr int kZoomReadoutWidth = 42;
+constexpr int kFontComboWidth = 118;
+constexpr int kFontSizeComboWidth = 52;
+constexpr int kHeadingComboWidth = 72;
+constexpr int kZoomReadoutWidth = 48;
+constexpr int kZoomStepButtonWidth = 26;
 constexpr int kSearchInputWidth = 148;
-constexpr int kSearchScopeButtonWidth = 42;
-constexpr int kSearchNavButtonWidth = 22;
+constexpr int kSearchScopeButtonWidth = 46;
+constexpr int kSearchNavButtonWidth = 26;
 constexpr int kSearchIndexEditWidth = 34;
 constexpr int kSearchAutoRepeatDelayMs = 300;
 constexpr int kSearchAutoRepeatIntervalMs = 60;
@@ -48,35 +49,35 @@ constexpr std::array<int, 15> kFontSizePresets = {
 } // namespace
 
 void MainToolbar::buildBasicSection() {
-    m_cutButton =
-        makeIconButton(this, QStringLiteral("cutButton"), makeCutIcon(), QStringLiteral("Cut"));
+    m_cutButton = makeIconButton(m_contentHost, QStringLiteral("cutButton"), makeCutIcon(),
+                                 QStringLiteral("Cut"));
     connect(m_cutButton, &QToolButton::clicked, this, &MainToolbar::cutRequested);
-    addWidget(m_cutButton);
+    addLayoutItem(m_cutButton);
 
-    m_copyButton =
-        makeIconButton(this, QStringLiteral("copyButton"), makeCopyIcon(), QStringLiteral("Copy"));
+    m_copyButton = makeIconButton(m_contentHost, QStringLiteral("copyButton"), makeCopyIcon(),
+                                  QStringLiteral("Copy"));
     connect(m_copyButton, &QToolButton::clicked, this, &MainToolbar::copyRequested);
-    addWidget(m_copyButton);
+    addLayoutItem(m_copyButton);
 
-    m_pasteButton = makeIconButton(this, QStringLiteral("pasteButton"), makePasteIcon(),
+    m_pasteButton = makeIconButton(m_contentHost, QStringLiteral("pasteButton"), makePasteIcon(),
                                    QStringLiteral("Paste"));
     connect(m_pasteButton, &QToolButton::clicked, this, &MainToolbar::pasteRequested);
-    addWidget(m_pasteButton);
+    addLayoutItem(m_pasteButton);
 
-    m_undoButton = makeIconButton(this, QStringLiteral("undoButton"), makeUndoIcon(),
+    m_undoButton = makeIconButton(m_contentHost, QStringLiteral("undoButton"), makeUndoIcon(),
                                   QStringLiteral("Undo (Ctrl+Z)"));
     connect(m_undoButton, &QToolButton::clicked, this, &MainToolbar::undoRequested);
-    addWidget(m_undoButton);
+    addLayoutItem(m_undoButton);
 
-    m_redoButton = makeIconButton(this, QStringLiteral("redoButton"), makeRedoIcon(),
+    m_redoButton = makeIconButton(m_contentHost, QStringLiteral("redoButton"), makeRedoIcon(),
                                   QStringLiteral("Redo (Ctrl+Y)"));
     connect(m_redoButton, &QToolButton::clicked, this, &MainToolbar::redoRequested);
-    addWidget(m_redoButton);
+    addLayoutItem(m_redoButton);
 }
 
 void MainToolbar::buildTypographySection() {
     // Strictly the 3 curated Noto categories (ADR 0006, FR-14).
-    m_fontComboBox = new QComboBox(this);
+    m_fontComboBox = new QComboBox(m_contentHost);
     m_fontComboBox->setObjectName(QStringLiteral("fontComboBox"));
     m_fontComboBox->setToolTip(QStringLiteral("Font family"));
     m_fontComboBox->setAccessibleName(QStringLiteral("Font family"));
@@ -96,9 +97,9 @@ void MainToolbar::buildTypographySection() {
         const auto category = static_cast<FontCategory>(m_fontComboBox->itemData(index).toInt());
         emit fontCategorySelected(category);
     });
-    addWidget(m_fontComboBox);
+    addLayoutItem(m_fontComboBox);
 
-    m_fontSizeComboBox = new QComboBox(this);
+    m_fontSizeComboBox = new QComboBox(m_contentHost);
     m_fontSizeComboBox->setObjectName(QStringLiteral("fontSizeComboBox"));
     m_fontSizeComboBox->setToolTip(QStringLiteral("Font size"));
     m_fontSizeComboBox->setAccessibleName(QStringLiteral("Font size"));
@@ -118,9 +119,9 @@ void MainToolbar::buildTypographySection() {
         }
         emit fontPointSizeSelected(m_fontSizeComboBox->itemData(index).toInt());
     });
-    addWidget(m_fontSizeComboBox);
+    addLayoutItem(m_fontSizeComboBox);
 
-    m_headingComboBox = new QComboBox(this);
+    m_headingComboBox = new QComboBox(m_contentHost);
     m_headingComboBox->setObjectName(QStringLiteral("headingComboBox"));
     m_headingComboBox->setToolTip(QStringLiteral("Heading style"));
     m_headingComboBox->setAccessibleName(QStringLiteral("Heading style"));
@@ -137,95 +138,126 @@ void MainToolbar::buildTypographySection() {
         }
         emit headingLevelSelected(m_headingComboBox->itemData(index).toInt());
     });
-    addWidget(m_headingComboBox);
+    addLayoutItem(m_headingComboBox);
 }
 
 void MainToolbar::buildCharacterStyleSection() {
-    m_boldButton = makeTextButton(this, QStringLiteral("boldButton"), QStringLiteral("B"),
-                                  QStringLiteral("Bold"), true);
-    QFont boldFont = m_boldButton->font();
-    boldFont.setBold(true);
-    m_boldButton->setFont(boldFont);
+    m_boldButton = makeIconButton(m_contentHost, QStringLiteral("boldButton"), makeBoldIcon(),
+                                  QStringLiteral("Bold (Ctrl+B)"), true);
     connect(m_boldButton, &QToolButton::clicked, this, &MainToolbar::boldToggled);
-    addWidget(m_boldButton);
+    addLayoutItem(m_boldButton);
 
-    m_italicButton = makeTextButton(this, QStringLiteral("italicButton"), QStringLiteral("I"),
-                                    QStringLiteral("Italic"), true);
-    QFont italicFont = m_italicButton->font();
-    italicFont.setItalic(true);
-    m_italicButton->setFont(italicFont);
+    m_italicButton = makeIconButton(m_contentHost, QStringLiteral("italicButton"), makeItalicIcon(),
+                                    QStringLiteral("Italic (Ctrl+I)"), true);
     connect(m_italicButton, &QToolButton::clicked, this, &MainToolbar::italicToggled);
-    addWidget(m_italicButton);
+    addLayoutItem(m_italicButton);
 
-    m_underlineButton = makeTextButton(this, QStringLiteral("underlineButton"), QStringLiteral("U"),
-                                       QStringLiteral("Underline"), true);
-    QFont underlineFont = m_underlineButton->font();
-    underlineFont.setUnderline(true);
-    m_underlineButton->setFont(underlineFont);
+    m_underlineButton =
+        makeIconButton(m_contentHost, QStringLiteral("underlineButton"), makeUnderlineIcon(),
+                       QStringLiteral("Underline (Ctrl+U)"), true);
     connect(m_underlineButton, &QToolButton::clicked, this, &MainToolbar::underlineToggled);
-    addWidget(m_underlineButton);
+    addLayoutItem(m_underlineButton);
 
-    m_textColorButton = makeIconButton(this, QStringLiteral("textColorButton"),
-                                       makeTextColorIcon(Qt::white), QStringLiteral("Text color"));
-    connect(m_textColorButton, &QToolButton::clicked, this, &MainToolbar::textColorPickerRequested);
-    addWidget(m_textColorButton);
+    // Split text color control: main button applies last color directly, arrow opens picker.
+    m_textColorContainer = new QWidget(m_contentHost);
+    m_textColorContainer->setObjectName(QStringLiteral("textColorContainer"));
+    auto* textColorLayout = new QHBoxLayout(m_textColorContainer);
+    textColorLayout->setContentsMargins(0, 0, 0, 0);
+    textColorLayout->setSpacing(0);
 
-    m_highlightColorButton =
-        makeIconButton(this, QStringLiteral("highlightColorButton"),
-                       makeHighlightColorIcon(QColor()), QStringLiteral("Highlight color"));
+    m_textColorButton =
+        makeIconButton(m_textColorContainer, QStringLiteral("textColorButton"),
+                       makeTextColorIcon(m_lastTextColor), QStringLiteral("Apply text color"));
+    connect(m_textColorButton, &QToolButton::clicked, this,
+            [this]() { emit textColorApplied(m_lastTextColor); });
+    textColorLayout->addWidget(m_textColorButton);
+
+    m_textColorPickerButton =
+        makePickerArrowButton(m_textColorContainer, QStringLiteral("textColorPickerButton"),
+                              QStringLiteral("Choose text color"));
+    connect(m_textColorPickerButton, &QToolButton::clicked, this,
+            &MainToolbar::textColorPickerRequested);
+    textColorLayout->addWidget(m_textColorPickerButton);
+
+    m_textColorContainer->setFixedSize(
+        m_textColorButton->width() + m_textColorPickerButton->width(), kCompactButtonSize);
+    addLayoutItem(m_textColorContainer);
+
+    // Split highlight color control: main button applies last color directly, arrow opens picker.
+    m_highlightColorContainer = new QWidget(m_contentHost);
+    m_highlightColorContainer->setObjectName(QStringLiteral("highlightColorContainer"));
+    auto* highlightColorLayout = new QHBoxLayout(m_highlightColorContainer);
+    highlightColorLayout->setContentsMargins(0, 0, 0, 0);
+    highlightColorLayout->setSpacing(0);
+
+    m_highlightColorButton = makeIconButton(
+        m_highlightColorContainer, QStringLiteral("highlightColorButton"),
+        makeHighlightColorIcon(m_lastHighlightColor), QStringLiteral("Apply highlight color"));
     connect(m_highlightColorButton, &QToolButton::clicked, this,
+            [this]() { emit highlightColorApplied(m_lastHighlightColor); });
+    highlightColorLayout->addWidget(m_highlightColorButton);
+
+    m_highlightColorPickerButton = makePickerArrowButton(
+        m_highlightColorContainer, QStringLiteral("highlightColorPickerButton"),
+        QStringLiteral("Choose highlight color"));
+    connect(m_highlightColorPickerButton, &QToolButton::clicked, this,
             &MainToolbar::highlightColorPickerRequested);
-    addWidget(m_highlightColorButton);
+    highlightColorLayout->addWidget(m_highlightColorPickerButton);
+
+    m_highlightColorContainer->setFixedSize(m_highlightColorButton->width() +
+                                                m_highlightColorPickerButton->width(),
+                                            kCompactButtonSize);
+    addLayoutItem(m_highlightColorContainer);
 
     m_toggleCaseButton =
-        makeTextButton(this, QStringLiteral("toggleCaseButton"), QStringLiteral("Aa"),
-                       QStringLiteral("Toggle case"), false, 26);
+        makeTextButton(m_contentHost, QStringLiteral("toggleCaseButton"), QStringLiteral("Aa"),
+                       QStringLiteral("Toggle case"), false, 34);
     connect(m_toggleCaseButton, &QToolButton::clicked, this, &MainToolbar::toggleCaseRequested);
-    addWidget(m_toggleCaseButton);
+    addLayoutItem(m_toggleCaseButton);
 }
 
 void MainToolbar::buildParagraphSection() {
     m_alignLeftButton =
-        makeIconButton(this, QStringLiteral("alignLeftButton"), makeAlignIcon(Qt::AlignLeft),
-                       QStringLiteral("Align left"), true);
+        makeIconButton(m_contentHost, QStringLiteral("alignLeftButton"),
+                       makeAlignIcon(Qt::AlignLeft), QStringLiteral("Align left"), true);
     connect(m_alignLeftButton, &QToolButton::clicked, this,
             [this]() { emit alignmentSelected(Qt::AlignLeft); });
-    addWidget(m_alignLeftButton);
+    addLayoutItem(m_alignLeftButton);
 
     m_alignCenterButton =
-        makeIconButton(this, QStringLiteral("alignCenterButton"), makeAlignIcon(Qt::AlignHCenter),
-                       QStringLiteral("Align center"), true);
+        makeIconButton(m_contentHost, QStringLiteral("alignCenterButton"),
+                       makeAlignIcon(Qt::AlignHCenter), QStringLiteral("Align center"), true);
     connect(m_alignCenterButton, &QToolButton::clicked, this,
             [this]() { emit alignmentSelected(Qt::AlignHCenter); });
-    addWidget(m_alignCenterButton);
+    addLayoutItem(m_alignCenterButton);
 
     m_alignRightButton =
-        makeIconButton(this, QStringLiteral("alignRightButton"), makeAlignIcon(Qt::AlignRight),
-                       QStringLiteral("Align right"), true);
+        makeIconButton(m_contentHost, QStringLiteral("alignRightButton"),
+                       makeAlignIcon(Qt::AlignRight), QStringLiteral("Align right"), true);
     connect(m_alignRightButton, &QToolButton::clicked, this,
             [this]() { emit alignmentSelected(Qt::AlignRight); });
-    addWidget(m_alignRightButton);
+    addLayoutItem(m_alignRightButton);
 
     m_alignJustifyButton =
-        makeIconButton(this, QStringLiteral("alignJustifyButton"), makeAlignIcon(Qt::AlignJustify),
-                       QStringLiteral("Justify"), true);
+        makeIconButton(m_contentHost, QStringLiteral("alignJustifyButton"),
+                       makeAlignIcon(Qt::AlignJustify), QStringLiteral("Justify"), true);
     connect(m_alignJustifyButton, &QToolButton::clicked, this,
             [this]() { emit alignmentSelected(Qt::AlignJustify); });
-    addWidget(m_alignJustifyButton);
+    addLayoutItem(m_alignJustifyButton);
 
     m_decreaseIndentButton =
-        makeIconButton(this, QStringLiteral("decreaseIndentButton"), makeIndentIcon(false),
+        makeIconButton(m_contentHost, QStringLiteral("decreaseIndentButton"), makeIndentIcon(false),
                        QStringLiteral("Decrease indent"));
     connect(m_decreaseIndentButton, &QToolButton::clicked, this,
             &MainToolbar::decreaseIndentRequested);
-    addWidget(m_decreaseIndentButton);
+    addLayoutItem(m_decreaseIndentButton);
 
     m_increaseIndentButton =
-        makeIconButton(this, QStringLiteral("increaseIndentButton"), makeIndentIcon(true),
+        makeIconButton(m_contentHost, QStringLiteral("increaseIndentButton"), makeIndentIcon(true),
                        QStringLiteral("Increase indent"));
     connect(m_increaseIndentButton, &QToolButton::clicked, this,
             &MainToolbar::increaseIndentRequested);
-    addWidget(m_increaseIndentButton);
+    addLayoutItem(m_increaseIndentButton);
 }
 
 void MainToolbar::buildListSection() {
@@ -263,19 +295,20 @@ void MainToolbar::buildListSection() {
     connect(m_removeListAction, &QAction::triggered, this,
             [this]() { emit listStyleSelected(EditorListStyle::None); });
 
-    m_listButton = new QToolButton(this);
+    m_listButton = new QToolButton(m_contentHost);
     m_listButton->setObjectName(QStringLiteral("listButton"));
     m_listButton->setIcon(makeListIcon());
+    m_listButton->setIconSize(QSize(kIconLogicalSize, kIconLogicalSize));
     m_listButton->setToolTip(QStringLiteral("List style"));
     m_listButton->setAccessibleName(QStringLiteral("List style"));
     m_listButton->setCheckable(true);
     m_listButton->setAutoRaise(true);
     m_listButton->setPopupMode(QToolButton::MenuButtonPopup);
     m_listButton->setMenu(m_listMenu);
-    m_listButton->setFixedSize(42, kCompactButtonSize);
+    m_listButton->setFixedSize(48, kCompactButtonSize);
     connect(m_listButton, &QToolButton::clicked, this,
             [this]() { emit listToggleRequested(m_lastListStyle); });
-    addWidget(m_listButton);
+    addLayoutItem(m_listButton);
 }
 
 void MainToolbar::buildSpecialCharSection() {
@@ -297,31 +330,33 @@ void MainToolbar::buildSpecialCharSection() {
             });
 
     m_specialCharButton =
-        makeIconButton(this, QStringLiteral("specialCharButton"), makeSpecialCharIcon(),
+        makeIconButton(m_contentHost, QStringLiteral("specialCharButton"), makeSpecialCharIcon(),
                        QStringLiteral("Insert special character"));
     m_specialCharButton->setPopupMode(QToolButton::InstantPopup);
     m_specialCharButton->setMenu(m_specialCharMenu);
-    addWidget(m_specialCharButton);
+    addLayoutItem(m_specialCharButton);
 }
 
 void MainToolbar::buildZoomSection() {
-    m_zoomOutButton = makeTextButton(this, QStringLiteral("zoomOutButton"), QStringLiteral("-"),
-                                     QStringLiteral("Zoom out"), false, 22);
+    m_zoomOutButton = makeIconButton(m_contentHost, QStringLiteral("zoomOutButton"),
+                                     makeZoomOutIcon(), QStringLiteral("Zoom out (Ctrl+-)"));
+    m_zoomOutButton->setFixedSize(kZoomStepButtonWidth, kCompactButtonSize);
     connect(m_zoomOutButton, &QToolButton::clicked, this, &MainToolbar::zoomOutRequested);
-    addWidget(m_zoomOutButton);
+    addLayoutItem(m_zoomOutButton);
 
     m_zoomResetButton =
-        makeTextButton(this, QStringLiteral("zoomResetButton"), QStringLiteral("100%"),
+        makeTextButton(m_contentHost, QStringLiteral("zoomResetButton"), QStringLiteral("100%"),
                        QStringLiteral("Reset zoom (100%)"), false, kZoomReadoutWidth);
     connect(m_zoomResetButton, &QToolButton::clicked, this, &MainToolbar::zoomResetRequested);
-    addWidget(m_zoomResetButton);
+    addLayoutItem(m_zoomResetButton);
 
-    m_zoomInButton = makeTextButton(this, QStringLiteral("zoomInButton"), QStringLiteral("+"),
-                                    QStringLiteral("Zoom in"), false, 22);
+    m_zoomInButton = makeIconButton(m_contentHost, QStringLiteral("zoomInButton"), makeZoomInIcon(),
+                                    QStringLiteral("Zoom in (Ctrl++)"));
+    m_zoomInButton->setFixedSize(kZoomStepButtonWidth, kCompactButtonSize);
     connect(m_zoomInButton, &QToolButton::clicked, this, &MainToolbar::zoomInRequested);
-    addWidget(m_zoomInButton);
+    addLayoutItem(m_zoomInButton);
 
-    addSeparator();
+    addLayoutSeparator();
     buildSearchSection();
 }
 
@@ -339,7 +374,13 @@ void MainToolbar::buildSearchSection() {
         }
     });
 
-    m_searchLineEdit = new QLineEdit(this);
+    m_searchContainer = new QWidget(m_contentHost);
+    m_searchContainer->setObjectName(QStringLiteral("searchContainer"));
+    auto* searchLayout = new QHBoxLayout(m_searchContainer);
+    searchLayout->setContentsMargins(0, 0, 0, 0);
+    searchLayout->setSpacing(2);
+
+    m_searchLineEdit = new QLineEdit(m_searchContainer);
     m_searchLineEdit->setObjectName(QStringLiteral("searchLineEdit"));
     m_searchLineEdit->setPlaceholderText(QStringLiteral("Search..."));
     m_searchLineEdit->setToolTip(QStringLiteral("Search (Ctrl+F / F3)"));
@@ -396,15 +437,15 @@ void MainToolbar::buildSearchSection() {
         }
     });
 
-    auto* escapeShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), m_searchLineEdit, nullptr,
-                                         nullptr, Qt::WidgetShortcut);
+    auto* escapeShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), m_searchContainer, nullptr,
+                                         nullptr, Qt::WidgetWithChildrenShortcut);
     connect(escapeShortcut, &QShortcut::activated, this, &MainToolbar::clearSearch);
 
-    addWidget(m_searchLineEdit);
+    searchLayout->addWidget(m_searchLineEdit);
 
     m_searchScopeButton =
-        makeTextButton(this, QStringLiteral("searchScopeButton"), QStringLiteral("Node"), QString{},
-                       true, kSearchScopeButtonWidth);
+        makeTextButton(m_searchContainer, QStringLiteral("searchScopeButton"),
+                       QStringLiteral("Node"), QString{}, true, kSearchScopeButtonWidth);
     updateSearchScopeButtonVisuals();
     connect(m_searchScopeButton, &QToolButton::toggled, this, [this](bool checked) {
         const SearchScope nextScope = checked ? SearchScope::AllNodes : SearchScope::CurrentNode;
@@ -420,29 +461,29 @@ void MainToolbar::buildSearchSection() {
             emit searchQueryChanged(m_searchLineEdit->text(), m_searchScope);
         }
     });
-    addWidget(m_searchScopeButton);
+    searchLayout->addWidget(m_searchScopeButton);
 
     m_searchPrevButton = makeTextButton(
-        this, QStringLiteral("searchPrevButton"), QStringLiteral("\u25B2"),
+        m_searchContainer, QStringLiteral("searchPrevButton"), QStringLiteral("\u25B2"),
         QStringLiteral("Previous match (Shift+F3 / Up / Left)"), false, kSearchNavButtonWidth);
     m_searchPrevButton->setAutoRepeat(true);
     m_searchPrevButton->setAutoRepeatDelay(kSearchAutoRepeatDelayMs);
     m_searchPrevButton->setAutoRepeatInterval(kSearchAutoRepeatIntervalMs);
     m_searchPrevButton->installEventFilter(this);
     connect(m_searchPrevButton, &QToolButton::clicked, this, &MainToolbar::searchPreviousRequested);
-    m_searchPrevAction = addWidget(m_searchPrevButton);
+    searchLayout->addWidget(m_searchPrevButton);
 
     m_searchNextButton = makeTextButton(
-        this, QStringLiteral("searchNextButton"), QStringLiteral("\u25BC"),
+        m_searchContainer, QStringLiteral("searchNextButton"), QStringLiteral("\u25BC"),
         QStringLiteral("Next match (Enter / Down / Right)"), false, kSearchNavButtonWidth);
     m_searchNextButton->setAutoRepeat(true);
     m_searchNextButton->setAutoRepeatDelay(kSearchAutoRepeatDelayMs);
     m_searchNextButton->setAutoRepeatInterval(kSearchAutoRepeatIntervalMs);
     m_searchNextButton->installEventFilter(this);
     connect(m_searchNextButton, &QToolButton::clicked, this, &MainToolbar::searchNextRequested);
-    m_searchNextAction = addWidget(m_searchNextButton);
+    searchLayout->addWidget(m_searchNextButton);
 
-    m_searchCountContainer = new QWidget(this);
+    m_searchCountContainer = new QWidget(m_searchContainer);
     m_searchCountContainer->setObjectName(QStringLiteral("searchCountContainer"));
     auto* countLayout = new QHBoxLayout(m_searchCountContainer);
     countLayout->setContentsMargins(2, 0, 2, 0);
@@ -452,7 +493,7 @@ void MainToolbar::buildSearchSection() {
     m_searchIndexEdit->setObjectName(QStringLiteral("searchIndexEdit"));
     m_searchIndexEdit->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_searchIndexEdit->setFixedWidth(kSearchIndexEditWidth);
-    m_searchIndexEdit->setFixedHeight(kCompactButtonSize - 2);
+    m_searchIndexEdit->setFixedHeight(kCompactButtonSize - 4);
     m_searchIndexEdit->setToolTip(QStringLiteral("Current match index (click to jump)"));
     m_searchIndexEdit->setAccessibleName(QStringLiteral("Current match index"));
     m_searchIndexValidator = new QIntValidator(1, 1, m_searchIndexEdit);
@@ -488,9 +529,13 @@ void MainToolbar::buildSearchSection() {
                                                      "}"));
     countLayout->addWidget(m_searchTotalLabel);
 
-    m_searchCountAction = addWidget(m_searchCountContainer);
+    searchLayout->addWidget(m_searchCountContainer);
 
-    setSearchNavigationVisible(false);
+    m_searchPrevButton->hide();
+    m_searchNextButton->hide();
+    m_searchCountContainer->hide();
+    m_searchNavVisible = false;
+    addLayoutItem(m_searchContainer, false, true);
 }
 
 MainToolbar::~MainToolbar() {
@@ -517,9 +562,7 @@ QString MainToolbar::searchMatchStatusText() const {
 }
 
 bool MainToolbar::isSearchNavigationVisible() const noexcept {
-    return m_searchPrevAction != nullptr && m_searchPrevAction->isVisible() &&
-           m_searchNextAction != nullptr && m_searchNextAction->isVisible() &&
-           m_searchCountAction != nullptr && m_searchCountAction->isVisible();
+    return m_searchNavVisible;
 }
 
 void MainToolbar::setSearchScope(SearchScope scope) {
@@ -544,6 +587,8 @@ void MainToolbar::focusSearchInput() {
     if (m_searchLineEdit == nullptr) {
         return;
     }
+    m_searchForcedVisible = true;
+    relayoutItems();
     m_searchLineEdit->setFocus(Qt::ShortcutFocusReason);
     m_searchLineEdit->selectAll();
 }
@@ -552,6 +597,7 @@ void MainToolbar::clearSearch() {
     if (m_searchDebounceTimer != nullptr) {
         m_searchDebounceTimer->stop();
     }
+    m_searchForcedVisible = false;
     setSearchNavigationVisible(false);
     m_searchCurrentIndex = -1;
     m_searchTotalCount = 0;
@@ -566,6 +612,7 @@ void MainToolbar::clearSearch() {
         const QSignalBlocker blocker(m_searchLineEdit);
         m_searchLineEdit->clear();
     }
+    relayoutItems();
     emit searchCleared();
 }
 
@@ -645,15 +692,23 @@ void MainToolbar::updateSearchScopeButtonVisuals() {
 }
 
 void MainToolbar::setSearchNavigationVisible(bool visible) {
-    if (m_searchPrevAction != nullptr) {
-        m_searchPrevAction->setVisible(visible);
+    if (m_searchNavVisible == visible) {
+        return;
     }
-    if (m_searchNextAction != nullptr) {
-        m_searchNextAction->setVisible(visible);
+    m_searchNavVisible = visible;
+    if (m_searchPrevButton != nullptr) {
+        m_searchPrevButton->setVisible(visible);
     }
-    if (m_searchCountAction != nullptr) {
-        m_searchCountAction->setVisible(visible);
+    if (m_searchNextButton != nullptr) {
+        m_searchNextButton->setVisible(visible);
     }
+    if (m_searchCountContainer != nullptr) {
+        m_searchCountContainer->setVisible(visible);
+    }
+    if (m_searchContainer != nullptr && m_searchContainer->layout() != nullptr) {
+        m_searchContainer->layout()->activate();
+    }
+    relayoutItems();
 }
 
 bool MainToolbar::eventFilter(QObject* watched, QEvent* event) {

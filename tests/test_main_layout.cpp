@@ -5,9 +5,12 @@
 
 #include <QAction>
 #include <QColor>
+#include <QHoverEvent>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QPalette>
+#include <QPointF>
 #include <QSignalSpy>
 #include <QSplitter>
 #include <QStringList>
@@ -38,6 +41,8 @@ private slots:
     void usesThreeElementBlackLayoutWithoutMenuBar();
     void toolbarHamburgerMenuContainsAllGlobalActionsInOrder();
     void pinToggleHidesToolbarAndRevealButtonRestoresIt();
+    void toolbarScalesProportionallyOnSingleRowAndLocksMinWidth();
+    void sidebarToggleButtonHoverAndAutoHideBelow400();
     void layoutResizesCleanlyInNarrowWindow();
     void hamburgerTrashActionOpensTrashDialog();
 };
@@ -204,6 +209,152 @@ void TestMainLayout::pinToggleHidesToolbarAndRevealButtonRestoresIt() {
     QVERIFY(!revealButton->isVisible());
 }
 
+void TestMainLayout::toolbarScalesProportionallyOnSingleRowAndLocksMinWidth() {
+    ste::MainWindow window;
+    window.resize(1600, 720);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    ste::MainToolbar* toolbar = window.mainToolbar();
+    QVERIFY(toolbar != nullptr);
+
+    // Wide window: single row at full scale (36px height, 30px buttons, 24px icons).
+    QCOMPARE(toolbar->rowCount(), 1);
+    QCOMPARE(toolbar->currentScale(), 1.0);
+    QCOMPARE(toolbar->height(), ste::MainToolbar::kToolbarRowHeight);
+    QCOMPARE(ste::MainToolbar::kToolbarRowHeight, 36);
+    QCOMPARE(ste::MainToolbar::kIconLogicalSize, 24);
+    QCOMPARE(toolbar->hamburgerButton()->width(), ste::MainToolbar::kCompactButtonSize);
+
+    // Watch a visible button to ensure save-status updates and resizing never hide/re-show it.
+    struct HideDetector : QObject {
+        int hideCount = 0;
+        bool eventFilter(QObject*, QEvent* ev) override {
+            if (ev->type() == QEvent::Hide) {
+                ++hideCount;
+            }
+            return false;
+        }
+    } hideDetector;
+    toolbar->boldButton()->installEventFilter(&hideDetector);
+    auto* searchContainer = toolbar->findChild<QWidget*>(QStringLiteral("searchContainer"));
+    QVERIFY(searchContainer != nullptr);
+    searchContainer->installEventFilter(&hideDetector);
+
+    toolbar->setSaveStatus(ste::SessionController::SaveState::Dirty);
+    toolbar->setSaveStatus(ste::SessionController::SaveState::Saving);
+    toolbar->setSaveStatus(ste::SessionController::SaveState::Saved,
+                           QDateTime::currentDateTimeUtc());
+    QApplication::processEvents();
+    QCOMPARE(hideDetector.hideCount, 0);
+
+    // Narrower window (1024px): wraps to 2 rows at FULL 100% scale (no shrinking yet!).
+    window.resize(1024, 720);
+    QApplication::processEvents();
+    QCOMPARE(toolbar->rowCount(), 2);
+    QCOMPARE(toolbar->currentScale(), 1.0);
+    QCOMPARE(toolbar->height(), ste::MainToolbar::kToolbarRowHeight * 2);
+    QCOMPARE(toolbar->hamburgerButton()->width(), ste::MainToolbar::kCompactButtonSize);
+    QVERIFY(searchContainer->isVisible());
+    QVERIFY(searchContainer->y() >= ste::MainToolbar::kToolbarRowHeight);
+    QVERIFY(toolbar->pinButton()->isVisible());
+    QVERIFY(toolbar->pinButton()->geometry().right() <= toolbar->width());
+    QCOMPARE(hideDetector.hideCount, 0);
+
+    // Even narrower (600px): stays on 2 rows and NOW scales proportionally without hiding items.
+    window.resize(600, 720);
+    QApplication::processEvents();
+    QCOMPARE(toolbar->rowCount(), 2);
+    QVERIFY(toolbar->currentScale() < 1.0);
+    QVERIFY(toolbar->height() < ste::MainToolbar::kToolbarRowHeight * 2);
+    QVERIFY(toolbar->hamburgerButton()->width() < ste::MainToolbar::kCompactButtonSize);
+    QVERIFY(searchContainer->isVisible());
+    QVERIFY(toolbar->pinButton()->isVisible());
+    QCOMPARE(hideDetector.hideCount, 0);
+
+    // Window locks to 2-row toolbar minimum usable width (~half of 1-row width).
+    const int expectedMinW = toolbar->minimumUsableWidth();
+    QCOMPARE(window.minimumWidth(), expectedMinW);
+    QVERIFY(expectedMinW < 500);
+    window.resize(300, 480);
+    QApplication::processEvents();
+    QVERIFY(window.width() >= expectedMinW);
+    QCOMPARE(toolbar->rowCount(), 2);
+    QVERIFY(toolbar->hamburgerButton()->width() >= ste::MainToolbar::kMinCompactButtonSize);
+    QVERIFY(searchContainer->isVisible());
+    QVERIFY(toolbar->pinButton()->isVisible());
+    QCOMPARE(hideDetector.hideCount, 0);
+
+    toolbar->boldButton()->removeEventFilter(&hideDetector);
+    searchContainer->removeEventFilter(&hideDetector);
+}
+
+void TestMainLayout::sidebarToggleButtonHoverAndAutoHideBelow400() {
+    ste::MainWindow window;
+    window.resize(1280, 720);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    // Sidebar minimum width reduced by 20% from 180px to 144px.
+    QCOMPARE(window.sidebarSplitter()->minimumWidth(), 144);
+
+    QToolButton* toggleBtn = window.sidebarToggleButton();
+    QVERIFY(toggleBtn != nullptr);
+    QVERIFY(window.isSidebarVisible());
+    QVERIFY(!toggleBtn->isVisible());
+    QCOMPARE(toggleBtn->width(), 30);
+
+    auto* mainSplitter = qobject_cast<QSplitter*>(window.centralWidget());
+    QVERIFY(mainSplitter != nullptr);
+    const int edgeY = mainSplitter->y() + 40;
+
+    // Sidebar toggle button has 50% transparency styling.
+    QVERIFY(window.styleSheet().contains(QStringLiteral("rgba(13, 13, 13, 128)")));
+
+    // Hovering left edge (x <= 30) reveals the full-height toggle button immediately.
+    const QPointF edgeLocal(10.0, static_cast<qreal>(edgeY));
+    QMouseEvent moveIn(QEvent::MouseMove, edgeLocal, window.mapToGlobal(edgeLocal), Qt::NoButton,
+                       Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(&window, &moveIn);
+    QApplication::processEvents();
+    QVERIFY(toggleBtn->isVisible());
+    QCOMPARE(toggleBtn->x(), 0);
+    QCOMPARE(toggleBtn->width(), 30);
+    QCOMPARE(toggleBtn->height(), mainSplitter->height());
+    QCOMPARE(toggleBtn->toolTip(), QStringLiteral("Hide sidebar"));
+
+    // Clicking hides the sidebar and switches icon/tooltip to reveal mode.
+    toggleBtn->click();
+    QApplication::processEvents();
+    QVERIFY(!window.isSidebarVisible());
+    QVERIFY(!window.sidebarSplitter()->isVisible());
+    QCOMPARE(toggleBtn->toolTip(), QStringLiteral("Show sidebar"));
+
+    // Moving mouse away hides the toggle button immediately.
+    const QPointF awayLocal(200.0, static_cast<qreal>(edgeY));
+    QMouseEvent moveOut(QEvent::MouseMove, awayLocal, window.mapToGlobal(awayLocal), Qt::NoButton,
+                        Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(&window, &moveOut);
+    QApplication::processEvents();
+    QVERIFY(!toggleBtn->isVisible());
+
+    // Hovering left edge again reveals it and clicking restores the sidebar.
+    QApplication::sendEvent(&window, &moveIn);
+    QApplication::processEvents();
+    QVERIFY(toggleBtn->isVisible());
+    toggleBtn->click();
+    QApplication::processEvents();
+    QVERIFY(window.isSidebarVisible());
+    QVERIFY(window.sidebarSplitter()->isVisible());
+
+    // Auto-hide sidebar when forced below 400px window width.
+    window.setMinimumWidth(0);
+    window.resize(360, 480);
+    QApplication::processEvents();
+    QVERIFY(!window.isSidebarVisible());
+    QVERIFY(!window.sidebarSplitter()->isVisible());
+}
+
 void TestMainLayout::layoutResizesCleanlyInNarrowWindow() {
     ste::MainWindow window;
     window.show();
@@ -212,10 +363,11 @@ void TestMainLayout::layoutResizesCleanlyInNarrowWindow() {
     auto* mainSplitter = qobject_cast<QSplitter*>(window.centralWidget());
     QVERIFY(mainSplitter != nullptr);
 
-    // Resize to a narrow window (FR-06).
+    // Resize down to minimum usable width (clamped from 360).
     window.resize(360, 480);
     QApplication::processEvents();
 
+    QVERIFY(window.width() >= window.minimumWidth());
     QVERIFY(window.mainToolbar()->isVisible());
     QCOMPARE(window.mainToolbar()->width(), window.width());
     QVERIFY(mainSplitter->count() == 2);

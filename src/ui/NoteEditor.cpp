@@ -129,6 +129,37 @@ NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
                                    Qt::WidgetWithChildrenShortcut);
     connect(m_redoShortcut, &QShortcut::activated, this, &QTextEdit::redo);
 
+    // Character formatting shortcuts remain active even when the toolbar is hidden or wrapped.
+    m_boldShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_B), this, nullptr, nullptr,
+                                   Qt::WidgetWithChildrenShortcut);
+    connect(m_boldShortcut, &QShortcut::activated, this, &NoteEditor::toggleBold);
+
+    m_italicShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_I), this, nullptr, nullptr,
+                                     Qt::WidgetWithChildrenShortcut);
+    connect(m_italicShortcut, &QShortcut::activated, this, &NoteEditor::toggleItalic);
+
+    m_underlineShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_U), this, nullptr, nullptr,
+                                        Qt::WidgetWithChildrenShortcut);
+    connect(m_underlineShortcut, &QShortcut::activated, this, &NoteEditor::toggleUnderline);
+
+    // Zoom shortcuts (Ctrl++ / Ctrl+= / Ctrl+-) remain active even when the toolbar is hidden.
+    QList<QKeySequence> registeredZoomSeqs;
+    auto addZoomShortcut = [this, &registeredZoomSeqs](const QKeySequence& seq, auto slot) {
+        if (seq.isEmpty() || registeredZoomSeqs.contains(seq)) {
+            return;
+        }
+        registeredZoomSeqs.append(seq);
+        auto* shortcut = new QShortcut(seq, this, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, this, slot);
+        m_zoomShortcuts.push_back(shortcut);
+    };
+    addZoomShortcut(QKeySequence::ZoomIn, &NoteEditor::zoomInStep);
+    addZoomShortcut(QKeySequence(Qt::CTRL | Qt::Key_Plus), &NoteEditor::zoomInStep);
+    addZoomShortcut(QKeySequence(Qt::CTRL | Qt::Key_Equal), &NoteEditor::zoomInStep);
+    addZoomShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Equal), &NoteEditor::zoomInStep);
+    addZoomShortcut(QKeySequence::ZoomOut, &NoteEditor::zoomOutStep);
+    addZoomShortcut(QKeySequence(Qt::CTRL | Qt::Key_Minus), &NoteEditor::zoomOutStep);
+
     connect(this, &QTextEdit::cursorPositionChanged, this, [this]() {
         if (!m_suppressClearSelectionOnCursorChange && !m_resizingImage) {
             clearImageSelection();

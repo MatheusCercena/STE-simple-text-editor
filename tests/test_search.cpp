@@ -32,6 +32,7 @@ class TestSearch : public QObject {
 private slots:
     void toolbarDebounceScopeAndDynamicVisibility();
     void toolbarArrowKeysAndF3Shortcut();
+    void searchShortcutWorksInUltraNarrowWindow();
     void noteEditorHighlightsWrapAroundAndZeroMutation();
     void noteEditorCentersMatchInViewport();
     void mainWindowCurrentNodeSearchAndTitleMatch();
@@ -40,7 +41,7 @@ private slots:
 
 void TestSearch::toolbarDebounceScopeAndDynamicVisibility() {
     MainToolbar toolbar;
-    toolbar.resize(1400, 36);
+    toolbar.resize(1600, 36);
     toolbar.show();
     QCoreApplication::processEvents();
 
@@ -161,6 +162,35 @@ void TestSearch::toolbarArrowKeysAndF3Shortcut() {
 
     // Enter still advances.
     QTest::keyClick(input, Qt::Key_Return);
+    QCOMPARE(window.noteEditor()->currentSearchMatchIndex(), 1);
+}
+
+void TestSearch::searchShortcutWorksInUltraNarrowWindow() {
+    MainWindow window;
+    window.resize(360, 480);
+    window.show();
+    QCoreApplication::processEvents();
+
+    window.noteEditor()->loadLogicalHtml(QStringLiteral("<p>needle one, needle two</p>"));
+
+    // Even when the window is far too narrow for two full rows, Ctrl+F reveals and focuses search.
+    QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
+    QCoreApplication::processEvents();
+
+    QLineEdit* input = window.mainToolbar()->searchLineEdit();
+    QVERIFY(input != nullptr);
+    QVERIFY(input->isVisible());
+
+    input->setText(QStringLiteral("needle"));
+    QTRY_COMPARE_WITH_TIMEOUT(window.noteEditor()->searchMatchCount(), 2, 500);
+    QCOMPARE(window.noteEditor()->currentSearchMatchIndex(), 0);
+
+    // Shift+F3 navigates backward even when toolbar is unpinned/hidden.
+    window.setToolbarPinned(false);
+    QCoreApplication::processEvents();
+    QVERIFY(!window.mainToolbar()->isVisible());
+
+    QTest::keyClick(&window, Qt::Key_F3, Qt::ShiftModifier);
     QCOMPARE(window.noteEditor()->currentSearchMatchIndex(), 1);
 }
 

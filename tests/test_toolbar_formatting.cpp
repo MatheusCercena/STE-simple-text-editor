@@ -33,6 +33,7 @@ private slots:
     void fontSelectorStrictlyExposesThreeCuratedNotoCategories();
     void basicActionsCutCopyPasteUndoRedo();
     void characterStyleFormattingAndCaseToggle();
+    void formattingShortcutsWorkWhenToolbarHiddenOrNarrow();
     void typographyFontSizeAndHeadingLevels();
     void paragraphAlignmentAndIndentation();
     void listDropdownSwitchingAndToggle();
@@ -42,6 +43,9 @@ private slots:
 
 void TestToolbarFormatting::toolbarHasAllSixFr13GroupsAndDarkTheme() {
     MainWindow window;
+    window.resize(1600, 720);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
     MainToolbar* toolbar = window.mainToolbar();
     QVERIFY(toolbar != nullptr);
 
@@ -66,7 +70,9 @@ void TestToolbarFormatting::toolbarHasAllSixFr13GroupsAndDarkTheme() {
     QVERIFY(toolbar->italicButton() != nullptr);
     QVERIFY(toolbar->underlineButton() != nullptr);
     QVERIFY(toolbar->textColorButton() != nullptr);
+    QVERIFY(toolbar->textColorPickerButton() != nullptr);
     QVERIFY(toolbar->highlightColorButton() != nullptr);
+    QVERIFY(toolbar->highlightColorPickerButton() != nullptr);
     QVERIFY(toolbar->toggleCaseButton() != nullptr);
 
     // Group 4: Paragraph.
@@ -156,9 +162,12 @@ void TestToolbarFormatting::characterStyleFormattingAndCaseToggle() {
     MainToolbar* toolbar = window.mainToolbar();
     NoteEditor* editor = window.noteEditor();
 
+    int pickerCallCount = 0;
     QColor nextColor(0x00, 0xCC, 0xFF);
-    window.setColorPickerCallback(
-        [&nextColor](const QColor&, const QString&) { return nextColor; });
+    window.setColorPickerCallback([&nextColor, &pickerCallCount](const QColor&, const QString&) {
+        ++pickerCallCount;
+        return nextColor;
+    });
 
     editor->insertPlainText(QStringLiteral("hello world"));
     editor->selectAll();
@@ -176,12 +185,36 @@ void TestToolbarFormatting::characterStyleFormattingAndCaseToggle() {
     QVERIFY(editor->currentFormatState().underline);
     QVERIFY(toolbar->underlineButton()->isChecked());
 
-    // Text color and highlight color via callback.
+    // Clicking the main color buttons applies directly without opening the picker.
+    const QColor defaultTextColor = toolbar->lastTextColor();
     toolbar->textColorButton()->click();
+    QCOMPARE(pickerCallCount, 0);
+    QCOMPARE(editor->currentFormatState().textColor, defaultTextColor);
+
+    const QColor defaultHighlightColor = toolbar->lastHighlightColor();
+    toolbar->highlightColorButton()->click();
+    QCOMPARE(pickerCallCount, 0);
+    QCOMPARE(editor->currentFormatState().highlightColor, defaultHighlightColor);
+
+    // Arrow picker buttons open the picker callback, update the stored color, and apply it.
+    toolbar->textColorPickerButton()->click();
+    QCOMPARE(pickerCallCount, 1);
+    QCOMPARE(toolbar->lastTextColor(), QColor(0x00, 0xCC, 0xFF));
     QCOMPARE(editor->currentFormatState().textColor, QColor(0x00, 0xCC, 0xFF));
 
     nextColor = QColor(0x33, 0x33, 0x00);
+    toolbar->highlightColorPickerButton()->click();
+    QCOMPARE(pickerCallCount, 2);
+    QCOMPARE(toolbar->lastHighlightColor(), QColor(0x33, 0x33, 0x00));
+    QCOMPARE(editor->currentFormatState().highlightColor, QColor(0x33, 0x33, 0x00));
+
+    // Applying again via main buttons reuses the chosen colors with zero picker calls.
+    editor->setTextColorValue(Qt::white);
+    editor->setHighlightColorValue(Qt::transparent);
+    toolbar->textColorButton()->click();
     toolbar->highlightColorButton()->click();
+    QCOMPARE(pickerCallCount, 2);
+    QCOMPARE(editor->currentFormatState().textColor, QColor(0x00, 0xCC, 0xFF));
     QCOMPARE(editor->currentFormatState().highlightColor, QColor(0x33, 0x33, 0x00));
 
     // Toggle uppercase / lowercase on selection.
@@ -202,10 +235,54 @@ void TestToolbarFormatting::characterStyleFormattingAndCaseToggle() {
     QVERIFY(!editor->currentFormatState().bold);
     QVERIFY(!toolbar->boldButton()->isChecked());
 
-    // Clear highlight.
+    // Clear highlight via picker button.
     nextColor = QColor(Qt::transparent);
-    toolbar->highlightColorButton()->click();
+    toolbar->highlightColorPickerButton()->click();
+    QCOMPARE(pickerCallCount, 3);
     QVERIFY(!editor->currentFormatState().highlightColor.isValid());
+}
+
+void TestToolbarFormatting::formattingShortcutsWorkWhenToolbarHiddenOrNarrow() {
+    MainWindow window;
+    window.resize(360, 480);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    NoteEditor* editor = window.noteEditor();
+    editor->setFocus();
+    editor->insertPlainText(QStringLiteral("shortcut text"));
+    editor->selectAll();
+
+    // Unpin/hide toolbar completely and verify Ctrl+B, Ctrl+I, Ctrl+U still toggle formatting.
+    window.setToolbarPinned(false);
+    QApplication::processEvents();
+    QVERIFY(!window.mainToolbar()->isVisible());
+
+    QTest::keyClick(editor, Qt::Key_B, Qt::ControlModifier);
+    QVERIFY(editor->currentFormatState().bold);
+    QTest::keyClick(editor, Qt::Key_I, Qt::ControlModifier);
+    QVERIFY(editor->currentFormatState().italic);
+    QTest::keyClick(editor, Qt::Key_U, Qt::ControlModifier);
+    QVERIFY(editor->currentFormatState().underline);
+
+    // Toggle back off with the same shortcuts.
+    QTest::keyClick(editor, Qt::Key_B, Qt::ControlModifier);
+    QVERIFY(!editor->currentFormatState().bold);
+    QTest::keyClick(editor, Qt::Key_I, Qt::ControlModifier);
+    QVERIFY(!editor->currentFormatState().italic);
+    QTest::keyClick(editor, Qt::Key_U, Qt::ControlModifier);
+    QVERIFY(!editor->currentFormatState().underline);
+
+    // Zoom shortcuts (Ctrl++ / Ctrl+= / Ctrl+-) work even while toolbar is hidden.
+    QCOMPARE(editor->zoomPercent(), 100);
+    QTest::keyClick(editor, Qt::Key_Plus, Qt::ControlModifier);
+    QCOMPARE(editor->zoomPercent(), 110);
+    QTest::keyClick(editor, Qt::Key_Equal, Qt::ControlModifier);
+    QCOMPARE(editor->zoomPercent(), 120);
+    QTest::keyClick(editor, Qt::Key_Minus, Qt::ControlModifier);
+    QCOMPARE(editor->zoomPercent(), 110);
+    QTest::keyClick(editor, Qt::Key_Minus, Qt::ControlModifier);
+    QCOMPARE(editor->zoomPercent(), 100);
 }
 
 void TestToolbarFormatting::typographyFontSizeAndHeadingLevels() {

@@ -9,6 +9,8 @@
 #include <QToolBar>
 #include <Qt>
 
+#include <vector>
+
 class QAction;
 class QComboBox;
 class QEvent;
@@ -17,6 +19,8 @@ class QIntValidator;
 class QLabel;
 class QLineEdit;
 class QMenu;
+class QResizeEvent;
+class QShowEvent;
 class QTimer;
 class QToolButton;
 class QWidget;
@@ -35,9 +39,20 @@ class MainToolbar : public QToolBar {
 
 public:
     static constexpr int kSearchDebounceMs = 175;
+    static constexpr int kToolbarRowHeight = 36;
+    static constexpr int kIconLogicalSize = 24;
+    static constexpr int kCompactButtonSize = 30;
+    // Market-standard compact desktop minimum clickable target (18px button, ~14px icon).
+    static constexpr int kMinCompactButtonSize = 18;
+    static constexpr double kMinToolbarScale =
+        static_cast<double>(kMinCompactButtonSize) / static_cast<double>(kCompactButtonSize);
 
     explicit MainToolbar(QWidget* parent = nullptr);
     ~MainToolbar() override;
+
+    int rowCount() const noexcept { return m_rowCount; }
+    double currentScale() const noexcept { return m_currentScale; }
+    int minimumUsableWidth() const;
 
     // Navigation / global controls (FR-02, FR-05).
     QToolButton* hamburgerButton() const noexcept { return m_hamburgerButton; }
@@ -70,7 +85,15 @@ public:
     QToolButton* italicButton() const noexcept { return m_italicButton; }
     QToolButton* underlineButton() const noexcept { return m_underlineButton; }
     QToolButton* textColorButton() const noexcept { return m_textColorButton; }
+    QToolButton* textColorPickerButton() const noexcept { return m_textColorPickerButton; }
     QToolButton* highlightColorButton() const noexcept { return m_highlightColorButton; }
+    QToolButton* highlightColorPickerButton() const noexcept {
+        return m_highlightColorPickerButton;
+    }
+    QColor lastTextColor() const noexcept { return m_lastTextColor; }
+    QColor lastHighlightColor() const noexcept { return m_lastHighlightColor; }
+    void setLastTextColor(const QColor& color);
+    void setLastHighlightColor(const QColor& color);
     QToolButton* toggleCaseButton() const noexcept { return m_toggleCaseButton; }
 
     // FR-13 Section 4: Paragraph.
@@ -150,6 +173,8 @@ signals:
     void boldToggled();
     void italicToggled();
     void underlineToggled();
+    void textColorApplied(const QColor& color);
+    void highlightColorApplied(const QColor& color);
     void textColorPickerRequested();
     void highlightColorPickerRequested();
     void toggleCaseRequested();
@@ -174,10 +199,16 @@ signals:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
 
 private:
-    static constexpr int kIconLogicalSize = 16;
-    static constexpr int kCompactButtonSize = 24;
+    struct ToolbarItem {
+        QWidget* widget = nullptr;
+        int naturalWidth = 0;
+        bool isSeparator = false;
+        bool isSearchGroup = false;
+    };
 
     // Procedural icon and compact button factories (implemented in MainToolbar_Icons.cpp).
     static QIcon makeHamburgerIcon();
@@ -193,13 +224,24 @@ private:
     static QIcon makeSpecialCharIcon();
     static QIcon makeTextColorIcon(const QColor& color);
     static QIcon makeHighlightColorIcon(const QColor& color);
+    static QIcon makeBoldIcon();
+    static QIcon makeItalicIcon();
+    static QIcon makeUnderlineIcon();
+    static QIcon makeZoomOutIcon();
+    static QIcon makeZoomInIcon();
+    static QIcon makeDropdownArrowIcon();
     static QToolButton* makeIconButton(QWidget* parent, const QString& objectName,
                                        const QIcon& icon, const QString& tooltip,
                                        bool checkable = false);
     static QToolButton* makeTextButton(QWidget* parent, const QString& objectName,
                                        const QString& text, const QString& tooltip,
                                        bool checkable = false, int width = kCompactButtonSize);
+    static QToolButton* makePickerArrowButton(QWidget* parent, const QString& objectName,
+                                              const QString& tooltip);
 
+    void addLayoutItem(QWidget* widget, bool isSeparator = false, bool isSearchGroup = false);
+    void addLayoutSeparator();
+    void relayoutItems();
     void updatePinButtonVisuals(bool pinned);
     void updateColorButtonIcons(const QColor& textColor, const QColor& highlightColor);
     // FR-13 section builders (implemented in MainToolbar_Sections.cpp).
@@ -214,6 +256,15 @@ private:
     void updateSearchScopeButtonVisuals();
     void setSearchNavigationVisible(bool visible);
     void commitSearchIndexJump();
+
+    QWidget* m_contentHost = nullptr;
+    std::vector<ToolbarItem> m_layoutItems;
+    int m_rowCount = 1;
+    double m_currentScale = 1.0;
+    int m_lastAppliedFontPx = -1;
+    int m_lastAppliedStatusFontPx = -1;
+    int m_lastAppliedListMenuWidth = -1;
+    bool m_relayoutInProgress = false;
 
     QToolButton* m_hamburgerButton = nullptr;
     QMenu* m_hamburgerMenu = nullptr;
@@ -241,8 +292,14 @@ private:
     QToolButton* m_boldButton = nullptr;
     QToolButton* m_italicButton = nullptr;
     QToolButton* m_underlineButton = nullptr;
+    QWidget* m_textColorContainer = nullptr;
     QToolButton* m_textColorButton = nullptr;
+    QToolButton* m_textColorPickerButton = nullptr;
+    QWidget* m_highlightColorContainer = nullptr;
     QToolButton* m_highlightColorButton = nullptr;
+    QToolButton* m_highlightColorPickerButton = nullptr;
+    QColor m_lastTextColor{0xE0, 0x52, 0x52};
+    QColor m_lastHighlightColor{0x5A, 0x45, 0x00};
     QToolButton* m_toggleCaseButton = nullptr;
 
     QToolButton* m_alignLeftButton = nullptr;
@@ -268,6 +325,7 @@ private:
     QToolButton* m_zoomResetButton = nullptr;
     QToolButton* m_zoomInButton = nullptr;
 
+    QWidget* m_searchContainer = nullptr;
     QLineEdit* m_searchLineEdit = nullptr;
     QToolButton* m_searchScopeButton = nullptr;
     QToolButton* m_searchPrevButton = nullptr;
@@ -276,13 +334,12 @@ private:
     QLineEdit* m_searchIndexEdit = nullptr;
     QIntValidator* m_searchIndexValidator = nullptr;
     QLabel* m_searchTotalLabel = nullptr;
-    QAction* m_searchPrevAction = nullptr;
-    QAction* m_searchNextAction = nullptr;
-    QAction* m_searchCountAction = nullptr;
     QTimer* m_searchDebounceTimer = nullptr;
     SearchScope m_searchScope = SearchScope::CurrentNode;
     int m_searchCurrentIndex = -1;
     int m_searchTotalCount = 0;
+    bool m_searchNavVisible = false;
+    bool m_searchForcedVisible = false;
 
     QLabel* m_saveStatusLabel = nullptr;
 };

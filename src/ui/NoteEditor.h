@@ -201,6 +201,10 @@ private:
     QMetaObject::Connection m_docContentsChangedConn;
     QMetaObject::Connection m_docLayoutSizeChangedConn;
     QShortcut* m_redoShortcut = nullptr;
+    QShortcut* m_boldShortcut = nullptr;
+    QShortcut* m_italicShortcut = nullptr;
+    QShortcut* m_underlineShortcut = nullptr;
+    std::vector<QShortcut*> m_zoomShortcuts;
     FontCategory m_defaultFontCategory = FontCategory::SansSerif;
     qreal m_baseFontPointSize = static_cast<qreal>(kDefaultFontPointSize);
     int m_zoomPercent = kDefaultZoomPercent;

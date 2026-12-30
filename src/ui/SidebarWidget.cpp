@@ -37,7 +37,7 @@
 namespace ste {
 
 namespace {
-constexpr int kMinimumSidebarWidth = 180;
+constexpr int kMinimumSidebarWidth = 144; // 20% reduction from 180px.
 constexpr int kHeadingBaseIndentPx = 8;
 constexpr int kHeadingLevelIndentStepPx = 14;
 constexpr int kHeadingRightPaddingPx = 8;

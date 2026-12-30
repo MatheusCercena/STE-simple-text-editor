@@ -7,17 +7,22 @@
 #include "ui/NoteEditor.h"
 #include "ui/SidebarWidget.h"
 
+#include <QApplication>
 #include <QCloseEvent>
 #include <QColor>
 #include <QColorDialog>
+#include <QCursor>
 #include <QEvent>
 #include <QEventLoop>
+#include <QHoverEvent>
 #include <QIcon>
 #include <QKeySequence>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
 #include <QPen>
 #include <QPixmap>
+#include <QPoint>
 #include <QResizeEvent>
 #include <QShortcut>
 #include <QShowEvent>
@@ -29,6 +34,7 @@
 #include <QWidget>
 #include <QWindowStateChangeEvent>
 
+#include <algorithm>
 #include <utility>
 
 namespace ste {
@@ -39,7 +45,36 @@ constexpr int kDefaultWindowHeight = 640;
 constexpr int kDefaultSidebarWidth = 260;
 constexpr int kRevealButtonSize = 24;
 constexpr int kRevealButtonMargin = 6;
+constexpr int kSidebarToggleWidth = 30;
+constexpr int kSidebarAutoHideWidthPx = 400;
 constexpr int kCloseFlushTimeoutMs = 2000;
+
+QIcon makeSidebarToggleIcon(bool pointLeft) {
+    constexpr int kIconSize = 18;
+    QPixmap pixmap(kIconSize, kIconSize);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    QPen pen(QColor(Qt::white));
+    pen.setWidthF(1.8);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    painter.setPen(pen);
+
+    if (pointLeft) {
+        pen.setColor(QColor(255, 255, 255, 180));
+        painter.setPen(pen);
+        painter.drawLine(QPointF(11.5, 4.0), QPointF(6.0, 9.0));
+        painter.drawLine(QPointF(6.0, 9.0), QPointF(11.5, 14.0));
+    } else {
+        pen.setColor(QColor(255, 255, 255, 180));
+        painter.setPen(pen);
+        painter.drawLine(QPointF(6.5, 4.0), QPointF(12.0, 9.0));
+        painter.drawLine(QPointF(12.0, 9.0), QPointF(6.5, 14.0));
+    }
+    return QIcon(pixmap);
+}
 
 QIcon makeRevealToolbarIcon() {
     constexpr int kIconSize = 14;
@@ -137,6 +172,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         "  background-color: #222222;"
         "  border-color: #444444;"
         "}"
+        "QToolButton#sidebarToggleButton {"
+        "  background-color: rgba(13, 13, 13, 128);"
+        "  color: rgba(255, 255, 255, 180);"
+        "  border: none;"
+        "  border-right: 1px solid rgba(42, 42, 42, 128);"
+        "}"
+        "QToolButton#sidebarToggleButton:hover {"
+        "  background-color: rgba(31, 31, 31, 128);"
+        "  border-right-color: rgba(68, 68, 68, 128);"
+        "}"
         "QMenu {"
         "  background-color: #0D0D0D;"
         "  color: #FFFFFF;"
@@ -211,12 +256,37 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             [this]() { setToolbarPinned(true); });
     updateRevealButtonGeometry();
 
+    // Dynamic left-edge sidebar toggle button (30px wide, full sidebar height, 50% translucent,
+    // hover-only, zero animation).
+    m_sidebarToggleButton = new QToolButton(this);
+    m_sidebarToggleButton->setObjectName(QStringLiteral("sidebarToggleButton"));
+    m_sidebarToggleButton->setAttribute(Qt::WA_StyledBackground, true);
+    m_sidebarToggleButton->setAutoFillBackground(false);
+    m_sidebarToggleButton->setIconSize(QSize(18, 18));
+    m_sidebarToggleButton->setFixedWidth(kSidebarToggleWidth);
+    m_sidebarToggleButton->setVisible(false);
+    updateSidebarToggleIcon();
+    connect(m_sidebarToggleButton, &QToolButton::clicked, this,
+            [this]() { setSidebarVisible(!m_sidebarVisible); });
+    updateSidebarToggleGeometry();
+
+    // Lock minimum window width based on the toolbar's market-standard minimum usable button size.
+    setMinimumWidth(m_mainToolbar->minimumUsableWidth());
+
+    // Track hover across all child widgets in this window so the edge toggle reacts reliably.
+    if (QCoreApplication::instance() != nullptr) {
+        QCoreApplication::instance()->installEventFilter(this);
+    }
+
     wireToolbarToEditor();
     wireSessionController();
     m_mainToolbar->syncFormatState(m_noteEditor->currentFormatState());
 }
 
 MainWindow::~MainWindow() {
+    if (QCoreApplication::instance() != nullptr) {
+        QCoreApplication::instance()->removeEventFilter(this);
+    }
     clearCachedDocuments();
 }
 
@@ -226,6 +296,10 @@ MainToolbar* MainWindow::mainToolbar() const noexcept {
 
 QToolButton* MainWindow::toolbarRevealButton() const noexcept {
     return m_toolbarRevealButton;
+}
+
+QToolButton* MainWindow::sidebarToggleButton() const noexcept {
+    return m_sidebarToggleButton;
 }
 
 QSplitter* MainWindow::sidebarSplitter() const noexcept {
@@ -264,8 +338,37 @@ bool MainWindow::isToolbarPinned() const noexcept {
     return m_toolbarPinned;
 }
 
+bool MainWindow::isSidebarVisible() const noexcept {
+    return m_sidebarVisible;
+}
+
 void MainWindow::setColorPickerCallback(ColorPickerCallback callback) {
     m_colorPickerCallback = std::move(callback);
+}
+
+void MainWindow::setSidebarVisible(bool visible) {
+    if (m_sidebarVisible == visible || m_sidebarWidget == nullptr) {
+        updateSidebarToggleIcon();
+        return;
+    }
+
+    if (!visible) {
+        if (m_sidebarWidget->width() > 0) {
+            m_lastSidebarWidth = m_sidebarWidget->width();
+        }
+        m_sidebarVisible = false;
+        m_sidebarWidget->setVisible(false);
+    } else {
+        m_sidebarVisible = true;
+        m_sidebarWidget->setVisible(true);
+        if (m_splitter != nullptr) {
+            const int restoreW = std::max(m_sidebarWidget->minimumWidth(), m_lastSidebarWidth);
+            const int editorW = std::max(1, m_splitter->width() - restoreW);
+            m_splitter->setSizes({restoreW, editorW});
+        }
+    }
+    updateSidebarToggleIcon();
+    updateSidebarToggleGeometry();
 }
 
 void MainWindow::setToolbarPinned(bool pinned) {
@@ -281,6 +384,49 @@ void MainWindow::setToolbarPinned(bool pinned) {
             m_toolbarRevealButton->raise();
         }
     }
+    updateSidebarToggleGeometry();
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (event == nullptr) {
+        return QMainWindow::eventFilter(watched, event);
+    }
+
+    if (watched == m_splitter &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
+        updateSidebarToggleGeometry();
+        return QMainWindow::eventFilter(watched, event);
+    }
+
+    if (event->type() == QEvent::WindowDeactivate && watched == this) {
+        if (m_sidebarToggleButton != nullptr && m_sidebarToggleButton->isVisible()) {
+            m_sidebarToggleButton->setVisible(false);
+        }
+        return QMainWindow::eventFilter(watched, event);
+    }
+
+    const QEvent::Type t = event->type();
+    if (t == QEvent::MouseMove || t == QEvent::HoverMove || t == QEvent::Enter) {
+        auto* widget = qobject_cast<QWidget*>(watched);
+        if (widget != nullptr && widget->window() == this) {
+            QPoint globalPos;
+            if (t == QEvent::MouseMove) {
+                globalPos = static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
+            } else if (t == QEvent::HoverMove) {
+                globalPos =
+                    widget->mapToGlobal(static_cast<QHoverEvent*>(event)->position().toPoint());
+            } else {
+                globalPos = QCursor::pos();
+            }
+            updateSidebarToggleHover(globalPos);
+        }
+    } else if (t == QEvent::Leave && watched == this) {
+        if (m_sidebarToggleButton != nullptr && m_sidebarToggleButton->isVisible()) {
+            m_sidebarToggleButton->setVisible(false);
+        }
+    }
+
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::changeEvent(QEvent* event) {
@@ -324,12 +470,15 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 void MainWindow::resizeEvent(QResizeEvent* event) {
     QMainWindow::resizeEvent(event);
+    updateSidebarAutoHide(width());
     updateRevealButtonGeometry();
+    updateSidebarToggleGeometry();
 }
 
 void MainWindow::showEvent(QShowEvent* event) {
     QMainWindow::showEvent(event);
     updateRevealButtonGeometry();
+    updateSidebarToggleGeometry();
 }
 
 void MainWindow::updateRevealButtonGeometry() {
@@ -339,6 +488,58 @@ void MainWindow::updateRevealButtonGeometry() {
     const int x = width() - m_toolbarRevealButton->width() - kRevealButtonMargin;
     const int y = kRevealButtonMargin;
     m_toolbarRevealButton->move(x > 0 ? x : 0, y);
+}
+
+void MainWindow::updateSidebarToggleGeometry() {
+    if (m_sidebarToggleButton == nullptr || m_splitter == nullptr) {
+        return;
+    }
+    const int topY = m_splitter->y();
+    const int barHeight = std::max(0, m_splitter->height());
+    const QRect targetRect(0, topY, kSidebarToggleWidth, barHeight);
+    if (m_sidebarToggleButton->geometry() != targetRect) {
+        m_sidebarToggleButton->setGeometry(targetRect);
+    }
+    if (m_sidebarToggleButton->isVisible()) {
+        m_sidebarToggleButton->raise();
+    }
+}
+
+void MainWindow::updateSidebarToggleIcon() {
+    if (m_sidebarToggleButton == nullptr) {
+        return;
+    }
+    m_sidebarToggleButton->setIcon(makeSidebarToggleIcon(m_sidebarVisible));
+    const QString tip =
+        m_sidebarVisible ? QStringLiteral("Hide sidebar") : QStringLiteral("Show sidebar");
+    m_sidebarToggleButton->setToolTip(tip);
+    m_sidebarToggleButton->setAccessibleName(tip);
+}
+
+void MainWindow::updateSidebarToggleHover(const QPoint& globalPos) {
+    if (m_sidebarToggleButton == nullptr || m_splitter == nullptr) {
+        return;
+    }
+    const QPoint localPos = mapFromGlobal(globalPos);
+    const int topY = m_splitter->y();
+    const int bottomY = topY + m_splitter->height();
+    const bool inLeftEdge = (localPos.x() >= 0 && localPos.x() <= kSidebarToggleWidth &&
+                             localPos.y() >= topY && localPos.y() < bottomY);
+    if (inLeftEdge) {
+        updateSidebarToggleGeometry();
+        if (m_sidebarToggleButton->isHidden()) {
+            m_sidebarToggleButton->setVisible(true);
+            m_sidebarToggleButton->raise();
+        }
+    } else if (!m_sidebarToggleButton->isHidden()) {
+        m_sidebarToggleButton->setVisible(false);
+    }
+}
+
+void MainWindow::updateSidebarAutoHide(int windowWidth) {
+    if (windowWidth < kSidebarAutoHideWidthPx && m_sidebarVisible) {
+        setSidebarVisible(false);
+    }
 }
 
 QColor MainWindow::pickColor(const QColor& initialColor, const QString& title) {
@@ -370,17 +571,23 @@ void MainWindow::wireToolbarToEditor() {
     connect(m_mainToolbar, &MainToolbar::italicToggled, m_noteEditor, &NoteEditor::toggleItalic);
     connect(m_mainToolbar, &MainToolbar::underlineToggled, m_noteEditor,
             &NoteEditor::toggleUnderline);
+    connect(m_mainToolbar, &MainToolbar::textColorApplied, m_noteEditor,
+            &NoteEditor::setTextColorValue);
+    connect(m_mainToolbar, &MainToolbar::highlightColorApplied, m_noteEditor,
+            &NoteEditor::setHighlightColorValue);
     connect(m_mainToolbar, &MainToolbar::textColorPickerRequested, this, [this]() {
         const QColor chosen =
-            pickColor(m_noteEditor->currentFormatState().textColor, QStringLiteral("Text Color"));
+            pickColor(m_mainToolbar->lastTextColor(), QStringLiteral("Text Color"));
         if (chosen.isValid()) {
+            m_mainToolbar->setLastTextColor(chosen);
             m_noteEditor->setTextColorValue(chosen);
         }
     });
     connect(m_mainToolbar, &MainToolbar::highlightColorPickerRequested, this, [this]() {
-        const QColor chosen = pickColor(m_noteEditor->currentFormatState().highlightColor,
-                                        QStringLiteral("Highlight Color"));
+        const QColor chosen =
+            pickColor(m_mainToolbar->lastHighlightColor(), QStringLiteral("Highlight Color"));
         if (chosen.isValid()) {
+            m_mainToolbar->setLastHighlightColor(chosen);
             m_noteEditor->setHighlightColorValue(chosen);
         }
     });

@@ -56,6 +56,7 @@ public:
 
     MainToolbar* mainToolbar() const noexcept;
     QToolButton* toolbarRevealButton() const noexcept;
+    QToolButton* sidebarToggleButton() const noexcept;
     QSplitter* sidebarSplitter() const noexcept;
     QWidget* headingIndexContainer() const noexcept;
     NodeTreeModel* nodeTreeModel() const noexcept;
@@ -65,6 +66,7 @@ public:
     QAction* openTrashAction() const noexcept;
     TrashDialog* trashDialog() const noexcept;
     bool isToolbarPinned() const noexcept;
+    bool isSidebarVisible() const noexcept;
 
     void bindDatabaseWorker(DatabaseWorker* worker);
     void setConfirmationCallback(ConfirmationCallback callback);
@@ -73,6 +75,7 @@ public:
 
 public slots:
     void setToolbarPinned(bool pinned);
+    void setSidebarVisible(bool visible);
     void expandAllNodes();
     void collapseAllNodes();
     void openTrashDialog();
@@ -89,6 +92,7 @@ signals:
     void databaseErrorOccurred(const QString& operation, const QString& error);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void changeEvent(QEvent* event) override; // NFR-17: light hibernation on minimize
     void closeEvent(QCloseEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
@@ -116,6 +120,10 @@ private:
     void removeCachedDocument(NodeId id);
     void handleNodeInvalidated(NodeId id);
     void updateRevealButtonGeometry();
+    void updateSidebarToggleGeometry();
+    void updateSidebarToggleIcon();
+    void updateSidebarToggleHover(const QPoint& globalPos);
+    void updateSidebarAutoHide(int windowWidth);
     void handleWorkerOperationFailed(const QString& operation, const QString& error);
     void handleImageActionRequest(ImageActionKind kind, int docPosition, ImageId imageId);
     void handleImageBlobLoadedForAction(ImageId imageId, const QByteArray& webpBlob);
@@ -142,6 +150,7 @@ private:
 
     MainToolbar* m_mainToolbar = nullptr;
     QToolButton* m_toolbarRevealButton = nullptr;
+    QToolButton* m_sidebarToggleButton = nullptr;
     QSplitter* m_splitter = nullptr;
     SidebarWidget* m_sidebarWidget = nullptr;
     NoteEditor* m_noteEditor = nullptr;
@@ -162,7 +171,9 @@ private:
     std::optional<NodeId> m_pendingSearchTargetNodeId;
     int m_pendingTargetInNodeIndex = 0;
     ColorPickerCallback m_colorPickerCallback;
+    int m_lastSidebarWidth = 260;
     bool m_toolbarPinned = true;
+    bool m_sidebarVisible = true;
     bool m_loadingNoteContent = false;
 };
 
