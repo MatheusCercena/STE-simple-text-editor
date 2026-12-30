@@ -133,6 +133,21 @@ NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
         if (!m_suppressClearSelectionOnCursorChange && !m_resizingImage) {
             clearImageSelection();
         }
+        if (!m_navigatingSearchMatch && !m_searchMatches.empty()) {
+            const int cursorPos = textCursor().position();
+            for (std::size_t i = 0; i < m_searchMatches.size(); ++i) {
+                const auto [start, length] = m_searchMatches[i];
+                if (cursorPos >= start && cursorPos <= start + length) {
+                    const int matchIdx = static_cast<int>(i);
+                    if (m_currentSearchMatchIndex != matchIdx) {
+                        m_currentSearchMatchIndex = matchIdx;
+                        applySearchExtraSelections();
+                        emit searchMatchFocusChanged(m_currentSearchMatchIndex);
+                    }
+                    break;
+                }
+            }
+        }
         emitFormatStateChanged();
     });
     connect(this, &QTextEdit::selectionChanged, this, &NoteEditor::emitFormatStateChanged);
@@ -418,6 +433,17 @@ int NoteEditor::setSearchQuery(const QString& query) {
     return static_cast<int>(m_searchMatches.size());
 }
 
+bool NoteEditor::setCurrentSearchMatchIndex(int index) {
+    if (m_searchMatches.empty() || index < 0 ||
+        static_cast<std::size_t>(index) >= m_searchMatches.size()) {
+        return false;
+    }
+    m_currentSearchMatchIndex = index;
+    applySearchExtraSelections();
+    scrollToCurrentSearchMatch();
+    return true;
+}
+
 bool NoteEditor::nextSearchMatch() {
     if (m_searchMatches.empty()) {
         return false;
@@ -476,12 +502,19 @@ void NoteEditor::scrollToCurrentSearchMatch() {
         static_cast<std::size_t>(m_currentSearchMatchIndex) >= m_searchMatches.size()) {
         return;
     }
+    const QScopedValueRollback<bool> navGuard(m_navigatingSearchMatch, true);
     const auto [start, length] =
         m_searchMatches[static_cast<std::size_t>(m_currentSearchMatchIndex)];
     QTextCursor cursor(document());
     cursor.setPosition(start);
     setTextCursor(cursor);
     ensureCursorVisible();
+
+    if (QScrollBar* vbar = verticalScrollBar(); vbar != nullptr && viewport() != nullptr) {
+        const QRect matchRect = cursorRect(cursor);
+        const int deltaY = matchRect.center().y() - (viewport()->height() / 2);
+        vbar->setValue(vbar->value() + deltaY);
+    }
 }
 
 bool NoteEditor::canInsertFromMimeData(const QMimeData* source) const {

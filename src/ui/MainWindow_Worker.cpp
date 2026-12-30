@@ -14,6 +14,7 @@
 #include <QString>
 #include <QTreeView>
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -38,7 +39,7 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
     m_globalSearchHits.clear();
     m_currentGlobalHitIndex = -1;
     m_pendingSearchTargetNodeId.reset();
-    m_pendingSelectLastMatchOnLoad = false;
+    m_pendingTargetInNodeIndex = 0;
     if (hadWorker) {
         clearEditorContent();
     }
@@ -235,7 +236,7 @@ void MainWindow::handleSearchQueryChanged(const QString& query, SearchScope scop
     m_globalSearchHits.clear();
     m_currentGlobalHitIndex = -1;
     m_pendingSearchTargetNodeId.reset();
-    m_pendingSelectLastMatchOnLoad = false;
+    m_pendingTargetInNodeIndex = 0;
 
     if (query.isEmpty()) {
         if (m_noteEditor != nullptr) {
@@ -284,7 +285,7 @@ void MainWindow::handleSearchNextRequested() {
 
     const int hitCount = static_cast<int>(m_globalSearchHits.size());
     if (m_currentGlobalHitIndex < 0 || m_currentGlobalHitIndex >= hitCount) {
-        navigateToGlobalSearchHit(0, false);
+        navigateToGlobalSearchHit(0, 0);
         return;
     }
 
@@ -295,15 +296,17 @@ void MainWindow::handleSearchNextRequested() {
     if (onCurrentHitNode && m_noteEditor->searchMatchCount() > 0 &&
         m_noteEditor->currentSearchMatchIndex() + 1 < m_noteEditor->searchMatchCount()) {
         m_noteEditor->nextSearchMatch();
+        updateGlobalSearchStatus();
         return;
     }
 
     const int nextHitIndex = (m_currentGlobalHitIndex + 1) % hitCount;
     if (nextHitIndex == m_currentGlobalHitIndex && m_noteEditor->searchMatchCount() > 0) {
         m_noteEditor->nextSearchMatch();
+        updateGlobalSearchStatus();
         return;
     }
-    navigateToGlobalSearchHit(nextHitIndex, false);
+    navigateToGlobalSearchHit(nextHitIndex, 0);
 }
 
 void MainWindow::handleSearchPreviousRequested() {
@@ -325,7 +328,7 @@ void MainWindow::handleSearchPreviousRequested() {
 
     const int hitCount = static_cast<int>(m_globalSearchHits.size());
     if (m_currentGlobalHitIndex < 0 || m_currentGlobalHitIndex >= hitCount) {
-        navigateToGlobalSearchHit(hitCount - 1, true);
+        navigateToGlobalSearchHit(hitCount - 1, -1);
         return;
     }
 
@@ -336,15 +339,58 @@ void MainWindow::handleSearchPreviousRequested() {
     if (onCurrentHitNode && m_noteEditor->searchMatchCount() > 0 &&
         m_noteEditor->currentSearchMatchIndex() > 0) {
         m_noteEditor->previousSearchMatch();
+        updateGlobalSearchStatus();
         return;
     }
 
     const int prevHitIndex = (m_currentGlobalHitIndex - 1 + hitCount) % hitCount;
     if (prevHitIndex == m_currentGlobalHitIndex && m_noteEditor->searchMatchCount() > 0) {
         m_noteEditor->previousSearchMatch();
+        updateGlobalSearchStatus();
         return;
     }
-    navigateToGlobalSearchHit(prevHitIndex, true);
+    navigateToGlobalSearchHit(prevHitIndex, -1);
+}
+
+void MainWindow::handleSearchJumpToMatch(int zeroBasedIndex) {
+    if (m_activeSearchQuery.isEmpty() || m_noteEditor == nullptr || zeroBasedIndex < 0) {
+        return;
+    }
+
+    if (m_activeSearchScope == SearchScope::CurrentNode) {
+        if (m_noteEditor->setCurrentSearchMatchIndex(zeroBasedIndex)) {
+            updateCurrentNodeSearchStatus(m_noteEditor->searchMatchCount());
+        }
+        return;
+    }
+
+    if (m_globalSearchHits.empty()) {
+        return;
+    }
+
+    int remaining = zeroBasedIndex;
+    for (std::size_t i = 0; i < m_globalSearchHits.size(); ++i) {
+        const int hitMatches = std::max(1, m_globalSearchHits[i].matchCount);
+        if (remaining < hitMatches) {
+            navigateToGlobalSearchHit(static_cast<int>(i), remaining);
+            return;
+        }
+        remaining -= hitMatches;
+    }
+
+    const int lastHit = static_cast<int>(m_globalSearchHits.size()) - 1;
+    navigateToGlobalSearchHit(lastHit, -1);
+}
+
+void MainWindow::handleEditorSearchMatchFocusChanged(int) {
+    if (m_activeSearchQuery.isEmpty() || m_noteEditor == nullptr) {
+        return;
+    }
+    if (m_activeSearchScope == SearchScope::CurrentNode) {
+        updateCurrentNodeSearchStatus(m_noteEditor->searchMatchCount());
+    } else {
+        updateGlobalSearchStatus();
+    }
 }
 
 void MainWindow::handleSearchCleared() {
@@ -352,7 +398,7 @@ void MainWindow::handleSearchCleared() {
     m_globalSearchHits.clear();
     m_currentGlobalHitIndex = -1;
     m_pendingSearchTargetNodeId.reset();
-    m_pendingSelectLastMatchOnLoad = false;
+    m_pendingTargetInNodeIndex = 0;
 
     if (m_noteEditor != nullptr) {
         m_noteEditor->clearSearchHighlights();
@@ -369,7 +415,7 @@ void MainWindow::handleGlobalSearchResults(const std::vector<SearchHit>& hits) {
     if (m_globalSearchHits.empty()) {
         m_currentGlobalHitIndex = -1;
         m_pendingSearchTargetNodeId.reset();
-        m_pendingSelectLastMatchOnLoad = false;
+        m_pendingTargetInNodeIndex = 0;
         if (m_noteEditor != nullptr) {
             m_noteEditor->clearSearchHighlights();
         }
@@ -390,35 +436,39 @@ void MainWindow::handleGlobalSearchResults(const std::vector<SearchHit>& hits) {
         }
     }
 
-    navigateToGlobalSearchHit(startIndex, false);
+    navigateToGlobalSearchHit(startIndex, 0);
 }
 
-void MainWindow::navigateToGlobalSearchHit(int hitIndex, bool selectLastMatch) {
+void MainWindow::navigateToGlobalSearchHit(int hitIndex, int targetInNodeIndex) {
     if (hitIndex < 0 || static_cast<std::size_t>(hitIndex) >= m_globalSearchHits.size()) {
         return;
     }
 
     m_currentGlobalHitIndex = hitIndex;
     const NodeId targetId = m_globalSearchHits[static_cast<std::size_t>(hitIndex)].nodeId;
-    if (m_mainToolbar != nullptr) {
-        m_mainToolbar->setSearchMatchStatus(m_currentGlobalHitIndex,
-                                            static_cast<int>(m_globalSearchHits.size()));
-    }
 
     if (m_sessionController != nullptr && m_sessionController->activeNodeId() == targetId) {
         m_pendingSearchTargetNodeId.reset();
-        m_pendingSelectLastMatchOnLoad = false;
+        m_pendingTargetInNodeIndex = 0;
         if (m_noteEditor != nullptr) {
             const int matches = m_noteEditor->setSearchQuery(m_activeSearchQuery);
-            if (selectLastMatch && matches > 1) {
-                m_noteEditor->previousSearchMatch();
+            if (matches > 0) {
+                m_globalSearchHits[static_cast<std::size_t>(hitIndex)].matchCount = matches;
+                const int resolvedIndex = (targetInNodeIndex < 0)
+                                              ? (matches - 1)
+                                              : std::clamp(targetInNodeIndex, 0, matches - 1);
+                if (resolvedIndex != m_noteEditor->currentSearchMatchIndex()) {
+                    m_noteEditor->setCurrentSearchMatchIndex(resolvedIndex);
+                }
             }
         }
+        updateGlobalSearchStatus();
         return;
     }
 
     m_pendingSearchTargetNodeId = targetId;
-    m_pendingSelectLastMatchOnLoad = selectLastMatch;
+    m_pendingTargetInNodeIndex = targetInNodeIndex;
+    updateGlobalSearchStatus();
 
     if (NodeTreeModel* model = nodeTreeModel(); model != nullptr) {
         const QModelIndex idx = model->indexForNodeId(targetId);
@@ -451,12 +501,69 @@ void MainWindow::applyActiveSearchToCurrentDocument(NodeId loadedNodeId) {
     }
 
     if (m_pendingSearchTargetNodeId.has_value() && *m_pendingSearchTargetNodeId == loadedNodeId) {
-        if (m_pendingSelectLastMatchOnLoad && bodyMatches > 1) {
-            m_noteEditor->previousSearchMatch();
+        if (m_currentGlobalHitIndex >= 0 &&
+            static_cast<std::size_t>(m_currentGlobalHitIndex) < m_globalSearchHits.size() &&
+            m_globalSearchHits[static_cast<std::size_t>(m_currentGlobalHitIndex)].nodeId ==
+                loadedNodeId &&
+            bodyMatches > 0) {
+            m_globalSearchHits[static_cast<std::size_t>(m_currentGlobalHitIndex)].matchCount =
+                bodyMatches;
+        }
+        if (bodyMatches > 0) {
+            const int resolvedIndex =
+                (m_pendingTargetInNodeIndex < 0)
+                    ? (bodyMatches - 1)
+                    : std::clamp(m_pendingTargetInNodeIndex, 0, bodyMatches - 1);
+            if (resolvedIndex != m_noteEditor->currentSearchMatchIndex()) {
+                m_noteEditor->setCurrentSearchMatchIndex(resolvedIndex);
+            }
         }
         m_pendingSearchTargetNodeId.reset();
-        m_pendingSelectLastMatchOnLoad = false;
+        m_pendingTargetInNodeIndex = 0;
     }
+    updateGlobalSearchStatus();
+}
+
+void MainWindow::updateGlobalSearchStatus() {
+    if (m_mainToolbar == nullptr) {
+        return;
+    }
+    if (m_globalSearchHits.empty()) {
+        m_mainToolbar->setSearchMatchStatus(-1, 0);
+        return;
+    }
+
+    int totalOccurrences = 0;
+    int prefixOccurrences = 0;
+    for (std::size_t i = 0; i < m_globalSearchHits.size(); ++i) {
+        const int hitMatches = std::max(1, m_globalSearchHits[i].matchCount);
+        if (m_currentGlobalHitIndex >= 0 && static_cast<int>(i) < m_currentGlobalHitIndex) {
+            prefixOccurrences += hitMatches;
+        }
+        totalOccurrences += hitMatches;
+    }
+
+    int inNodeOffset = 0;
+    if (m_currentGlobalHitIndex >= 0 &&
+        static_cast<std::size_t>(m_currentGlobalHitIndex) < m_globalSearchHits.size()) {
+        const NodeId currentHitNodeId =
+            m_globalSearchHits[static_cast<std::size_t>(m_currentGlobalHitIndex)].nodeId;
+        const int hitMatches = std::max(
+            1, m_globalSearchHits[static_cast<std::size_t>(m_currentGlobalHitIndex)].matchCount);
+        if (m_sessionController != nullptr &&
+            m_sessionController->activeNodeId() == currentHitNodeId && m_noteEditor != nullptr &&
+            m_noteEditor->searchMatchCount() > 0 && m_noteEditor->currentSearchMatchIndex() >= 0) {
+            inNodeOffset = m_noteEditor->currentSearchMatchIndex();
+        } else if (m_pendingTargetInNodeIndex < 0) {
+            inNodeOffset = hitMatches - 1;
+        } else {
+            inNodeOffset = std::clamp(m_pendingTargetInNodeIndex, 0, hitMatches - 1);
+        }
+    }
+
+    const int globalIndex =
+        (m_currentGlobalHitIndex >= 0) ? (prefixOccurrences + inNodeOffset) : -1;
+    m_mainToolbar->setSearchMatchStatus(globalIndex, totalOccurrences);
 }
 
 void MainWindow::updateCurrentNodeSearchStatus(int bodyMatchCount) {

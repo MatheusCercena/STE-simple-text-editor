@@ -426,21 +426,26 @@ void MainWindow::wireToolbarToEditor() {
             &MainWindow::handleSearchNextRequested);
     connect(m_mainToolbar, &MainToolbar::searchPreviousRequested, this,
             &MainWindow::handleSearchPreviousRequested);
+    connect(m_mainToolbar, &MainToolbar::searchJumpToMatchRequested, this,
+            &MainWindow::handleSearchJumpToMatch);
     connect(m_mainToolbar, &MainToolbar::searchCleared, this, &MainWindow::handleSearchCleared);
+    connect(m_noteEditor, &NoteEditor::searchMatchFocusChanged, this,
+            &MainWindow::handleEditorSearchMatchFocusChanged);
 
-    m_findShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_F), this);
-    connect(m_findShortcut, &QShortcut::activated, this, [this]() {
+    auto activateSearch = [this]() {
         if (!m_toolbarPinned) {
             setToolbarPinned(true);
         }
         if (m_mainToolbar != nullptr) {
             m_mainToolbar->focusSearchInput();
         }
-    });
+    };
 
-    m_findNextShortcut = new QShortcut(QKeySequence(Qt::Key_F3), this);
-    connect(m_findNextShortcut, &QShortcut::activated, this,
-            &MainWindow::handleSearchNextRequested);
+    m_findShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_F), this);
+    connect(m_findShortcut, &QShortcut::activated, this, activateSearch);
+
+    m_findF3Shortcut = new QShortcut(QKeySequence(Qt::Key_F3), this);
+    connect(m_findF3Shortcut, &QShortcut::activated, this, activateSearch);
 
     m_findPrevShortcut = new QShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F3), this);
     connect(m_findPrevShortcut, &QShortcut::activated, this,

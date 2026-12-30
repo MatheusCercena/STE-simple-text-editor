@@ -36,6 +36,19 @@ QString sanitizeFtsQuery(const QString& rawQuery) {
     return quoted.join(QLatin1Char(' '));
 }
 
+int countOccurrencesCaseInsensitive(const QString& haystack, const QString& needle) {
+    if (haystack.isEmpty() || needle.isEmpty()) {
+        return 0;
+    }
+    int count = 0;
+    qsizetype pos = 0;
+    while ((pos = haystack.indexOf(needle, pos, Qt::CaseInsensitive)) != -1) {
+        ++count;
+        pos += needle.size();
+    }
+    return count;
+}
+
 } // namespace
 
 Result<std::vector<SearchHit>> DatabaseRepository::searchFts(const QString& query) {
@@ -52,9 +65,11 @@ Result<std::vector<SearchHit>> DatabaseRepository::searchFts(const QString& quer
 
     auto stmtRes = detail::SqliteStmt::prepare(
         db,
-        "SELECT nodes_fts.rowid, n.title, snippet(nodes_fts, -1, '', '', '...', 12) "
+        "SELECT nodes_fts.rowid, n.title, snippet(nodes_fts, -1, '', '', '...', 12), "
+        "COALESCE(nc.content_plain, '') "
         "FROM nodes_fts "
         "JOIN nodes n ON n.id = nodes_fts.rowid "
+        "LEFT JOIN node_contents nc ON nc.node_id = n.id "
         "WHERE nodes_fts MATCH ? AND n.is_deleted = 0 "
         "ORDER BY bm25(nodes_fts), n.id ASC;",
         "Failed to prepare FTS search query");
@@ -74,6 +89,9 @@ Result<std::vector<SearchHit>> DatabaseRepository::searchFts(const QString& quer
         hit.nodeId = stmt.columnInt64(0);
         hit.title = stmt.columnText(1);
         hit.snippet = stmt.columnText(2);
+        const QString plainText = stmt.columnText(3);
+        const int bodyCount = countOccurrencesCaseInsensitive(plainText, query);
+        hit.matchCount = (bodyCount > 0) ? bodyCount : 1;
         hits.push_back(std::move(hit));
     }
 

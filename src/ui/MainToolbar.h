@@ -11,7 +11,9 @@
 
 class QAction;
 class QComboBox;
+class QEvent;
 class QIcon;
+class QIntValidator;
 class QLabel;
 class QLineEdit;
 class QMenu;
@@ -35,6 +37,7 @@ public:
     static constexpr int kSearchDebounceMs = 175;
 
     explicit MainToolbar(QWidget* parent = nullptr);
+    ~MainToolbar() override;
 
     // Navigation / global controls (FR-02, FR-05).
     QToolButton* hamburgerButton() const noexcept { return m_hamburgerButton; }
@@ -101,7 +104,9 @@ public:
     QToolButton* searchScopeButton() const noexcept { return m_searchScopeButton; }
     QToolButton* searchPreviousButton() const noexcept { return m_searchPrevButton; }
     QToolButton* searchNextButton() const noexcept { return m_searchNextButton; }
-    QLabel* searchMatchCountLabel() const noexcept { return m_searchCountLabel; }
+    QLineEdit* searchMatchIndexEdit() const noexcept { return m_searchIndexEdit; }
+    QLabel* searchMatchTotalLabel() const noexcept { return m_searchTotalLabel; }
+    QString searchMatchStatusText() const;
     bool isSearchNavigationVisible() const noexcept;
     SearchScope searchScope() const noexcept { return m_searchScope; }
     QString searchQuery() const;
@@ -164,7 +169,11 @@ signals:
     void searchQueryChanged(const QString& query, ste::SearchScope scope);
     void searchNextRequested();
     void searchPreviousRequested();
+    void searchJumpToMatchRequested(int zeroBasedIndex);
     void searchCleared();
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     static constexpr int kIconLogicalSize = 16;
@@ -204,6 +213,7 @@ private:
     void buildSearchSection();
     void updateSearchScopeButtonVisuals();
     void setSearchNavigationVisible(bool visible);
+    void commitSearchIndexJump();
 
     QToolButton* m_hamburgerButton = nullptr;
     QMenu* m_hamburgerMenu = nullptr;
@@ -262,12 +272,17 @@ private:
     QToolButton* m_searchScopeButton = nullptr;
     QToolButton* m_searchPrevButton = nullptr;
     QToolButton* m_searchNextButton = nullptr;
-    QLabel* m_searchCountLabel = nullptr;
+    QWidget* m_searchCountContainer = nullptr;
+    QLineEdit* m_searchIndexEdit = nullptr;
+    QIntValidator* m_searchIndexValidator = nullptr;
+    QLabel* m_searchTotalLabel = nullptr;
     QAction* m_searchPrevAction = nullptr;
     QAction* m_searchNextAction = nullptr;
     QAction* m_searchCountAction = nullptr;
     QTimer* m_searchDebounceTimer = nullptr;
     SearchScope m_searchScope = SearchScope::CurrentNode;
+    int m_searchCurrentIndex = -1;
+    int m_searchTotalCount = 0;
 
     QLabel* m_saveStatusLabel = nullptr;
 };

@@ -124,11 +124,14 @@ private:
     void handleSearchQueryChanged(const QString& query, SearchScope scope);
     void handleSearchNextRequested();
     void handleSearchPreviousRequested();
+    void handleSearchJumpToMatch(int zeroBasedIndex);
+    void handleEditorSearchMatchFocusChanged(int matchIndex);
     void handleSearchCleared();
     void handleGlobalSearchResults(const std::vector<SearchHit>& hits);
-    void navigateToGlobalSearchHit(int hitIndex, bool selectLastMatch);
+    void navigateToGlobalSearchHit(int hitIndex, int targetInNodeIndex);
     void applyActiveSearchToCurrentDocument(NodeId loadedNodeId);
     void updateCurrentNodeSearchStatus(int bodyMatchCount);
+    void updateGlobalSearchStatus();
 
     struct CachedNodeDocument {
         std::unique_ptr<NoteDocument> document;
@@ -150,14 +153,14 @@ private:
     std::unordered_map<NodeId, CachedNodeDocument> m_nodeDocuments;
     std::optional<PendingImageAction> m_pendingImageAction;
     QShortcut* m_findShortcut = nullptr;
-    QShortcut* m_findNextShortcut = nullptr;
+    QShortcut* m_findF3Shortcut = nullptr;
     QShortcut* m_findPrevShortcut = nullptr;
     QString m_activeSearchQuery;
     SearchScope m_activeSearchScope{};
     std::vector<SearchHit> m_globalSearchHits;
     int m_currentGlobalHitIndex = -1;
     std::optional<NodeId> m_pendingSearchTargetNodeId;
-    bool m_pendingSelectLastMatchOnLoad = false;
+    int m_pendingTargetInNodeIndex = 0;
     ColorPickerCallback m_colorPickerCallback;
     bool m_toolbarPinned = true;
     bool m_loadingNoteContent = false;

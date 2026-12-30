@@ -50,6 +50,7 @@ struct SearchHit {
     NodeId nodeId = 0;
     QString title;
     QString snippet;
+    int matchCount = 0;
 };
 
 } // namespace ste

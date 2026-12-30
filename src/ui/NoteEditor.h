@@ -133,6 +133,7 @@ public:
 
     // In-document search highlighting and navigation via ExtraSelection (FR-20).
     int setSearchQuery(const QString& query);
+    bool setCurrentSearchMatchIndex(int index);
     bool nextSearchMatch();
     bool previousSearchMatch();
     void clearSearchHighlights();
@@ -147,6 +148,7 @@ signals:
     void imageLoadRequested(ste::ImageId id);
     void imageEditRequested(int docPosition, ste::ImageId id);
     void imageZoomRequested(int docPosition, ste::ImageId id);
+    void searchMatchFocusChanged(int matchIndex);
 
 protected:
     bool canInsertFromMimeData(const QMimeData* source) const override;
@@ -223,6 +225,7 @@ private:
     QString m_searchQuery;
     std::vector<std::pair<int, int>> m_searchMatches;
     int m_currentSearchMatchIndex = -1;
+    bool m_navigatingSearchMatch = false;
     std::function<bool()> m_richPasteConfirmCallback;
     std::function<QString()> m_imageFilePickerCallback;
 };
