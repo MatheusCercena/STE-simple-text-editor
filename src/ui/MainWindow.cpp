@@ -1,37 +1,29 @@
 #include "ui/MainWindow.h"
 
 #include "app/SessionController.h"
-#include "models/NodeTreeModel.h"
 #include "persistence/DatabaseWorker.h"
 #include "ui/MainToolbar.h"
 #include "ui/NoteDocument.h"
 #include "ui/NoteEditor.h"
 #include "ui/SidebarWidget.h"
-#include "ui/TrashDialog.h"
 
-#include <QAction>
 #include <QCloseEvent>
 #include <QColor>
 #include <QColorDialog>
 #include <QEvent>
 #include <QEventLoop>
 #include <QIcon>
-#include <QItemSelectionModel>
-#include <QMenu>
 #include <QPainter>
 #include <QPalette>
 #include <QPen>
 #include <QPixmap>
 #include <QResizeEvent>
-#include <QScopedValueRollback>
 #include <QShowEvent>
 #include <QSize>
 #include <QSplitter>
 #include <QString>
-#include <QTextDocument>
 #include <QTimer>
 #include <QToolButton>
-#include <QTreeView>
 #include <QWidget>
 #include <QWindowStateChangeEvent>
 
@@ -268,6 +260,10 @@ bool MainWindow::isToolbarPinned() const noexcept {
     return m_toolbarPinned;
 }
 
+void MainWindow::setColorPickerCallback(ColorPickerCallback callback) {
+    m_colorPickerCallback = std::move(callback);
+}
+
 void MainWindow::setToolbarPinned(bool pinned) {
     m_toolbarPinned = pinned;
     if (m_mainToolbar != nullptr) {
@@ -280,196 +276,6 @@ void MainWindow::setToolbarPinned(bool pinned) {
             updateRevealButtonGeometry();
             m_toolbarRevealButton->raise();
         }
-    }
-}
-
-void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
-    if (m_databaseWorker == worker) {
-        return;
-    }
-
-    const bool hadWorker = (m_databaseWorker != nullptr);
-    for (const QMetaObject::Connection& conn : m_workerConnections) {
-        QObject::disconnect(conn);
-    }
-    m_workerConnections.clear();
-
-    if (m_sessionController != nullptr) {
-        m_sessionController->clearSession();
-    }
-    clearCachedDocuments();
-    if (hadWorker) {
-        clearEditorContent();
-    }
-
-    m_databaseWorker = worker;
-    if (worker == nullptr) {
-        return;
-    }
-
-    m_workerConnections.push_back(
-        connect(this, &MainWindow::addSiblingRequested, this, [this](NodeId referenceNodeId) {
-            if (!m_databaseWorker) {
-                return;
-            }
-            NodeTreeModel* model = nodeTreeModel();
-            const QModelIndex refIdx = model->indexForNodeId(referenceNodeId);
-            std::optional<NodeId> parentId;
-            int sortOrder = 0;
-            if (refIdx.isValid()) {
-                const QModelIndex parentIdx = model->parent(refIdx);
-                if (parentIdx.isValid()) {
-                    parentId = model->nodeIdForIndex(parentIdx);
-                }
-                sortOrder = refIdx.row() + 1;
-            } else {
-                sortOrder = model->rowCount();
-            }
-
-            DatabaseWorker* target = m_databaseWorker.data();
-            const QString title = QStringLiteral("New Note");
-            QMetaObject::invokeMethod(
-                target,
-                [target, parentId, sortOrder, title]() {
-                    target->createNode(parentId, sortOrder, title);
-                },
-                Qt::QueuedConnection);
-        }));
-
-    m_workerConnections.push_back(
-        connect(this, &MainWindow::addChildRequested, this, [this](NodeId parentNodeId) {
-            if (!m_databaseWorker) {
-                return;
-            }
-            NodeTreeModel* model = nodeTreeModel();
-            const QModelIndex parentIdx = model->indexForNodeId(parentNodeId);
-            const int sortOrder = parentIdx.isValid() ? model->rowCount(parentIdx) : 0;
-
-            DatabaseWorker* target = m_databaseWorker.data();
-            const QString title = QStringLiteral("New Note");
-            QMetaObject::invokeMethod(
-                target,
-                [target, parentNodeId, sortOrder, title]() {
-                    target->createNode(parentNodeId, sortOrder, title);
-                },
-                Qt::QueuedConnection);
-        }));
-
-    m_workerConnections.push_back(connect(this, &MainWindow::renameNodeRequested, worker,
-                                          &DatabaseWorker::renameNode, Qt::QueuedConnection));
-    m_workerConnections.push_back(connect(this, &MainWindow::duplicateNodeRequested, worker,
-                                          &DatabaseWorker::duplicateNode, Qt::QueuedConnection));
-    m_workerConnections.push_back(connect(this, &MainWindow::moveNodeRequested, worker,
-                                          &DatabaseWorker::moveNode, Qt::QueuedConnection));
-    m_workerConnections.push_back(connect(this, &MainWindow::moveToTrashRequested, worker,
-                                          &DatabaseWorker::moveToTrash, Qt::QueuedConnection));
-    m_workerConnections.push_back(connect(this, &MainWindow::deletePermanentlyRequested, worker,
-                                          &DatabaseWorker::deletePermanently,
-                                          Qt::QueuedConnection));
-
-    m_workerConnections.push_back(connect(worker, &DatabaseWorker::treeNodesUpdated,
-                                          m_sidebarWidget, &SidebarWidget::applyTreeNodesUpdate,
-                                          Qt::QueuedConnection));
-    m_workerConnections.push_back(connect(
-        worker, &DatabaseWorker::trashNodesLoaded, this,
-        [this](std::vector<NodeMeta> trashNodes) {
-            if (m_trashDialog != nullptr) {
-                m_trashDialog->setTrashNodes(trashNodes);
-            }
-        },
-        Qt::QueuedConnection));
-    m_workerConnections.push_back(connect(worker, &DatabaseWorker::operationFailed, this,
-                                          &MainWindow::handleWorkerOperationFailed,
-                                          Qt::QueuedConnection));
-
-    if (m_sessionController != nullptr) {
-        m_workerConnections.push_back(
-            connect(m_sessionController, &SessionController::requestFetchNodeContent, worker,
-                    &DatabaseWorker::fetchNodeContent, Qt::QueuedConnection));
-        m_workerConnections.push_back(
-            connect(m_sessionController, &SessionController::requestSaveNodeContent, worker,
-                    &DatabaseWorker::saveNodeContent, Qt::QueuedConnection));
-        m_workerConnections.push_back(
-            connect(m_sessionController, &SessionController::requestStoreImage, worker,
-                    &DatabaseWorker::storeImageAsync, Qt::QueuedConnection));
-        m_workerConnections.push_back(
-            connect(m_sessionController, &SessionController::requestReleaseMemory, worker,
-                    &DatabaseWorker::releaseMemory, Qt::QueuedConnection));
-        m_workerConnections.push_back(
-            connect(worker, &DatabaseWorker::nodeContentLoaded, m_sessionController,
-                    &SessionController::onNodeContentLoaded, Qt::QueuedConnection));
-        m_workerConnections.push_back(connect(worker, &DatabaseWorker::nodeSaved,
-                                              m_sessionController, &SessionController::onNodeSaved,
-                                              Qt::QueuedConnection));
-        m_workerConnections.push_back(
-            connect(worker, &DatabaseWorker::imageStored, m_sessionController,
-                    &SessionController::onImageStored, Qt::QueuedConnection));
-        m_sessionController->startSession();
-    }
-}
-
-void MainWindow::setConfirmationCallback(ConfirmationCallback callback) {
-    if (m_sidebarWidget != nullptr) {
-        m_sidebarWidget->setConfirmationCallback(std::move(callback));
-    }
-}
-
-void MainWindow::setColorPickerCallback(ColorPickerCallback callback) {
-    m_colorPickerCallback = std::move(callback);
-}
-
-std::unique_ptr<QMenu> MainWindow::createSidebarContextMenu(const QModelIndex& index) {
-    return m_sidebarWidget != nullptr ? m_sidebarWidget->createContextMenu(index) : nullptr;
-}
-
-void MainWindow::expandAllNodes() {
-    if (m_sidebarWidget != nullptr) {
-        m_sidebarWidget->expandAllNodes();
-    }
-}
-
-void MainWindow::collapseAllNodes() {
-    if (m_sidebarWidget != nullptr) {
-        m_sidebarWidget->collapseAllNodes();
-    }
-}
-
-void MainWindow::openTrashDialog() {
-    if (m_trashDialog == nullptr) {
-        m_trashDialog = new TrashDialog(this);
-        connect(m_trashDialog, &TrashDialog::restoreRequested, this, [this](NodeId id) {
-            if (!m_databaseWorker) {
-                return;
-            }
-            DatabaseWorker* target = m_databaseWorker.data();
-            QMetaObject::invokeMethod(
-                target, [target, id]() { target->restoreFromTrash(id); }, Qt::QueuedConnection);
-        });
-        connect(m_trashDialog, &TrashDialog::deletePermanentlyRequested, this, [this](NodeId id) {
-            handleNodeInvalidated(id);
-            if (!m_databaseWorker) {
-                return;
-            }
-            DatabaseWorker* target = m_databaseWorker.data();
-            QMetaObject::invokeMethod(
-                target, [target, id]() { target->deletePermanently(id); }, Qt::QueuedConnection);
-        });
-        connect(m_trashDialog, &TrashDialog::emptyTrashRequested, this, [this]() {
-            if (!m_databaseWorker) {
-                return;
-            }
-            DatabaseWorker* target = m_databaseWorker.data();
-            QMetaObject::invokeMethod(target, &DatabaseWorker::emptyTrash, Qt::QueuedConnection);
-        });
-    }
-
-    m_trashDialog->show();
-    m_trashDialog->raise();
-    m_trashDialog->activateWindow();
-
-    if (m_databaseWorker) {
-        QMetaObject::invokeMethod(m_databaseWorker.data(), &DatabaseWorker::fetchTrashNodes,
-                                  Qt::QueuedConnection);
     }
 }
 
@@ -610,205 +416,6 @@ void MainWindow::wireToolbarToEditor() {
             &MainToolbar::setZoomPercent);
     connect(m_noteEditor, &NoteEditor::formatStateChanged, m_mainToolbar,
             &MainToolbar::syncFormatState);
-}
-
-void MainWindow::wireSessionController() {
-    if (m_sessionController == nullptr) {
-        return;
-    }
-
-    m_sessionController->setSnapshotProvider([this]() -> DocumentSnapshot {
-        DocumentSnapshot snapshot;
-        if (m_noteEditor != nullptr && m_noteEditor->document() != nullptr) {
-            snapshot.html = m_noteEditor->toLogicalHtml();
-            snapshot.plainText = m_noteEditor->toPlainText();
-            snapshot.imageIds = NoteDocument::extractImageIds(snapshot.html);
-        }
-        return snapshot;
-    });
-
-    connect(m_sessionController, &SessionController::statusChanged, m_mainToolbar,
-            &MainToolbar::setSaveStatus);
-    connect(m_sessionController, &SessionController::noteContentReady, this,
-            &MainWindow::applyNoteContent);
-    connect(m_sessionController, &SessionController::noteLoadFailed, this,
-            [this](NodeId, const QString& error) {
-                emit databaseErrorOccurred(QStringLiteral("loadNodeContent"), error);
-            });
-    connect(m_sessionController, &SessionController::saveFailed, this,
-            [this](NodeId, const QString& error) {
-                emit databaseErrorOccurred(QStringLiteral("saveNodeContent"), error);
-            });
-    connect(m_sessionController, &SessionController::imageReady, this,
-            [this](NodeId nodeId, int tempToken, ImageId finalId, int width, int height) {
-                if (m_noteEditor == nullptr) {
-                    return;
-                }
-                if (m_sessionController != nullptr &&
-                    m_sessionController->activeNodeId() == nodeId) {
-                    m_noteEditor->resolvePendingImage(tempToken, finalId, width, height);
-                    return;
-                }
-                auto it = m_nodeDocuments.find(nodeId);
-                if (it != m_nodeDocuments.end() && it->second.document != nullptr) {
-                    NoteEditor::resolvePendingImageInDocument(it->second.document.get(), tempToken,
-                                                              finalId, width, height);
-                }
-            });
-    connect(m_sessionController, &SessionController::imageInsertFailed, this,
-            [this](NodeId, int, const QString& error) {
-                emit databaseErrorOccurred(QStringLiteral("insertImage"), error);
-            });
-    connect(m_sessionController, &SessionController::nodeSaveCompleted, this,
-            [this](NodeId id, bool ok, const QString&) {
-                if (ok && m_sessionController != nullptr && !m_sessionController->isDirty() &&
-                    m_sessionController->activeNodeId() == id && m_noteEditor != nullptr &&
-                    m_noteEditor->document() != nullptr) {
-                    m_noteEditor->document()->setModified(false);
-                }
-            });
-
-    if (m_noteEditor != nullptr) {
-        connect(m_noteEditor, &NoteEditor::imageInsertRequested, m_sessionController,
-                &SessionController::submitPendingImage);
-        connect(m_noteEditor, &NoteEditor::activeDocumentContentsChanged, this, [this]() {
-            if (m_loadingNoteContent || m_noteEditor->isInternalFormatUpdate()) {
-                return;
-            }
-            if (m_sessionController != nullptr && m_sessionController->activeNodeId().has_value()) {
-                m_sessionController->markDirty();
-            }
-            if (m_sidebarWidget != nullptr) {
-                m_sidebarWidget->scheduleHeadingIndexRebuild(m_noteEditor->noteDocument());
-            }
-        });
-    }
-
-    if (QTreeView* treeView = m_sidebarWidget->treeView();
-        treeView != nullptr && treeView->selectionModel() != nullptr) {
-        connect(treeView->selectionModel(), &QItemSelectionModel::currentChanged, this,
-                [this](const QModelIndex& current, const QModelIndex&) {
-                    if (!current.isValid() || m_sessionController == nullptr) {
-                        return;
-                    }
-                    NodeTreeModel* model = nodeTreeModel();
-                    if (model == nullptr) {
-                        return;
-                    }
-                    const NodeId id = model->nodeIdForIndex(current);
-                    if (id > 0) {
-                        m_sessionController->selectNode(id);
-                    }
-                });
-    }
-}
-
-void MainWindow::applyNoteContent(NodeId id, const NodeContent& content) {
-    if (m_noteEditor == nullptr) {
-        return;
-    }
-
-    auto it = m_nodeDocuments.find(id);
-    if (it != m_nodeDocuments.end()) {
-        // Reuse the in-memory NoteDocument so per-node Undo/Redo history is preserved (FR-13).
-        m_documentLruOrder.splice(m_documentLruOrder.begin(), m_documentLruOrder, it->second.lruIt);
-        it->second.lruIt = m_documentLruOrder.begin();
-        const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
-        m_noteEditor->setActiveNoteDocument(it->second.document.get());
-    } else {
-        auto doc = std::make_unique<NoteDocument>();
-        NoteDocument* rawDoc = doc.get();
-        m_documentLruOrder.push_front(id);
-        m_nodeDocuments.emplace(id, CachedNodeDocument{
-                                        .document = std::move(doc),
-                                        .lruIt = m_documentLruOrder.begin(),
-                                    });
-
-        {
-            const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
-            m_noteEditor->setActiveNoteDocument(rawDoc);
-            m_noteEditor->loadLogicalHtml(content.html);
-            rawDoc->setModified(false);
-        }
-
-        // Evict the oldest inactive document when exceeding the per-node document cache cap.
-        while (m_nodeDocuments.size() > kMaxCachedDocuments && m_documentLruOrder.size() > 1) {
-            const NodeId oldestId = m_documentLruOrder.back();
-            if (oldestId == id) {
-                break;
-            }
-            m_documentLruOrder.pop_back();
-            m_nodeDocuments.erase(oldestId);
-        }
-    }
-
-    m_noteEditor->triggerVisibleImagesLoad();
-    if (m_sidebarWidget != nullptr) {
-        m_sidebarWidget->rebuildHeadingIndexNow(m_noteEditor->noteDocument());
-    }
-    if (m_mainToolbar != nullptr) {
-        m_mainToolbar->syncFormatState(m_noteEditor->currentFormatState());
-    }
-}
-
-void MainWindow::clearEditorContent() {
-    if (m_noteEditor == nullptr) {
-        return;
-    }
-
-    {
-        const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
-        m_noteEditor->setActiveNoteDocument(nullptr);
-        if (m_noteEditor->document() != nullptr) {
-            m_noteEditor->clear();
-            m_noteEditor->document()->setModified(false);
-        }
-    }
-
-    if (m_sidebarWidget != nullptr) {
-        m_sidebarWidget->clearHeadingIndex();
-    }
-}
-
-void MainWindow::clearCachedDocuments() {
-    if (m_noteEditor != nullptr) {
-        const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
-        m_noteEditor->setActiveNoteDocument(nullptr);
-    }
-    m_nodeDocuments.clear();
-    m_documentLruOrder.clear();
-}
-
-void MainWindow::removeCachedDocument(NodeId id) {
-    auto it = m_nodeDocuments.find(id);
-    if (it == m_nodeDocuments.end()) {
-        return;
-    }
-    if (m_noteEditor != nullptr && m_noteEditor->noteDocument() == it->second.document.get()) {
-        const QScopedValueRollback<bool> guard(m_loadingNoteContent, true);
-        m_noteEditor->setActiveNoteDocument(nullptr);
-    }
-    m_documentLruOrder.erase(it->second.lruIt);
-    m_nodeDocuments.erase(it);
-}
-
-void MainWindow::handleNodeInvalidated(NodeId id) {
-    removeCachedDocument(id);
-    if (m_sessionController == nullptr) {
-        return;
-    }
-    const bool wasActive = (m_sessionController->activeNodeId() == id);
-    m_sessionController->invalidateNode(id);
-    if (wasActive && !m_sessionController->activeNodeId().has_value()) {
-        clearEditorContent();
-    }
-}
-
-void MainWindow::handleWorkerOperationFailed(const QString& operation, const QString& error) {
-    if (m_trashDialog != nullptr && m_trashDialog->isVisible()) {
-        m_trashDialog->setErrorMessage(QStringLiteral("%1: %2").arg(operation, error));
-    }
-    emit databaseErrorOccurred(operation, error);
 }
 
 } // namespace ste

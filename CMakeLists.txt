@@ -115,6 +115,8 @@ set(STE_UI_SOURCES
         src/ui/MainToolbar_Sections.cpp
         src/ui/MainWindow.h
         src/ui/MainWindow.cpp
+        src/ui/MainWindow_Session.cpp
+        src/ui/MainWindow_Worker.cpp
         src/ui/NoteDocument.h
         src/ui/NoteDocument.cpp
         src/ui/NoteEditor.h
