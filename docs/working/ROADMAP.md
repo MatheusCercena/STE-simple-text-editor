@@ -53,6 +53,7 @@
 - [ ] **M4.6:** Milestone M4 review (file-size audit, ASan/UBSan verification, manual user validation and adjustments, and explicit user confirmation before tagging `v0.4.0-alpha.1`).
 
 ## M5 — Performance, Memory Optimization & QA Stress Testing (`v0.5.0-beta.1`)
+> **Execution Playbook:** Follow `docs/working/M5_PERF_PLAYBOOK.md` for invariants, build flags, metrics, and per-subtask execution criteria. Archive `M5_PERF_PLAYBOOK.md` and `PERF_BASELINE.md` into `docs/working/archive/` upon completing `M5.5`.
 - [ ] **M5.1:** Configure/verify profiling and sanitizer build presets (`debug-asan` with ASan/LSan/UBSan and profiling-ready release symbols) plus automated CLI profiling scripts (`scripts/profile_memory.sh` wrapping `heaptrack` + `heaptrack_print`).
 - [ ] **M5.2:** Implement a deterministic, seeded `QtTest` offscreen QA soak test (`test_qa_soak`) exercising realistic mixed UI workflows (tree CRUD, rapid note switching, typing, Undo/Redo, spell-check toggle + `suggest()` corrections, FTS5 search, image insert/resize, minimize/restore hibernation) with warmup + multi-iteration `VmRSS` plateau checks and leak verification under ASan/LSan.
 - [ ] **M5.3:** Implement automated microbenchmarks and hardware profiling per `NFR-22` (10,000+ node tree load/navigation, FTS5 search latency, `libwebp` encode/decode, cold startup time, `perf` CPU hotspots, `strace` auto-save disk I/O / `fsync` counts, `sqlite3_db_status`, `radeontop` VRAM) and capture a baseline report.
