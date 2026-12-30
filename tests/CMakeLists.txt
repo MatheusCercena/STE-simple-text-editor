@@ -382,3 +382,17 @@ add_test(NAME test_vault_lifecycle COMMAND test_vault_lifecycle)
 set_tests_properties(test_vault_lifecycle PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_settings_dialog
+        test_settings_dialog.cpp
+)
+
+target_link_libraries(test_settings_dialog PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_settings_dialog COMMAND test_settings_dialog)
+set_tests_properties(test_settings_dialog PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

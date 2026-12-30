@@ -42,6 +42,7 @@ class NoteDocument;
 class NoteEditor;
 class SecureBuffer;
 class SessionController;
+class SettingsDialog;
 class SidebarWidget;
 class TrashDialog;
 enum class SearchScope;
@@ -91,6 +92,10 @@ public:
     SessionController* sessionController() const noexcept;
     QAction* openTrashAction() const noexcept;
     TrashDialog* trashDialog() const noexcept;
+    SettingsDialog* settingsDialog() const noexcept;
+    int trashRetentionDays() const noexcept;
+    int maxBackups() const noexcept;
+    QString selectedSpellLocale() const;
     bool isToolbarPinned() const noexcept;
     bool isSidebarVisible() const noexcept;
     QString activeDatabasePath() const;
@@ -118,6 +123,13 @@ public slots:
     void expandAllNodes();
     void collapseAllNodes();
     void openTrashDialog();
+    void openSettingsDialog();
+    void lockSession();
+    void requestPasswordChange(std::shared_ptr<ste::SecureBuffer> newPassphrase);
+    void setSpellCheckLanguage(const QString& locale, const QString& affPath,
+                               const QString& dicPath);
+    void setTrashRetentionDays(int days);
+    void setMaxBackups(int count);
 
 signals:
     void addSiblingRequested(ste::NodeId referenceNodeId);
@@ -131,6 +143,8 @@ signals:
     void pdfExportCompleted(bool ok, const QString& outputPath, const QString& error);
     void databaseExportCompleted(bool ok, const QString& outputPath, const QString& error);
     void vaultOpened(bool ok, const QString& dbPath, const QString& error);
+    void passwordChanged(bool ok, const QString& error);
+    void sessionLocked();
     void databaseErrorOccurred(const QString& operation, const QString& error);
 
 protected:
@@ -165,6 +179,7 @@ private:
     QString effectiveDefaultVaultDirectory() const;
     QString readLastDatabasePath() const;
     void saveLastDatabasePath(const QString& dbPath) const;
+    void loadPersistedPreferences();
     void closeCurrentVault();
     void runNewVaultWizard(bool isInitialSetup);
     void openExistingVault(const QString& targetPath);
@@ -172,6 +187,7 @@ private:
     void handleOpenFileRequested();
     void handleSaveAsRequested();
     void handleDatabaseOpened(bool ok, const QString& error, std::vector<NodeMeta> activeNodes);
+    void handleDatabaseRekeyed(bool ok, const QString& error);
     void handleExportPdfRequested();
     void handleExportDatabaseRequested();
     void applyNoteContent(NodeId id, const NodeContent& content);
@@ -216,6 +232,7 @@ private:
     SidebarWidget* m_sidebarWidget = nullptr;
     NoteEditor* m_noteEditor = nullptr;
     TrashDialog* m_trashDialog = nullptr;
+    SettingsDialog* m_settingsDialog = nullptr;
     SessionController* m_sessionController = nullptr;
     QPointer<DatabaseWorker> m_databaseWorker;
     std::vector<QMetaObject::Connection> m_workerConnections;
@@ -250,6 +267,9 @@ private:
     bool m_pendingOpenIsEncrypted = false;
     bool m_pendingOpenAllowPasswordRetry = false;
     bool m_persistLastDatabasePath = false;
+    int m_trashRetentionDays = kDefaultTrashRetentionDays;
+    int m_maxBackups = 2;
+    QString m_spellLocale;
     int m_lastSidebarWidth = 260;
     bool m_toolbarPinned = true;
     bool m_sidebarVisible = true;

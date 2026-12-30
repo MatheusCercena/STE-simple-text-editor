@@ -6,6 +6,7 @@
 #include "utils/SecureBuffer.h"
 
 #include <QDateTime>
+#include <QFile>
 #include <QFileInfo>
 #include <QMetaType>
 
@@ -291,6 +292,149 @@ void DatabaseWorker::saveDatabaseAs(const QString& outputPath,
     } catch (...) {
         emit databaseExported(false, QString{},
                               QStringLiteral("Unknown error while saving database copy."));
+    }
+}
+
+void DatabaseWorker::rekeyDatabase(std::shared_ptr<SecureBuffer> newPassphrase) {
+    PassphraseWiper wiper{newPassphrase};
+
+    auto removeDbSidecars = [](const QString& basePath) {
+        QFile::remove(basePath + QStringLiteral("-wal"));
+        QFile::remove(basePath + QStringLiteral("-shm"));
+    };
+
+    try {
+        if (!m_connection.isOpen() || m_dbPath.isEmpty()) {
+            emit databaseRekeyed(false, QStringLiteral("Database is not open."));
+            return;
+        }
+        if (!newPassphrase || newPassphrase->view().empty()) {
+            emit databaseRekeyed(false, QStringLiteral("New password cannot be empty."));
+            return;
+        }
+
+        if (m_connection.isEncrypted()) {
+            const auto res = m_connection.rekey(*newPassphrase);
+            newPassphrase->clear();
+            if (!res.ok()) {
+                emit databaseRekeyed(false, res.error);
+                return;
+            }
+            emit databaseRekeyed(true, QString{});
+            return;
+        }
+
+        // Encrypt an unencrypted vault in place using a verified temporary copy.
+        // SqliteConnection::open() clears the passphrase buffer it receives, so keep
+        // separate RAII copies for export and verification before the final reopen.
+        const auto keySpan = newPassphrase->view();
+        SecureBuffer exportKey(keySpan.size());
+        exportKey.assign(std::string_view(keySpan.data(), keySpan.size()));
+        SecureBuffer verifyKey(keySpan.size());
+        verifyKey.assign(std::string_view(keySpan.data(), keySpan.size()));
+
+        const QString tempPath = m_dbPath + QStringLiteral(".rekey.tmp");
+        const QString backupPath = m_dbPath + QStringLiteral(".rekey.bak");
+        QFile::remove(tempPath);
+        removeDbSidecars(tempPath);
+        QFile::remove(backupPath);
+        removeDbSidecars(backupPath);
+
+        const auto exportRes = DatabaseExporter::exportDatabaseWithPassphrase(
+            m_connection, m_dbPath, tempPath, &exportKey);
+        exportKey.clear();
+        if (!exportRes.ok()) {
+            verifyKey.clear();
+            QFile::remove(tempPath);
+            removeDbSidecars(tempPath);
+            emit databaseRekeyed(false, exportRes.error);
+            return;
+        }
+
+        {
+            SqliteConnection verifyConn;
+            const auto verifyOpen = verifyConn.open(tempPath, verifyKey);
+            verifyKey.clear();
+            if (!verifyOpen.ok()) {
+                QFile::remove(tempPath);
+                removeDbSidecars(tempPath);
+                emit databaseRekeyed(false,
+                                     QStringLiteral("Failed to verify encrypted database: ") +
+                                         verifyOpen.error);
+                return;
+            }
+            const auto verifyCheck = verifyConn.runQuickCheck();
+            if (!verifyCheck.ok()) {
+                verifyConn.close();
+                QFile::remove(tempPath);
+                removeDbSidecars(tempPath);
+                emit databaseRekeyed(false,
+                                     QStringLiteral("Encrypted database verification failed: ") +
+                                         verifyCheck.error);
+                return;
+            }
+            (void)verifyConn.checkpointTruncate();
+            verifyConn.close();
+        }
+        removeDbSidecars(tempPath);
+
+        auto restoreUnencrypted = [this, &backupPath, &tempPath, &removeDbSidecars]() {
+            m_connection.close();
+            if (QFileInfo::exists(backupPath)) {
+                QFile::remove(m_dbPath);
+                removeDbSidecars(m_dbPath);
+                QFile::rename(backupPath, m_dbPath);
+                removeDbSidecars(backupPath);
+            }
+            QFile::remove(tempPath);
+            removeDbSidecars(tempPath);
+            (void)m_connection.openUnencrypted(m_dbPath);
+        };
+
+        (void)m_connection.checkpointTruncate();
+        m_connection.close();
+
+        if (!QFile::rename(m_dbPath, backupPath)) {
+            QFile::remove(tempPath);
+            removeDbSidecars(tempPath);
+            (void)m_connection.openUnencrypted(m_dbPath);
+            emit databaseRekeyed(false, QStringLiteral("Failed to prepare vault replacement."));
+            return;
+        }
+        removeDbSidecars(backupPath);
+
+        if (!QFile::rename(tempPath, m_dbPath)) {
+            restoreUnencrypted();
+            emit databaseRekeyed(false,
+                                 QStringLiteral("Failed to replace vault with encrypted copy."));
+            return;
+        }
+        removeDbSidecars(m_dbPath);
+
+        const auto reopenRes = m_connection.open(m_dbPath, *newPassphrase);
+        newPassphrase->clear();
+        if (!reopenRes.ok()) {
+            restoreUnencrypted();
+            emit databaseRekeyed(false, QStringLiteral("Failed to reopen encrypted vault: ") +
+                                            reopenRes.error);
+            return;
+        }
+
+        const auto finalCheck = m_connection.runQuickCheck();
+        if (!finalCheck.ok()) {
+            restoreUnencrypted();
+            emit databaseRekeyed(false, QStringLiteral("Encrypted vault quick_check failed: ") +
+                                            finalCheck.error);
+            return;
+        }
+
+        QFile::remove(backupPath);
+        removeDbSidecars(backupPath);
+        emit databaseRekeyed(true, QString{});
+    } catch (const std::exception& ex) {
+        emit databaseRekeyed(false, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit databaseRekeyed(false, QStringLiteral("Unknown error while updating password."));
     }
 }
 

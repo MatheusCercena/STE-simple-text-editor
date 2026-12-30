@@ -133,6 +133,8 @@ set(STE_UI_SOURCES
         src/ui/NoteEditor_Zoom.cpp
         src/ui/PasswordDialog.h
         src/ui/PasswordDialog.cpp
+        src/ui/SettingsDialog.h
+        src/ui/SettingsDialog.cpp
         src/ui/SidebarWidget.h
         src/ui/SidebarWidget.cpp
         src/ui/SpecialCharPicker.h

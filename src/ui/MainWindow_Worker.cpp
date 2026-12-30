@@ -4,6 +4,7 @@
 #include "ui/MainToolbar.h"
 #include "ui/MainWindow.h"
 #include "ui/NoteEditor.h"
+#include "ui/SettingsDialog.h"
 #include "ui/SidebarWidget.h"
 #include "ui/TrashDialog.h"
 
@@ -53,6 +54,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
     m_pendingOpenAllowPasswordRetry = false;
     if (hadWorker) {
         clearEditorContent();
+    }
+    if (m_settingsDialog != nullptr) {
+        m_settingsDialog->setDatabaseState(false, false, QString{});
     }
 
     m_databaseWorker = worker;
@@ -122,6 +126,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
 
     m_workerConnections.push_back(connect(worker, &DatabaseWorker::databaseOpened, this,
                                           &MainWindow::handleDatabaseOpened, Qt::QueuedConnection));
+    m_workerConnections.push_back(connect(worker, &DatabaseWorker::databaseRekeyed, this,
+                                          &MainWindow::handleDatabaseRekeyed,
+                                          Qt::QueuedConnection));
     m_workerConnections.push_back(connect(worker, &DatabaseWorker::treeNodesUpdated,
                                           m_sidebarWidget, &SidebarWidget::applyTreeNodesUpdate,
                                           Qt::QueuedConnection));

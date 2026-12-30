@@ -4,13 +4,16 @@
 #include "persistence/SqliteConnection.h"
 #include "services/ImagePipeline.h"
 #include "services/PdfExporter.h"
+#include "services/SpellChecker.h"
 #include "ui/ImageCropDialog.h"
 #include "ui/ImageZoomDialog.h"
 #include "ui/MainToolbar.h"
 #include "ui/MainWindow.h"
 #include "ui/NoteDocument.h"
 #include "ui/NoteEditor.h"
+#include "ui/SettingsDialog.h"
 #include "ui/SidebarWidget.h"
+#include "ui/TrashDialog.h"
 #include "utils/SecureBuffer.h"
 
 #include <QByteArray>
@@ -36,6 +39,7 @@
 #include <QTreeView>
 #include <QUrl>
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -69,6 +73,8 @@ void MainWindow::wireSessionController() {
                 &MainWindow::handleExportPdfRequested);
         connect(m_mainToolbar, &MainToolbar::exportDatabaseRequested, this,
                 &MainWindow::handleExportDatabaseRequested);
+        connect(m_mainToolbar, &MainToolbar::settingsRequested, this,
+                &MainWindow::openSettingsDialog);
     }
     connect(m_sessionController, &SessionController::noteContentReady, this,
             &MainWindow::applyNoteContent);
@@ -522,6 +528,8 @@ void MainWindow::initializeStartupVault() {
         return;
     }
 
+    loadPersistedPreferences();
+
     const QString lastPath = readLastDatabasePath();
     if (!lastPath.isEmpty() && QFileInfo::exists(lastPath)) {
         openExistingVault(lastPath);
@@ -529,6 +537,183 @@ void MainWindow::initializeStartupVault() {
     }
 
     runNewVaultWizard(true);
+}
+
+void MainWindow::loadPersistedPreferences() {
+    if (!m_persistLastDatabasePath) {
+        return;
+    }
+    QSettings settings;
+    if (settings.contains(QStringLiteral("storage/trashRetentionDays"))) {
+        m_trashRetentionDays = std::clamp(
+            settings.value(QStringLiteral("storage/trashRetentionDays")).toInt(), 0, 3650);
+    }
+    if (settings.contains(QStringLiteral("storage/maxBackups"))) {
+        m_maxBackups =
+            std::clamp(settings.value(QStringLiteral("storage/maxBackups")).toInt(), 0, 2);
+    }
+    const QString savedLocale =
+        settings.value(QStringLiteral("spell/language")).toString().trimmed();
+    if (!savedLocale.isEmpty()) {
+        m_spellLocale = savedLocale;
+    }
+}
+
+SettingsDialog* MainWindow::settingsDialog() const noexcept {
+    return m_settingsDialog;
+}
+
+int MainWindow::trashRetentionDays() const noexcept {
+    return m_trashRetentionDays;
+}
+
+int MainWindow::maxBackups() const noexcept {
+    return m_maxBackups;
+}
+
+QString MainWindow::selectedSpellLocale() const {
+    return m_spellLocale;
+}
+
+void MainWindow::openSettingsDialog() {
+    QString currentLocale = m_spellLocale;
+    if (currentLocale.isEmpty() && m_noteEditor != nullptr &&
+        m_noteEditor->spellChecker() != nullptr) {
+        const QString dicPath = m_noteEditor->spellChecker()->dicPath();
+        if (!dicPath.isEmpty()) {
+            currentLocale = QFileInfo(dicPath).completeBaseName();
+        }
+    }
+
+    SettingsDialog::Options options;
+    options.hasOpenDatabase = m_hasOpenDatabase;
+    options.isEncrypted = m_activeDbEncrypted;
+    options.activeDatabasePath = m_activeDbPath;
+    options.currentSpellLocale = currentLocale;
+    options.trashRetentionDays = m_trashRetentionDays;
+    options.maxBackups = m_maxBackups;
+
+    if (m_settingsDialog == nullptr) {
+        m_settingsDialog = new SettingsDialog(options, this);
+        connect(m_settingsDialog, &SettingsDialog::passwordChangeRequested, this,
+                &MainWindow::requestPasswordChange);
+        connect(m_settingsDialog, &SettingsDialog::lockSessionRequested, this,
+                &MainWindow::lockSession);
+        connect(m_settingsDialog, &SettingsDialog::spellLanguageSelected, this,
+                &MainWindow::setSpellCheckLanguage);
+        connect(m_settingsDialog, &SettingsDialog::trashRetentionDaysChanged, this,
+                &MainWindow::setTrashRetentionDays);
+        connect(m_settingsDialog, &SettingsDialog::maxBackupsChanged, this,
+                &MainWindow::setMaxBackups);
+    } else {
+        m_settingsDialog->setDatabaseState(m_hasOpenDatabase, m_activeDbEncrypted, m_activeDbPath);
+        m_settingsDialog->setSecurityStatus(QString{}, false);
+    }
+
+    m_settingsDialog->show();
+    m_settingsDialog->raise();
+    m_settingsDialog->activateWindow();
+}
+
+void MainWindow::lockSession() {
+    closeCurrentVault();
+    m_pendingVaultLock.reset();
+    m_pendingOpenDbPath.reset();
+    m_pendingOpenIsEncrypted = false;
+    m_pendingOpenAllowPasswordRetry = false;
+
+    if (m_trashDialog != nullptr) {
+        m_trashDialog->setTrashNodes({});
+        m_trashDialog->hide();
+    }
+    if (m_settingsDialog != nullptr) {
+        m_settingsDialog->setDatabaseState(false, false, QString{});
+        m_settingsDialog->setSecurityStatus(tr("Session locked."), false);
+    }
+
+    emit sessionLocked();
+}
+
+void MainWindow::requestPasswordChange(std::shared_ptr<SecureBuffer> newPassphrase) {
+    if (!m_databaseWorker || !m_hasOpenDatabase) {
+        if (newPassphrase) {
+            newPassphrase->clear();
+        }
+        const QString error = QStringLiteral("No database is currently open.");
+        if (m_settingsDialog != nullptr) {
+            m_settingsDialog->setSecurityStatus(error, true);
+        }
+        emit passwordChanged(false, error);
+        emit databaseErrorOccurred(QStringLiteral("changePassword"), error);
+        return;
+    }
+
+    if (!newPassphrase || newPassphrase->view().empty()) {
+        const QString error = QStringLiteral("New password cannot be empty.");
+        if (m_settingsDialog != nullptr) {
+            m_settingsDialog->setSecurityStatus(error, true);
+        }
+        emit passwordChanged(false, error);
+        emit databaseErrorOccurred(QStringLiteral("changePassword"), error);
+        return;
+    }
+
+    DatabaseWorker* target = m_databaseWorker.data();
+    QMetaObject::invokeMethod(
+        target, [target, newPassphrase]() { target->rekeyDatabase(newPassphrase); },
+        Qt::QueuedConnection);
+}
+
+void MainWindow::handleDatabaseRekeyed(bool ok, const QString& error) {
+    if (ok) {
+        m_activeDbEncrypted = true;
+        if (m_settingsDialog != nullptr) {
+            m_settingsDialog->setDatabaseState(m_hasOpenDatabase, m_activeDbEncrypted,
+                                               m_activeDbPath);
+            m_settingsDialog->setSecurityStatus(tr("Password updated successfully."), false);
+        }
+        emit passwordChanged(true, QString{});
+        return;
+    }
+
+    if (m_settingsDialog != nullptr) {
+        m_settingsDialog->setSecurityStatus(error, true);
+    }
+    emit passwordChanged(false, error);
+    emit databaseErrorOccurred(QStringLiteral("changePassword"), error);
+}
+
+void MainWindow::setSpellCheckLanguage(const QString& locale, const QString& affPath,
+                                       const QString& dicPath) {
+    m_spellLocale = locale;
+    if (m_persistLastDatabasePath && !locale.trimmed().isEmpty()) {
+        QSettings settings;
+        settings.setValue(QStringLiteral("spell/language"), locale);
+    }
+    if (m_noteEditor != nullptr && m_noteEditor->spellChecker() != nullptr && !affPath.isEmpty() &&
+        !dicPath.isEmpty()) {
+        SpellChecker* checker = m_noteEditor->spellChecker();
+        checker->loadDictionary(affPath, dicPath);
+        if (checker->isEnabled()) {
+            checker->rehighlight();
+        }
+    }
+}
+
+void MainWindow::setTrashRetentionDays(int days) {
+    m_trashRetentionDays = std::clamp(days, 0, 3650);
+    if (m_persistLastDatabasePath) {
+        QSettings settings;
+        settings.setValue(QStringLiteral("storage/trashRetentionDays"), m_trashRetentionDays);
+    }
+}
+
+void MainWindow::setMaxBackups(int count) {
+    m_maxBackups = std::clamp(count, 0, 2);
+    if (m_persistLastDatabasePath) {
+        QSettings settings;
+        settings.setValue(QStringLiteral("storage/maxBackups"), m_maxBackups);
+    }
 }
 
 void MainWindow::closeCurrentVault() {
@@ -661,10 +846,11 @@ void MainWindow::runNewVaultWizard(bool isInitialSetup) {
     m_pendingOpenAllowPasswordRetry = false;
 
     DatabaseWorker* target = m_databaseWorker.data();
+    const int retentionDays = m_trashRetentionDays;
     QMetaObject::invokeMethod(
         target,
-        [target, targetPath, passphrase]() {
-            target->openDatabase(targetPath, passphrase, kDefaultTrashRetentionDays, true);
+        [target, targetPath, passphrase, retentionDays]() {
+            target->openDatabase(targetPath, passphrase, retentionDays, true);
         },
         Qt::QueuedConnection);
 }
@@ -736,10 +922,11 @@ void MainWindow::openExistingVault(const QString& targetPath) {
     m_pendingOpenAllowPasswordRetry = encrypted;
 
     DatabaseWorker* target = m_databaseWorker.data();
+    const int retentionDays = m_trashRetentionDays;
     QMetaObject::invokeMethod(
         target,
-        [target, targetPath, passphrase]() {
-            target->openDatabase(targetPath, passphrase, kDefaultTrashRetentionDays, false);
+        [target, targetPath, passphrase, retentionDays]() {
+            target->openDatabase(targetPath, passphrase, retentionDays, false);
         },
         Qt::QueuedConnection);
 }
@@ -868,10 +1055,11 @@ void MainWindow::handleDatabaseOpened(bool ok, const QString& error,
                 m_pendingOpenIsEncrypted = true;
                 m_pendingOpenAllowPasswordRetry = true;
                 DatabaseWorker* target = m_databaseWorker.data();
+                const int retentionDays = m_trashRetentionDays;
                 QMetaObject::invokeMethod(
                     target,
-                    [target, dbPath, retryPass]() {
-                        target->openDatabase(dbPath, retryPass, kDefaultTrashRetentionDays, false);
+                    [target, dbPath, retryPass, retentionDays]() {
+                        target->openDatabase(dbPath, retryPass, retentionDays, false);
                     },
                     Qt::QueuedConnection);
                 return;
@@ -887,6 +1075,10 @@ void MainWindow::handleDatabaseOpened(bool ok, const QString& error,
     m_hasOpenDatabase = true;
     m_activeDbEncrypted = isEncrypted;
     saveLastDatabasePath(m_activeDbPath);
+
+    if (m_settingsDialog != nullptr) {
+        m_settingsDialog->setDatabaseState(true, m_activeDbEncrypted, m_activeDbPath);
+    }
 
     if (m_sessionController != nullptr) {
         m_sessionController->startSession();
