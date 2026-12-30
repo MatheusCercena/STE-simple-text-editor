@@ -122,6 +122,7 @@ set(STE_UI_SOURCES
         src/ui/NoteEditor.h
         src/ui/NoteEditor.cpp
         src/ui/NoteEditor_Formatting.cpp
+        src/ui/NoteEditor_Images.cpp
         src/ui/NoteEditor_Internal.h
         src/ui/NoteEditor_Zoom.cpp
         src/ui/PasswordDialog.h

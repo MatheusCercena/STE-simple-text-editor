@@ -77,6 +77,12 @@ void MainWindow::wireSessionController() {
     if (m_noteEditor != nullptr) {
         connect(m_noteEditor, &NoteEditor::imageInsertRequested, m_sessionController,
                 &SessionController::submitPendingImage);
+        connect(m_noteEditor, &NoteEditor::imageLoadRequested, m_sessionController,
+                &SessionController::requestImageLoad);
+        connect(m_sessionController, &SessionController::imageDecoded, m_noteEditor,
+                &NoteEditor::applyDecodedImage);
+        connect(m_sessionController, &SessionController::imageLoadFailed, m_noteEditor,
+                [this](ImageId id, const QString&) { m_noteEditor->markImageLoadFailed(id); });
         connect(m_noteEditor, &NoteEditor::activeDocumentContentsChanged, this, [this]() {
             if (m_loadingNoteContent || m_noteEditor->isInternalFormatUpdate()) {
                 return;

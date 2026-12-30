@@ -127,6 +127,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
             connect(m_sessionController, &SessionController::requestStoreImage, worker,
                     &DatabaseWorker::storeImageAsync, Qt::QueuedConnection));
         m_workerConnections.push_back(
+            connect(m_sessionController, &SessionController::requestFetchImageBlob, worker,
+                    &DatabaseWorker::fetchImageBlob, Qt::QueuedConnection));
+        m_workerConnections.push_back(
             connect(m_sessionController, &SessionController::requestReleaseMemory, worker,
                     &DatabaseWorker::releaseMemory, Qt::QueuedConnection));
         m_workerConnections.push_back(
@@ -138,6 +141,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
         m_workerConnections.push_back(
             connect(worker, &DatabaseWorker::imageStored, m_sessionController,
                     &SessionController::onImageStored, Qt::QueuedConnection));
+        m_workerConnections.push_back(
+            connect(worker, &DatabaseWorker::imageBlobLoaded, m_sessionController,
+                    &SessionController::onImageBlobLoaded, Qt::QueuedConnection));
         m_sessionController->startSession();
     }
 }

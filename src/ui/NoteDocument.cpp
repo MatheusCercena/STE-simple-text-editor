@@ -2,15 +2,23 @@
 
 #include "utils/FontRegistry.h"
 
+#include <QColor>
+#include <QList>
+#include <QPainter>
 #include <QRegularExpression>
 #include <QSet>
 #include <QString>
 #include <QTextBlock>
 #include <QTextBlockFormat>
 #include <QTextCursor>
+#include <QTextFragment>
+#include <QTextImageFormat>
 #include <QtNumeric>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
+#include <memory>
 
 namespace ste {
 
@@ -20,6 +28,8 @@ constexpr QLatin1StringView kInternalScheme("db");
 constexpr QLatin1StringView kImageHost("img");
 constexpr QLatin1StringView kPendingUnderscorePrefix("pending_");
 constexpr QLatin1StringView kPendingSlashPrefix("pending/");
+constexpr qsizetype kPlaceholderCacheLimitBytes = 2LL * 1024LL * 1024LL;
+constexpr int kFallbackPlaceholderSizePx = 64;
 
 bool isExactPositiveDigits(QStringView view) {
     if (view.isEmpty()) {
@@ -45,20 +55,37 @@ QTextBlockFormat defaultLineSpacingFormat() {
     return format;
 }
 
+qsizetype clampToQsizetype(std::size_t bytes) {
+    constexpr std::size_t kMaxCost =
+        static_cast<std::size_t>(std::numeric_limits<qsizetype>::max());
+    return static_cast<qsizetype>(std::min(bytes, kMaxCost));
+}
+
+std::uint64_t placeholderSizeKey(const QSize& size) {
+    const std::uint64_t w = static_cast<std::uint64_t>(static_cast<std::uint32_t>(size.width()));
+    const std::uint64_t h = static_cast<std::uint64_t>(static_cast<std::uint32_t>(size.height()));
+    return (w << 32U) | h;
+}
+
 } // namespace
 
 NoteDocument::NoteDocument(QObject* parent) : QTextDocument(parent) {
+    m_decodedImages.setMaxCost(clampToQsizetype(kDefaultImageCacheLimitBytes));
+    m_placeholderCache.setMaxCost(kPlaceholderCacheLimitBytes);
+
     FontRegistry::ensureInitialized();
     setDefaultFont(FontRegistry::defaultFont(kDefaultFontPointSize));
     applyDefaultLineSpacing();
 
     connect(this, &QTextDocument::contentsChange, this,
             [this](int position, int /*charsRemoved*/, int charsAdded) {
+                m_imageDimensionsIndexed = false;
                 applyDefaultLineSpacingToRange(position, charsAdded);
             });
     // QTextDocument::setHtml() imports blocks without emitting contentsChange() for
     // the imported content, so ensure bulk loads (empty undo/redo stacks) also enforce NFR-21.
     connect(this, &QTextDocument::contentsChanged, this, [this]() {
+        m_imageDimensionsIndexed = false;
         if (!m_applyingLineSpacing && availableUndoSteps() == 0 && availableRedoSteps() == 0) {
             applyDefaultLineSpacing();
         }
@@ -66,18 +93,20 @@ NoteDocument::NoteDocument(QObject* parent) : QTextDocument(parent) {
 }
 
 std::size_t NoteDocument::imageCacheLimitBytes() const noexcept {
-    return m_imageCacheLimitBytes;
+    return static_cast<std::size_t>(std::max<qsizetype>(0, m_decodedImages.maxCost()));
+}
+
+std::size_t NoteDocument::imageCacheUsedBytes() const noexcept {
+    return static_cast<std::size_t>(std::max<qsizetype>(0, m_decodedImages.totalCost()));
 }
 
 void NoteDocument::setImageCacheLimitBytes(std::size_t bytes) {
-    m_imageCacheLimitBytes = bytes;
-    evictIfOverBudget();
+    m_decodedImages.setMaxCost(clampToQsizetype(bytes));
 }
 
 void NoteDocument::clearImageCache() {
     m_decodedImages.clear();
-    m_imageLruOrder.clear();
-    m_imageCacheUsedBytes = 0;
+    m_placeholderCache.clear();
     m_pendingImages.clear();
 }
 
@@ -86,28 +115,34 @@ void NoteDocument::registerDecodedImage(ImageId id, const QImage& image) {
         return;
     }
 
-    const std::size_t imageBytes =
-        std::max<std::size_t>(1, static_cast<std::size_t>(image.sizeInBytes()));
-
-    auto existing = m_decodedImages.find(id);
-    if (existing != m_decodedImages.end()) {
-        m_imageCacheUsedBytes -= existing->bytes;
-        m_imageLruOrder.erase(existing->lruIt);
-        m_decodedImages.erase(existing);
-    }
-
-    if (imageBytes > m_imageCacheLimitBytes) {
+    const qsizetype cost = std::max<qsizetype>(1, static_cast<qsizetype>(image.sizeInBytes()));
+    if (cost > m_decodedImages.maxCost()) {
+        m_decodedImages.remove(id);
         return;
     }
 
-    m_imageLruOrder.push_front(id);
-    m_decodedImages.insert(id, CachedImageEntry{
-                                   .image = image,
-                                   .bytes = imageBytes,
-                                   .lruIt = m_imageLruOrder.begin(),
-                               });
-    m_imageCacheUsedBytes += imageBytes;
-    evictIfOverBudget();
+    // QCache::insert always takes ownership of the passed pointer (deleting it if rejected).
+    auto entry = std::make_unique<QImage>(image);
+    m_decodedImages.insert(id, entry.release(), cost);
+}
+
+bool NoteDocument::hasDecodedImage(ImageId id) const {
+    return id > 0 && m_decodedImages.contains(id);
+}
+
+int NoteDocument::decodedImageCount() const noexcept {
+    return static_cast<int>(m_decodedImages.count());
+}
+
+bool NoteDocument::retainOnlyDecodedImages(const QSet<ImageId>& keepIds) {
+    bool removedAny = false;
+    const QList<ImageId> keys = m_decodedImages.keys();
+    for (const ImageId id : keys) {
+        if (!keepIds.contains(id)) {
+            removedAny = m_decodedImages.remove(id) || removedAny;
+        }
+    }
+    return removedAny;
 }
 
 void NoteDocument::registerPendingImage(int tempToken, const QImage& image) {
@@ -133,6 +168,49 @@ bool NoteDocument::resolvePendingImage(int tempToken, ImageId finalId) {
     return true;
 }
 
+bool NoteDocument::containsImageId(ImageId id) const {
+    if (id <= 0) {
+        return false;
+    }
+    ensureImageDimensionsIndexed();
+    return m_imageDimensions.contains(id);
+}
+
+QSize NoteDocument::imageDimensionsForId(ImageId id) const {
+    if (id <= 0) {
+        return {};
+    }
+    ensureImageDimensionsIndexed();
+    return m_imageDimensions.value(id);
+}
+
+std::optional<ImageId> NoteDocument::parseImageId(const QUrl& url) {
+    if (!url.isValid() || url.scheme().compare(kInternalScheme, Qt::CaseInsensitive) != 0 ||
+        url.host().compare(kImageHost, Qt::CaseInsensitive) != 0) {
+        return std::nullopt;
+    }
+    if (!url.query().isEmpty() || !url.fragment().isEmpty() || url.port() != -1 ||
+        !url.userInfo().isEmpty()) {
+        return std::nullopt;
+    }
+
+    QString path = url.path();
+    if (!path.startsWith(QLatin1Char('/'))) {
+        return std::nullopt;
+    }
+    path.remove(0, 1);
+    if (!isExactPositiveDigits(path)) {
+        return std::nullopt;
+    }
+
+    bool ok = false;
+    const ImageId id = path.toLongLong(&ok);
+    if (!ok || id <= 0) {
+        return std::nullopt;
+    }
+    return id;
+}
+
 std::vector<ImageId> NoteDocument::extractImageIds(const QString& html) {
     std::vector<ImageId> ids;
     if (html.isEmpty()) {
@@ -148,30 +226,10 @@ std::vector<ImageId> NoteDocument::extractImageIds(const QString& html) {
     while (it.hasNext()) {
         const QRegularExpressionMatch match = it.next();
         const QString rawUrl = !match.captured(1).isEmpty() ? match.captured(1) : match.captured(2);
-        const QUrl url(rawUrl.trimmed());
-        if (!url.isValid() || url.scheme().compare(kInternalScheme, Qt::CaseInsensitive) != 0 ||
-            url.host().compare(kImageHost, Qt::CaseInsensitive) != 0) {
-            continue;
-        }
-        if (!url.query().isEmpty() || !url.fragment().isEmpty() || url.port() != -1 ||
-            !url.userInfo().isEmpty()) {
-            continue;
-        }
-
-        QString path = url.path();
-        if (!path.startsWith(QLatin1Char('/'))) {
-            continue;
-        }
-        path.remove(0, 1);
-        if (!isExactPositiveDigits(path)) {
-            continue;
-        }
-
-        bool ok = false;
-        const ImageId id = path.toLongLong(&ok);
-        if (ok && id > 0 && !seen.contains(id)) {
-            seen.insert(id);
-            ids.push_back(id);
+        const std::optional<ImageId> id = parseImageId(QUrl(rawUrl.trimmed()));
+        if (id.has_value() && !seen.contains(*id)) {
+            seen.insert(*id);
+            ids.push_back(*id);
         }
     }
     return ids;
@@ -254,25 +312,30 @@ QVariant NoteDocument::loadResource(int type, const QUrl& name) {
         return {};
     }
 
-    if (!isExactPositiveDigits(path)) {
+    const std::optional<ImageId> parsedId = parseImageId(name);
+    if (!parsedId.has_value()) {
         return {};
     }
+    const ImageId id = *parsedId;
 
-    bool ok = false;
-    const ImageId id = path.toLongLong(&ok);
-    if (!ok || id <= 0) {
-        return {};
-    }
-
-    auto cachedIt = m_decodedImages.find(id);
-    if (cachedIt != m_decodedImages.end()) {
-        m_imageLruOrder.splice(m_imageLruOrder.begin(), m_imageLruOrder, cachedIt->lruIt);
-        cachedIt->lruIt = m_imageLruOrder.begin();
-        return QVariant::fromValue(cachedIt->image);
+    if (const QImage* cached = m_decodedImages.object(id); cached != nullptr) {
+        return QVariant::fromValue(*cached);
     }
 
     emit imageRequested(id);
-    return {};
+
+    // NFR-12: return a lightweight exact-dimension placeholder for unloaded document images
+    // so QTextDocument layout preserves exact scrollbar geometry without blocking the UI thread.
+    ensureImageDimensionsIndexed();
+    auto dimIt = m_imageDimensions.constFind(id);
+    if (dimIt == m_imageDimensions.constEnd()) {
+        return {};
+    }
+
+    const QSize targetSize = dimIt.value().isValid()
+                                 ? dimIt.value()
+                                 : QSize(kFallbackPlaceholderSizePx, kFallbackPlaceholderSizePx);
+    return QVariant::fromValue(placeholderForSize(targetSize));
 }
 
 void NoteDocument::applyDefaultLineSpacingToRange(int position, int charsAdded) {
@@ -340,16 +403,68 @@ void NoteDocument::applyDefaultLineSpacingToRange(int position, int charsAdded) 
     m_applyingLineSpacing = false;
 }
 
-void NoteDocument::evictIfOverBudget() {
-    while (m_imageCacheUsedBytes > m_imageCacheLimitBytes && !m_imageLruOrder.empty()) {
-        const ImageId oldestId = m_imageLruOrder.back();
-        m_imageLruOrder.pop_back();
-        auto it = m_decodedImages.find(oldestId);
-        if (it != m_decodedImages.end()) {
-            m_imageCacheUsedBytes -= it->bytes;
-            m_decodedImages.erase(it);
+void NoteDocument::ensureImageDimensionsIndexed() const {
+    if (m_imageDimensionsIndexed) {
+        return;
+    }
+
+    m_imageDimensions.clear();
+    for (QTextBlock block = begin(); block.isValid(); block = block.next()) {
+        for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (!fragment.isValid() || !fragment.charFormat().isImageFormat()) {
+                continue;
+            }
+            const QTextImageFormat imgFmt = fragment.charFormat().toImageFormat();
+            const std::optional<ImageId> id = parseImageId(QUrl(imgFmt.name()));
+            if (!id.has_value()) {
+                continue;
+            }
+
+            QSize dims;
+            if (imgFmt.width() > 0.0 && imgFmt.height() > 0.0) {
+                dims = QSize(std::max(1, static_cast<int>(std::lround(imgFmt.width()))),
+                             std::max(1, static_cast<int>(std::lround(imgFmt.height()))));
+            }
+            auto existing = m_imageDimensions.find(*id);
+            if (existing == m_imageDimensions.end() || !existing.value().isValid()) {
+                m_imageDimensions.insert(*id, dims);
+            }
         }
     }
+    m_imageDimensionsIndexed = true;
+}
+
+QImage NoteDocument::placeholderForSize(const QSize& size) const {
+    if (!size.isValid() || size.width() <= 0 || size.height() <= 0) {
+        return {};
+    }
+
+    const std::uint64_t key = placeholderSizeKey(size);
+    if (const QImage* cached = m_placeholderCache.object(key); cached != nullptr) {
+        return *cached;
+    }
+
+    // 1-bit monochrome indexed image (32x smaller than ARGB32) with dark-theme fill + subtle frame.
+    QImage placeholder(size, QImage::Format_Mono);
+    placeholder.setColorCount(2);
+    placeholder.setColor(0, qRgb(0x12, 0x12, 0x12));
+    placeholder.setColor(1, qRgb(0x2A, 0x2A, 0x2A));
+    placeholder.fill(0);
+
+    if (size.width() >= 2 && size.height() >= 2) {
+        QPainter painter(&placeholder);
+        painter.setPen(QColor(0x2A, 0x2A, 0x2A));
+        painter.drawRect(0, 0, size.width() - 1, size.height() - 1);
+    }
+
+    const qsizetype cost =
+        std::max<qsizetype>(1, static_cast<qsizetype>(placeholder.sizeInBytes()));
+    if (cost <= m_placeholderCache.maxCost()) {
+        auto entry = std::make_unique<QImage>(placeholder);
+        m_placeholderCache.insert(key, entry.release(), cost);
+    }
+    return placeholder;
 }
 
 } // namespace ste

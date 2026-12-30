@@ -270,3 +270,17 @@ add_test(NAME test_image_insertion COMMAND test_image_insertion)
 set_tests_properties(test_image_insertion PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_image_lazy_loading
+        test_image_lazy_loading.cpp
+)
+
+target_link_libraries(test_image_lazy_loading PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_image_lazy_loading COMMAND test_image_lazy_loading)
+set_tests_properties(test_image_lazy_loading PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

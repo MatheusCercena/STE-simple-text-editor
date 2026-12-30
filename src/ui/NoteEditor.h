@@ -7,6 +7,7 @@
 #include <QImage>
 #include <QMetaObject>
 #include <QPoint>
+#include <QSet>
 #include <QTextEdit>
 #include <Qt>
 
@@ -18,6 +19,7 @@ class QMenu;
 class QMimeData;
 class QMouseEvent;
 class QPaintEvent;
+class QResizeEvent;
 class QShortcut;
 class QTextCharFormat;
 class QTimer;
@@ -109,12 +111,16 @@ public:
 
     void jumpToBlock(int blockNumber);
     void triggerVisibleImagesLoad();
+    void applyDecodedImage(ImageId id, const QImage& image);
+    void markImageLoadFailed(ImageId id);
+    QSet<ImageId> visibleImageIds() const;
 
 signals:
     void zoomPercentChanged(int percent);
     void formatStateChanged(const ste::EditorFormatState& state);
     void activeDocumentContentsChanged();
     void imageInsertRequested(int tempToken, const QImage& image);
+    void imageLoadRequested(ste::ImageId id);
 
 protected:
     bool canInsertFromMimeData(const QMimeData* source) const override;
@@ -123,6 +129,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
 
 private:
@@ -148,6 +155,7 @@ private:
     int m_nextPendingImageToken = 1;
     QImage m_cachedClipboardImage;
     QTimer* m_clipboardCacheTimer = nullptr;
+    QSet<ImageId> m_requestedImageIds;
     std::function<bool()> m_richPasteConfirmCallback;
     std::function<QString()> m_imageFilePickerCallback;
 };

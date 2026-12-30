@@ -19,6 +19,7 @@
 #include <QPalette>
 #include <QPixmap>
 #include <QScopedValueRollback>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QString>
 #include <QTextBlock>
@@ -139,6 +140,10 @@ NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
     if (QClipboard* clipboard = QApplication::clipboard(); clipboard != nullptr) {
         connect(clipboard, &QClipboard::dataChanged, this, &NoteEditor::clearClipboardImageCache);
     }
+
+    if (QScrollBar* vbar = verticalScrollBar(); vbar != nullptr) {
+        connect(vbar, &QScrollBar::valueChanged, this, [this](int) { triggerVisibleImagesLoad(); });
+    }
 }
 
 NoteDocument* NoteEditor::noteDocument() const noexcept {
@@ -154,6 +159,12 @@ void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
     if (m_docContentsChangedConn) {
         QObject::disconnect(m_docContentsChangedConn);
     }
+
+    // NFR-12: fully clear decoded image RAM cache when switching away from a node document.
+    if (m_noteDocument != nullptr && m_noteDocument != target) {
+        m_noteDocument->clearImageCache();
+    }
+    m_requestedImageIds.clear();
 
     m_noteDocument = target;
     {
@@ -323,10 +334,6 @@ void NoteEditor::jumpToBlock(int blockNumber) {
     QTextCursor cursor(block);
     setTextCursor(cursor);
     ensureCursorVisible();
-}
-
-void NoteEditor::triggerVisibleImagesLoad() {
-    // Implemented in M3.3 (viewport-based lazy loading).
 }
 
 bool NoteEditor::canInsertFromMimeData(const QMimeData* source) const {

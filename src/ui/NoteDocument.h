@@ -2,14 +2,18 @@
 
 #include "utils/Types.h"
 
+#include <QCache>
 #include <QHash>
 #include <QImage>
+#include <QSet>
+#include <QSize>
 #include <QTextDocument>
 #include <QUrl>
 #include <QVariant>
 
 #include <cstddef>
-#include <list>
+#include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace ste {
@@ -18,15 +22,31 @@ class NoteDocument : public QTextDocument {
     Q_OBJECT
 
 public:
+    static constexpr std::size_t kDefaultImageCacheLimitBytes = 40ULL * 1024ULL * 1024ULL;
+    static constexpr std::size_t kMinRecommendedImageCacheBytes = 30ULL * 1024ULL * 1024ULL;
+    static constexpr std::size_t kMaxRecommendedImageCacheBytes = 50ULL * 1024ULL * 1024ULL;
+
     explicit NoteDocument(QObject* parent = nullptr);
 
     std::size_t imageCacheLimitBytes() const noexcept;
+    std::size_t imageCacheUsedBytes() const noexcept;
     void setImageCacheLimitBytes(std::size_t bytes);
     void clearImageCache();
     void registerDecodedImage(ImageId id, const QImage& image);
+    bool hasDecodedImage(ImageId id) const;
+    int decodedImageCount() const noexcept;
+    bool retainOnlyDecodedImages(const QSet<ImageId>& keepIds);
+
     void registerPendingImage(int tempToken, const QImage& image);
     QImage takePendingImage(int tempToken);
     bool resolvePendingImage(int tempToken, ImageId finalId);
+
+    bool containsImageId(ImageId id) const;
+    QSize imageDimensionsForId(ImageId id) const;
+
+    // Parses a strict db://img/<positive-id> URL; returns std::nullopt for pending_* or external
+    // schemes (NFR-18).
+    static std::optional<ImageId> parseImageId(const QUrl& url);
 
     // Extracts unique, ordered ImageIds from <img src="db://img/<id>"> tags (ignoring pending_*).
     static std::vector<ImageId> extractImageIds(const QString& html);
@@ -45,19 +65,14 @@ protected:
     QVariant loadResource(int type, const QUrl& name) override;
 
 private:
-    struct CachedImageEntry {
-        QImage image;
-        std::size_t bytes = 0;
-        std::list<ImageId>::iterator lruIt;
-    };
-
     void applyDefaultLineSpacingToRange(int position, int charsAdded);
-    void evictIfOverBudget();
+    void ensureImageDimensionsIndexed() const;
+    QImage placeholderForSize(const QSize& size) const;
 
-    std::size_t m_imageCacheLimitBytes = 40ULL * 1024ULL * 1024ULL;
-    std::size_t m_imageCacheUsedBytes = 0;
-    std::list<ImageId> m_imageLruOrder;
-    QHash<ImageId, CachedImageEntry> m_decodedImages;
+    QCache<ImageId, QImage> m_decodedImages;
+    mutable QCache<std::uint64_t, QImage> m_placeholderCache;
+    mutable QHash<ImageId, QSize> m_imageDimensions;
+    mutable bool m_imageDimensionsIndexed = false;
     QHash<int, QImage> m_pendingImages;
     bool m_applyingLineSpacing = false;
     int m_appliedZoomPercent = 100;

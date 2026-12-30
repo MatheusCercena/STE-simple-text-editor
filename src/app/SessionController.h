@@ -3,6 +3,7 @@
 #include "services/NoteCache.h"
 #include "utils/Types.h"
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QImage>
 #include <QObject>
@@ -15,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -62,6 +64,7 @@ public:
     bool flushNow();
     void invalidateNode(NodeId id);
     void submitPendingImage(int tempToken, const QImage& image);
+    void requestImageLoad(ImageId imageId);
     void handleMinimized();
     void handleRestored();
     void clearSession();
@@ -86,6 +89,8 @@ signals:
     void nodeSaveCompleted(ste::NodeId id, bool ok, const QString& error);
     void imageReady(ste::NodeId nodeId, int tempToken, ste::ImageId finalId, int width, int height);
     void imageInsertFailed(ste::NodeId nodeId, int tempToken, const QString& error);
+    void imageDecoded(ste::ImageId imageId, const QImage& image);
+    void imageLoadFailed(ste::ImageId imageId, const QString& error);
 
     // Outbound async requests connected to DatabaseWorker slots (Qt::AutoConnection).
     void requestFetchNodeContent(ste::NodeId id);
@@ -93,6 +98,7 @@ signals:
                                 const std::vector<ste::ImageId>& imageIds);
     void requestStoreImage(ste::NodeId nodeId, int tempToken, const ste::EncodedImage& img,
                            bool dedup);
+    void requestFetchImageBlob(ste::ImageId imageId);
     void requestReleaseMemory();
 
 public slots:
@@ -100,6 +106,7 @@ public slots:
     void onNodeSaved(ste::NodeId id, bool ok, const QString& error);
     void onImageStored(ste::NodeId nodeId, int tempToken, ste::ImageId finalId,
                        const QString& error);
+    void onImageBlobLoaded(ste::ImageId imageId, const QByteArray& webpBlob);
 
 private slots:
     void onAutoSaveTimeout();
@@ -121,6 +128,8 @@ private:
     };
     std::map<std::pair<NodeId, int>, InFlightImageJob> m_inFlightImages;
     std::map<std::pair<NodeId, qint64>, int> m_inFlightByCacheKey;
+    std::unordered_set<ImageId> m_inFlightImageLoads;
+    std::uint64_t m_imageLoadGeneration = 0;
 
     std::optional<NodeId> m_activeNodeId;
     std::optional<NodeId> m_pendingFetchNodeId;

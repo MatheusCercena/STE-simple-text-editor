@@ -38,12 +38,16 @@ SessionController::SessionController(DatabaseWorker* worker, QObject* parent,
                 &DatabaseWorker::saveNodeContent);
         connect(this, &SessionController::requestStoreImage, m_worker,
                 &DatabaseWorker::storeImageAsync);
+        connect(this, &SessionController::requestFetchImageBlob, m_worker,
+                &DatabaseWorker::fetchImageBlob);
         connect(this, &SessionController::requestReleaseMemory, m_worker,
                 &DatabaseWorker::releaseMemory);
         connect(m_worker, &DatabaseWorker::nodeContentLoaded, this,
                 &SessionController::onNodeContentLoaded);
         connect(m_worker, &DatabaseWorker::nodeSaved, this, &SessionController::onNodeSaved);
         connect(m_worker, &DatabaseWorker::imageStored, this, &SessionController::onImageStored);
+        connect(m_worker, &DatabaseWorker::imageBlobLoaded, this,
+                &SessionController::onImageBlobLoaded);
     }
 }
 
@@ -95,6 +99,8 @@ void SessionController::selectNode(NodeId id) {
     m_activeNodeId = id;
     m_isDirty = false;
     ++m_editRevision;
+    ++m_imageLoadGeneration;
+    m_inFlightImageLoads.clear();
     m_pendingFetchNodeId.reset();
     if (!flushedPrevious) {
         if (m_lastSavedAt.isValid()) {
@@ -237,6 +243,16 @@ void SessionController::submitPendingImage(int tempToken, const QImage& image) {
     });
 }
 
+void SessionController::requestImageLoad(ImageId imageId) {
+    if (imageId <= 0) {
+        return;
+    }
+    if (!m_inFlightImageLoads.insert(imageId).second) {
+        return;
+    }
+    emit requestFetchImageBlob(imageId);
+}
+
 void SessionController::handleMinimized() {
     if (m_isMinimized) {
         return;
@@ -268,6 +284,8 @@ void SessionController::clearSession() {
     m_cache.clear();
     m_inFlightImages.clear();
     m_inFlightByCacheKey.clear();
+    m_inFlightImageLoads.clear();
+    ++m_imageLoadGeneration;
 
     m_sessionActive = false;
     m_isMinimized = false;
@@ -412,6 +430,44 @@ void SessionController::onImageStored(NodeId nodeId, int tempToken, ImageId fina
     for (const int extraToken : coalesced) {
         emit imageReady(nodeId, extraToken, finalId, dimensions.width(), dimensions.height());
     }
+}
+
+void SessionController::onImageBlobLoaded(ImageId imageId, const QByteArray& webpBlob) {
+    if (!m_inFlightImageLoads.contains(imageId)) {
+        return;
+    }
+    if (webpBlob.isEmpty()) {
+        m_inFlightImageLoads.erase(imageId);
+        emit imageLoadFailed(imageId, QStringLiteral("Image blob not found"));
+        return;
+    }
+
+    const QPointer<SessionController> self(this);
+    const std::uint64_t generation = m_imageLoadGeneration;
+
+    (void)QtConcurrent::run(&m_imageThreadPool, [self, imageId, generation, webpBlob]() {
+        Result<QImage> decoded = ImagePipeline::decodeWebP(webpBlob);
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, imageId, generation, decoded = std::move(decoded)]() {
+                if (!self || self->m_imageLoadGeneration != generation) {
+                    return;
+                }
+                self->m_inFlightImageLoads.erase(imageId);
+                if (!decoded.ok() || decoded.value->isNull()) {
+                    const QString err = decoded.error.isEmpty()
+                                            ? QStringLiteral("Failed to decode WebP image")
+                                            : decoded.error;
+                    emit self->imageLoadFailed(imageId, err);
+                    return;
+                }
+                emit self->imageDecoded(imageId, *decoded.value);
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void SessionController::onAutoSaveTimeout() {
