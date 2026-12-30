@@ -18,6 +18,10 @@
 #include <string_view>
 #include <vector>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 namespace {
 
 constexpr const char* kDemoPassphrase = "demo-session-pass";
@@ -63,6 +67,12 @@ void seedDemoDatabase(const QString& dbPath) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+#if defined(__GLIBC__)
+    // Pin glibc's mmap threshold at 128 KiB so large QImage/libwebp buffers are returned
+    // immediately to the OS on free() instead of staying in per-thread heap arenas (NFR-12).
+    mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+#endif
+
     QApplication app(argc, argv);
 
     // Disable all Qt UI transition effects globally (NFR-04, ADR 0005).

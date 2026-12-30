@@ -20,6 +20,10 @@
 #include <limits>
 #include <memory>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 namespace ste {
 
 namespace {
@@ -114,6 +118,8 @@ void NoteDocument::setImageCacheLimitBytes(std::size_t bytes) {
 }
 
 void NoteDocument::clearImageCache() {
+    const bool hadImages = !m_decodedImages.isEmpty() || !m_pendingImages.isEmpty() ||
+                           !m_attachedResourceIds.isEmpty() || !m_attachedPendingTokens.isEmpty();
     m_decodedImages.clear();
     m_placeholderCache.clear();
     m_pendingImages.clear();
@@ -122,6 +128,11 @@ void NoteDocument::clearImageCache() {
         addResource(QTextDocument::ImageResource, pendingUrlForToken(token), QVariant{});
     }
     m_attachedPendingTokens.clear();
+#if defined(__GLIBC__)
+    if (hadImages) {
+        malloc_trim(0);
+    }
+#endif
 }
 
 void NoteDocument::registerDecodedImage(ImageId id, const QImage& image) {
@@ -165,6 +176,9 @@ bool NoteDocument::retainOnlyDecodedImages(const QSet<ImageId>& keepIds) {
     }
     if (removedAny) {
         syncAttachedResources();
+#if defined(__GLIBC__)
+        malloc_trim(0);
+#endif
     }
     return removedAny;
 }

@@ -247,8 +247,11 @@ int NoteEditor::insertInlineImage(const QImage& image) {
 bool NoteEditor::resolvePendingImage(int tempToken, ImageId finalId, int width, int height) {
     const bool resolved =
         resolvePendingImageInDocument(m_noteDocument, tempToken, finalId, width, height);
-    if (resolved && viewport() != nullptr) {
-        viewport()->update();
+    if (resolved) {
+        triggerVisibleImagesLoad();
+        if (viewport() != nullptr) {
+            viewport()->update();
+        }
     }
     return resolved;
 }
