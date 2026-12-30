@@ -3,44 +3,44 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M5.2`
-- **Title:** Implement deterministic seeded offscreen QA soak test (`tests/test_qa_soak.cpp`) with warmup + RSS/Private_Dirty plateau and leak verification
+- **ID:** `M5.3`
+- **Title:** Implement automated microbenchmarks, I/O & SQLite pager profiling (`NFR-22`), and capture baseline report (`docs/working/PERF_BASELINE.md`)
 
 ## Allowed Reading (Strict)
-- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `scripts/profile_memory.sh`, `tests/test_vault_lifecycle.cpp`, `tests/test_spell_checker.cpp`
-- **Header only (API contract — do NOT read `.cpp`):** `src/ui/MainWindow.h`, `src/ui/MainToolbar.h`, `src/ui/SidebarWidget.h`, `src/ui/NoteEditor.h`, `src/ui/NoteDocument.h`, `src/models/NodeTreeModel.h`, `src/models/HeadingIndex.h`, `src/app/SessionController.h`, `src/persistence/DatabaseWorker.h`, `src/persistence/DatabaseRepository.h`, `src/services/SpellChecker.h`, `src/services/NoteCache.h`, `src/utils/Types.h`
-- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/working/M5_PERF_PLAYBOOK.md` (`Global Invariants` and `## M5.2`), `docs/living/SPEC.md` (`NFR-06`, `NFR-17`), `tests/CMakeLists.txt` (test registration, `QT_QPA_PLATFORM=offscreen`, and `STE_CORE_TEST_TARGETS` PCH reuse block)
+- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `scripts/profile_memory.sh`, `src/persistence/SqliteConnection.h`, `src/persistence/SqliteConnection.cpp`, `tests/test_qa_soak.cpp`
+- **Header only (API contract — do NOT read `.cpp`):** `src/persistence/DatabaseRepository.h`, `src/persistence/DatabaseWorker.h`, `src/models/NodeTreeModel.h`, `src/services/ImagePipeline.h`, `src/app/SessionController.h`, `src/ui/MainWindow.h`, `src/utils/SecureBuffer.h`, `src/utils/Types.h`
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/working/M5_PERF_PLAYBOOK.md` (`Global Invariants` and `## M5.3`), `docs/living/SPEC.md` (`NFR-01`, `NFR-05`, `NFR-17`, `NFR-22`), `tests/CMakeLists.txt` (test/executable registration, `QT_QPA_PLATFORM=offscreen`, and `STE_CORE_TEST_TARGETS` PCH reuse block)
 
 ## Scope and Deliverables
-1. **Deterministic offscreen QA soak test (`tests/test_qa_soak.cpp`):**
-   - Runs headless under `QT_QPA_PLATFORM=offscreen` against a temporary encrypted SQLCipher vault (`QTemporaryDir`).
-   - Uses `std::mt19937` seeded via `STE_SOAK_SEED` (default `42`) and iteration count configurable via `STE_SOAK_ITERATIONS` (default `60`, within the 50–150 range from `M5_PERF_PLAYBOOK.md`).
-   - Exercises a realistic mixed action catalog covering all 3 concurrency domains:
-     - Tree CRUD: create sibling/child, rename, move/reparent, duplicate subtree, soft-delete, restore, empty trash.
-     - Editing & formatting: insert text (valid + misspelled words), toggle headings H1–H3 (exercising `HeadingIndex`), Undo/Redo cycles.
-     - Rapid note switching across >15 nodes to exercise `NoteCache` LRU eviction (10 pages / 15 MB cap) and `NoteDocument` image cache clearing.
-     - `SpellChecker`: toggle ON, highlight block, run `suggestions()` on misspelled words, apply replacement via `QTextCursor`, toggle OFF and back ON (handle gracefully if no system dictionary is installed while asserting full behavior when a dictionary is present).
-     - Search: FTS5 global searches (including accented terms) and local searches.
-     - Image pipeline & lazy loading: generate synthetic `QImage`s (small transparent + large 1920x1080 color), insert, resize, scroll `QScrollBar`, switch away to verify decoded bitmap eviction.
-     - Light hibernation (`NFR-17`): dispatch `QWindowStateChangeEvent` minimize/restore cycles.
-   - Cleanly drains `DatabaseWorker`, `QThreadPool`, and `deleteLater()` queues via `QSignalSpy` + `QCoreApplication::processEvents()` at batch boundaries.
-   - Runs 2–3 warmup passes executing all action categories before recording baseline metrics, then logs `/proc/self/status` (`VmRSS`, `VmHWM`), `/proc/self/smaps_rollup` (`Private_Dirty`), and `QObject` child counts under `MainWindow`/`NoteEditor` at fixed intervals.
-   - Enforces pass/fail assertions:
-     - Fails (`QFAIL`) if net post-warmup `Private_Dirty` / `VmRSS` grows beyond the plateau threshold (> 3 MB net drift between early post-warmup checkpoint and final iteration; allow sanitizer overhead only under `__SANITIZE_ADDRESS__` if needed while still asserting strict plateau in non-ASan runs).
-     - Fails if `QObject` child counts grow monotonically across completed cycles.
-     - Fails on any `operationFailed` / DB integrity error.
-2. **CMake test registration (`tests/CMakeLists.txt`):**
-   - Register `test_qa_soak` with `QT_QPA_PLATFORM=offscreen` and include it in `STE_CORE_TEST_TARGETS` for PCH reuse.
-3. **Verification:**
-   - Verify `test_qa_soak` passes under `debug`, `debug-asan`, and `./scripts/profile_memory.sh test_qa_soak`.
+1. **SQLite pager cache metric helper (`src/persistence/SqliteConnection.h` / `.cpp`, if not already exposed):**
+   - Expose a lightweight read-only method (e.g., `cacheUsedBytes()`) querying `sqlite3_db_status(m_db, SQLITE_DBSTATUS_CACHE_USED, &cur, &hiw, 0)` so benchmarks and tests can measure pager RAM before/after `releaseMemory()` (`NFR-17`, `NFR-22`). Add a quick assertion in `tests/test_sqlite_connection.cpp` if added.
+2. **Automated microbenchmark suite (`tests/bench_performance.cpp`):**
+   - Self-contained C++20/Qt6 benchmark executable (no external Google Benchmark dependency required) built cleanly under both `debug` and `profile` presets, supporting `STE_BENCH_QUICK=1` for fast CTest smoke verification and full `10,000+` node runs by default.
+   - Measures and prints structured tables (median / p95 / min / max + `/proc/self/smaps_rollup` `Private_Dirty` + `VmRSS`) for:
+     - **10,000+ node encrypted SQLCipher vault:** KDF open time, `DatabaseRepository::loadAllActiveNodes()`, `NodeTreeModel::resetFromMetadata()`, and `Private_Dirty` RAM delta (documenting warm vs. cold page-cache conditions).
+     - **FTS5 search latency** over the 10,000+ node vault: rare term, high-match term, and accented/diacritic term (`unicode61 remove_diacritics 2`).
+     - **`ImagePipeline`:** encode latency + output byte size for (a) small `<600px` near-lossless, (b) `2560x1440` downscaled lossy (`use_sharp_yuv=1`), (c) transparent dark image (`needsWhiteBackground`), plus `decodeWebP()` latency.
+     - **Cold startup time:** launch-to-ready `MainWindow` latency under `QT_QPA_PLATFORM=offscreen`.
+     - **SQLite pager & Disk I/O (`NFR-05`, `NFR-17`):** `sqlite3_db_status(SQLITE_DBSTATUS_CACHE_USED)` before vs. after `releaseMemory()`, plus `/proc/self/io` write/syscall delta verifying zero DB writes during an idle window vs. a single edited auto-save cycle.
+3. **CLI profiling wrapper (`scripts/profile_perf.sh`):**
+   - Builds and runs `bench_performance` on the `profile` preset (`-O2 -g -fno-omit-frame-pointer`, no sanitizers).
+   - If `perf` is installed, captures `perf record -F 999 -g --call-graph fp` (or `dwarf`) and prints `perf report --stdio --no-children --percent-limit 1`; if `strace` is installed, captures `strace -f -e trace=write,pwrite64,fsync,fdatasync -c` for idle vs. auto-save verification; when optional host tools (`perf`, `strace`, `radeontop`) are missing, logs exact Arch install/manual commands without aborting the benchmark pipeline.
+4. **CMake registration (`tests/CMakeLists.txt`):**
+   - Register `bench_performance` (linking `ste_core` + `Qt6::Test`, included in `STE_CORE_TEST_TARGETS`) and register a fast CTest smoke run (`STE_BENCH_QUICK=1`, `QT_QPA_PLATFORM=offscreen`).
+5. **Baseline report (`docs/working/PERF_BASELINE.md`):**
+   - Record commit hash, compiler/flags, hardware summary, `M5.2` soak baseline (including the empirical `glibc` arena retention finding: `34.1 MB` with `M_ARENA_MAX=2` vs. `59.2–67.6 MB` default + `NoteEditor::m_lastNormalizedImage` 8.3 MB retention), all `M5.3` benchmark tables, `perf`/`strace` output (if installed), and a manual KDE Plasma `radeontop` VRAM validation checklist/slot.
 
 ## Files Allowed to Create/Edit
-- `tests/test_qa_soak.cpp`
+- `src/persistence/SqliteConnection.h` *(only if read-only `sqlite3_db_status` accessor is needed)*
+- `src/persistence/SqliteConnection.cpp` *(only if read-only `sqlite3_db_status` accessor is needed)*
+- `tests/test_sqlite_connection.cpp` *(only if testing the new `SqliteConnection` accessor)*
+- `tests/bench_performance.cpp`
+- `scripts/profile_perf.sh`
 - `tests/CMakeLists.txt`
-- `tests/lsan.supp` *(only if a proven false-positive external system library leak surfaces; never suppress `ste::*`)*
+- `docs/working/PERF_BASELINE.md`
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `tests/test_qa_soak.cpp` deterministically executes all listed mixed UI/worker/image/spell/hibernation actions using `STE_SOAK_SEED` (default `42`) with warmup + plateau logging (`VmRSS`, `VmHWM`, `Private_Dirty`, `QObject` counts).
-- [ ] Post-warmup memory plateau, bounded `QObject` count, and zero `operationFailed` / DB integrity errors are asserted and pass.
-- [ ] `./scripts/profile_memory.sh test_qa_soak` passes both `debug-asan` and `profile` + `heaptrack_print` phases cleanly.
+- [ ] `bench_performance` runs cleanly on the `profile` preset against a 10,000+ node encrypted vault and measures tree load/model reset, FTS5 searches (rare/high-match/accented), `ImagePipeline` encode/decode, cold startup, `sqlite3_db_status` before/after `releaseMemory()`, and idle vs. auto-save I/O.
+- [ ] `scripts/profile_perf.sh` executes the `profile` benchmark cleanly and runs `perf`/`strace` when installed (or reports exact commands cleanly when absent).
+- [ ] `docs/working/PERF_BASELINE.md` records reproducible baseline tables (hardware, compiler/flags, commit hash, M5.2 soak metrics, M5.3 microbenchmarks, and manual `radeontop` slot).
 - [ ] Build has 0 errors and 0 warnings; all tests pass (`ctest --preset debug --output-on-failure`).
