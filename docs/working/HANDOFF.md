@@ -11,9 +11,9 @@
 * **Profile & Sanitizer (`./scripts/profile_memory.sh test_qa_soak`):** Passing all 4 phases (`debug-asan` 0 errors/0 LSan leaks; `profile` + `heaptrack_print` peak heap `42.91 MB`)
 
 ## Current Open Items / Blockers
-* **M5.2 profiling findings for M5.4:** Default multi-thread `glibc` arenas inflate soak `Private_Dirty` (`34.1 MB` with `M_ARENA_MAX=2` vs. `59.2–67.6 MB` unbounded) and `VmHWM` (`101.9 MB` vs. `126.5 MB`); `NoteEditor::m_lastNormalizedImage` also retains an `8.3 MB` `1920x1080` `QImage` until `m_clipboardCacheTimer` fires.
-* **Host tools for M5.3:** `perf`, `strace`, `radeontop`, and Google Benchmark are not installed on this machine (`heaptrack` is installed). Install `perf`/`strace`/`radeontop` before `M5.3` if you want automated CPU/syscall/VRAM captures, or run `M5.3` directly using built-in C++20/`/proc/self/io`/`sqlite3_db_status` benchmarks.
-* **User decision:** `M5.0-refactor` deferred; `M6` TODOs (`PKGBUILD` Noto fonts, `WelcomeContent.cpp` review) tracked in `ROADMAP.md`.
+* **M5.3 environment ready:** `perf`, `strace`, `radeontop`, and `heaptrack` installed; `kernel.perf_event_paranoid=0` active; native C++20/Qt6 benchmarks only (no Google Benchmark). `radeontop` VRAM check remains manual in KDE Plasma/Wayland.
+* **Tracked for M5.4 (do not touch prod in M5.3; details in `M5_PERF_PLAYBOOK.md §M5.4`):** (1) `mallopt(M_ARENA_MAX, 2)` + quiescent `malloc_trim(0)` (`test_qa_soak` sets `M_ARENA_MAX=2` in its own `main()`, prod still uses glibc default: `59.2–67.6 MB` vs. `34.1 MB` `Private_Dirty`); (2) `NoteEditor::m_lastNormalizedImage` retains `~8.3 MB` (`1920x1080`) until `m_clipboardCacheTimer` fires.
+* **Deferred:** `M5.0-refactor` deferred by user; `M6` TODOs tracked in `ROADMAP.md`.
 
 ## Next Task
-* `M5.3`: Implement automated microbenchmarks, I/O & SQLite pager profiling (`NFR-22`), and capture `docs/working/PERF_BASELINE.md`
+* `M5.3`: Native C++20/Qt6 microbenchmarks (`profile` preset), `perf`/`strace`/SQLite pager profiling (`NFR-22`), and `docs/working/PERF_BASELINE.md`
