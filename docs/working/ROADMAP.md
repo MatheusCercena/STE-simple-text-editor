@@ -47,7 +47,7 @@
 - [x] **M4.1:** Implement integrated toolbar search (150–200 ms debounce, current node vs. all nodes via FTS5, next/previous buttons, FR-20).
 - [x] **M4.2:** Implement `SpellChecker` (`libhunspell` via on-demand `QSyntaxHighlighter` + toolbar toggle button, FR-19).
 - [x] **M4.3:** Implement `BackupService` (Online Backup API, up to 2 rotated copies, `.tmp` + atomic `rename()`, FR-26/NFR-19).
-- [ ] **M4.4:** Implement `PdfExporter` (white background / dark text conversion, FR-27) and `DatabaseExporter` (WAL checkpoint + export, FR-28).
+- [x] **M4.4:** Implement `PdfExporter` (white background / dark text conversion, FR-27) and `DatabaseExporter` (WAL checkpoint + export, FR-28).
 - [ ] **M4.5:** Implement Settings dialog (strict <= 4 clicks limit, FR-03), Change Password, Lock Session, and spell-check language selector (switch between installed Hunspell dictionaries + short Arch Linux install guide).
 
 ## M5 — Portable Mode, Packaging & Profiling (`v1.0.0`)
