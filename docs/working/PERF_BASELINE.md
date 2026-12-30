@@ -168,44 +168,32 @@ Breakdown of `ste::` inclusive hotspots (`--no-call-graph`) showing thread isola
 
 ---
 
-## 6. Pending Manual Validation: KDE Plasma / Wayland GPU, VRAM & GTT (`NFR-01`)
+## 6. Manual Validation: KDE Plasma / Wayland GPU, VRAM & RAM (`NFR-01`)
 
-> **Status:** **PENDING USER VALIDATION** — Real compositor VRAM/GTT measurement requires an active graphical KDE Plasma / Wayland session (cannot be measured under `QT_QPA_PLATFORM=offscreen`) and elevated GPU performance-counter permissions (`sudo`).
+> **Status:** **COMPLETED** (captured on `2026-12-30` in a real graphical KDE Plasma / Wayland session using `./build/profile/simple-text-editor`, PID `162372`, pre-`M5.4a` unoptimized production binary).
 >
-> **Hardware Note:** This machine uses an integrated **Intel Raptor Lake-P [UHD Graphics]** GPU (`lspci: 00:02.0`), which shares unified system RAM (GTT/shmem) rather than dedicated discrete AMD VRAM. Use `intel_gpu_top` and Linux DRM `fdinfo` below (or `radeontop` if testing on an AMD Radeon machine).
+> **Hardware Note:** This machine uses an integrated **Intel Raptor Lake-P [UHD Graphics]** GPU (`lspci: 00:02.0`), which shares unified system RAM rather than dedicated discrete AMD VRAM. Measurements were captured via `sudo intel_gpu_top -s 1000 -o -`, `/proc/<pid>/status`, `/proc/<pid>/smaps_rollup`, and `/proc/<pid>/fdinfo/*`.
 
-### Exact Manual Commands to Run on KDE Plasma / Wayland
+### Measured Results (`./build/profile/simple-text-editor` under KDE Plasma / Wayland)
 
-1. **Build the `profile` binary of the main app:**
-   ```bash
-   cmake --build --preset profile --target simple-text-editor
-   ```
-2. **Baseline before launching the app (Terminal 1):**
-   ```bash
-   # Intel UHD Graphics (this machine — Ctrl+C after ~5s):
-   sudo intel_gpu_top -J -s 1000 | head -n 40
-   # (On an AMD Radeon GPU instead, run:)
-   # sudo radeontop -d - -l 5
-   ```
-3. **Launch the app under Wayland (Terminal 2) and record per-process DRM memory + RSS across 3 states (Idle / Active Image Scrolling / Minimized):**
-   ```bash
-   ./build/profile/simple-text-editor &
-   STE_PID=$!
-   echo "PID=${STE_PID}"
-
-   # Inspect process RAM and any DRM/GPU GEM allocations (run in Idle, Active Scrolling, and Minimized):
-   grep -E "VmRSS|VmHWM" /proc/${STE_PID}/status
-   grep -E "Private_Dirty|Rss:" /proc/${STE_PID}/smaps_rollup
-   grep -H "drm-" /proc/${STE_PID}/fdinfo/* 2>/dev/null || echo "No direct DRM GPU fds opened (pure CPU raster confirmed)"
-   ```
-4. **While actively scrolling an image-heavy note and when minimized, re-check `intel_gpu_top` (and/or `radeontop` on AMD):**
-   ```bash
-   sudo intel_gpu_top -s 1000 -o - | head -n 20
-   ```
-
-| Scenario (KDE Plasma / Wayland) | GPU Engine Busy (%) | DRM / VRAM / GTT Delta | Process `VmRSS` / `Private_Dirty` | Notes |
+| Scenario (KDE Plasma / Wayland) | GPU Engine Busy (`intel_gpu_top`) | DRM / VRAM / GTT (`fdinfo`) | Process `VmRSS` / `Private_Dirty` / `VmHWM` | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| Desktop baseline (before launch) | _Pending_ | _Pending_ | — | |
-| App open & idle | _Pending_ | _Pending_ | _Pending_ | |
-| Active editing & image scrolling | _Pending_ | _Pending_ | _Pending_ | |
-| Minimized (`NFR-17`) | _Pending_ | _Pending_ | _Pending_ | |
+| Desktop baseline / App open & idle | `RCS 0.00%` (`RC6 97–98%`, `0.00 W`, `act 0–2 MHz`) | `0` DRM fds opened | `116,396 kB` / `32,580 kB` / `125,280 kB` | Pure CPU raster confirmed (`No direct DRM GPU fds opened`); `BCS/VCS/VECS = 0.00%` |
+| Active editing & image scrolling | `RCS 2.44%–7.99%` (`RC6 43–54%`, `0.07–0.13 W`, `act 61–82 MHz`) | `0` DRM fds opened | `116,680 kB` / `32,456 kB` / `125,968 kB` | Low RCS load from KWin Wayland compositing `wl_shm` frames; `BCS/VCS/VECS = 0.00%` |
+| Minimized (`NFR-17`, pre-`M5.4a`) | `RCS 0.56%–6.99%`* (`RC6 51–70%`, `0.05–0.11 W`, `act 10–64 MHz`) | `0` DRM fds opened | `116,680 kB` / `32,456 kB` / `125,968 kB` | *System-wide KWin activity from active terminals (`100%` 1st-sample transition spike on minimize); `Private_Dirty` unchanged before `M5.4a` quiescent `malloc_trim(0)` |
+
+### Key Conclusions (`NFR-01` & Pre-`M5.4` Wayland Baseline)
+* **Zero direct GPU/VRAM context (`NFR-01` confirmed):** `grep -H "drm-" /proc/162372/fdinfo/*` returned zero matches, confirming that the Qt 6 Widgets binary renders strictly via the CPU raster backend (`QPainter` -> `wl_shm`) with zero OpenGL/Vulkan/DRM context allocations inside the app process.
+* **Idle GPU power & clocks:** At idle, Intel UHD Graphics stays in `RC6 97–98%` (`0.00%` across `RCS`/`BCS`/`VCS`/`VECS`, `0.00 W`, `0–2 MHz`).
+* **Real Wayland pre-`M5.4a` RAM baseline:** Steady-state `Private_Dirty` is `31.8 MB` (`32,580 kB` idle, `32,456 kB` scrolling/minimized; `VmRSS = 113.7–113.9 MB`, `VmHWM = 123.0 MB`), providing a direct graphical baseline to compare against post-`M5.4` (`M_ARENA_MAX=2`, `M_MMAP_THRESHOLD=256 kB`, and quiescent `malloc_trim(0)`).
+
+### Reproduction Commands (Reference)
+```bash
+cmake --build --preset profile --target simple-text-editor
+timeout 5s sudo intel_gpu_top -s 1000 -o -
+./build/profile/simple-text-editor &
+STE_PID=$!
+grep -E "VmRSS|VmHWM" /proc/${STE_PID}/status
+grep -E "Private_Dirty|Rss:" /proc/${STE_PID}/smaps_rollup
+grep -H "drm-" /proc/${STE_PID}/fdinfo/* 2>/dev/null || echo "No direct DRM GPU fds opened (pure CPU raster confirmed)"
+```
