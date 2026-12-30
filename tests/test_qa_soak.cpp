@@ -16,6 +16,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QListWidget>
@@ -72,7 +73,8 @@ constexpr int kDefaultIterations = 60;
 constexpr int kWarmupPasses = 3;
 constexpr int kMinActiveNodes = 18;
 constexpr int kMaxActiveNodes = 26;
-constexpr std::int64_t kMaxPlateauDriftKb = 3072; // 3 MB net drift cap after warmup plateau.
+constexpr std::int64_t kMaxPlateauDriftKb = 3072;    // 3 MB net drift cap (baseline -> final).
+constexpr std::int64_t kMaxSecondHalfDriftKb = 1536; // 1.5 MB cap (midpoint -> final).
 constexpr int kMaxQObjectDrift = 25;
 
 std::shared_ptr<ste::SecureBuffer> makePassphrase(const char* text) {
@@ -104,11 +106,11 @@ int readIterationsFromEnv() {
 
 struct MemorySnapshot {
     int checkpoint = 0;
-    std::int64_t rawVmRssKb = -1;
-    std::int64_t rawPrivateDirtyKb = -1;
     std::int64_t vmRssKb = -1;
     std::int64_t vmHwmKb = -1;
     std::int64_t privateDirtyKb = -1;
+    int openFds = -1;
+    int threadCount = -1;
     int mainWindowQObjects = 0;
     int noteEditorQObjects = 0;
 };
@@ -124,7 +126,7 @@ bool isRunningUnderHeaptrack() {
     return false;
 }
 
-std::int64_t parseProcKbField(const QString& path, const QByteArray& prefix) {
+std::int64_t parseProcIntField(const QString& path, const QByteArray& prefix) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         return -1;
@@ -148,21 +150,25 @@ std::int64_t parseProcKbField(const QString& path, const QByteArray& prefix) {
     return -1;
 }
 
+int countOpenFileDescriptors() {
+    const QDir fdDir(QStringLiteral("/proc/self/fd"));
+    if (!fdDir.exists()) {
+        return -1;
+    }
+    return static_cast<int>(fdDir.entryList(QDir::NoDotAndDotDot | QDir::AllEntries).size());
+}
+
+// Captures raw process metrics without invoking malloc_trim (avoids observer effect during soak).
 MemorySnapshot captureMetrics(int checkpoint, const ste::MainWindow& window) {
     MemorySnapshot snap;
     snap.checkpoint = checkpoint;
-    snap.rawVmRssKb = parseProcKbField(QStringLiteral("/proc/self/status"), "VmRSS:");
-    snap.rawPrivateDirtyKb =
-        parseProcKbField(QStringLiteral("/proc/self/smaps_rollup"), "Private_Dirty:");
-#if defined(__GLIBC__)
-    if (!kRunningUnderAsan) {
-        ::malloc_trim(0);
-    }
-#endif
-    snap.vmRssKb = parseProcKbField(QStringLiteral("/proc/self/status"), "VmRSS:");
-    snap.vmHwmKb = parseProcKbField(QStringLiteral("/proc/self/status"), "VmHWM:");
+    snap.vmRssKb = parseProcIntField(QStringLiteral("/proc/self/status"), "VmRSS:");
+    snap.vmHwmKb = parseProcIntField(QStringLiteral("/proc/self/status"), "VmHWM:");
     snap.privateDirtyKb =
-        parseProcKbField(QStringLiteral("/proc/self/smaps_rollup"), "Private_Dirty:");
+        parseProcIntField(QStringLiteral("/proc/self/smaps_rollup"), "Private_Dirty:");
+    snap.openFds = countOpenFileDescriptors();
+    snap.threadCount =
+        static_cast<int>(parseProcIntField(QStringLiteral("/proc/self/status"), "Threads:"));
     snap.mainWindowQObjects = static_cast<int>(window.findChildren<QObject*>().size());
     snap.noteEditorQObjects =
         static_cast<int>(window.noteEditor()->findChildren<QObject*>().size());
@@ -170,21 +176,16 @@ MemorySnapshot captureMetrics(int checkpoint, const ste::MainWindow& window) {
 }
 
 void logMemorySnapshot(const char* phase, const MemorySnapshot& snap) {
-    const std::int64_t arenaRetainedKb =
-        (snap.rawPrivateDirtyKb > 0 && snap.privateDirtyKb > 0)
-            ? std::max<std::int64_t>(0, snap.rawPrivateDirtyKb - snap.privateDirtyKb)
-            : 0;
-    qInfo().noquote() << QStringLiteral("[SOAK %1 #%2] VmRSS=%3 kB (raw=%4) | VmHWM=%5 kB | "
-                                        "Private_Dirty=%6 kB (raw=%7, glibc_retained=%8 kB) | "
-                                        "QObjects(MainWindow=%9, Editor=%10)")
+    qInfo().noquote() << QStringLiteral("[SOAK %1 #%2] VmRSS=%3 kB | VmHWM=%4 kB | "
+                                        "Private_Dirty=%5 kB | FDs=%6 | Threads=%7 | "
+                                        "QObjects(MainWindow=%8, Editor=%9)")
                              .arg(QString::fromLatin1(phase))
                              .arg(snap.checkpoint)
                              .arg(snap.vmRssKb)
-                             .arg(snap.rawVmRssKb)
                              .arg(snap.vmHwmKb)
                              .arg(snap.privateDirtyKb)
-                             .arg(snap.rawPrivateDirtyKb)
-                             .arg(arenaRetainedKb)
+                             .arg(snap.openFds)
+                             .arg(snap.threadCount)
                              .arg(snap.mainWindowQObjects)
                              .arg(snap.noteEditorQObjects);
 }
@@ -1150,20 +1151,103 @@ struct SoakHarness {
         return true;
     }
 
-    bool normalizeForCheckpoint() {
-        if (window.noteEditor()->isSpellCheckEnabled()) {
+    bool runLockAndReopenCycle(const QString& vaultPath, const char* passphrase) {
+        QSignalSpy lockedSpy(&window, &ste::MainWindow::sessionLocked);
+        window.lockSession();
+        if (!QTest::qWaitFor([&]() { return lockedSpy.count() >= 1; }, 5000)) {
+            lastFailureDetail = QStringLiteral("lockSession() did not emit sessionLocked");
+            return false;
+        }
+        if (!drainAllAsync()) {
+            lastFailureDetail = QStringLiteral("drainAllAsync failed after lockSession()");
+            return false;
+        }
+        if (!window.activeDatabasePath().isEmpty()) {
+            lastFailureDetail =
+                QStringLiteral("activeDatabasePath not cleared after lockSession()");
+            return false;
+        }
+
+        QSignalSpy vaultSpy(&window, &ste::MainWindow::vaultOpened);
+        QSignalSpy dbOpenedSpy(&worker, &ste::DatabaseWorker::databaseOpened);
+        window.setOpenFileCallback(
+            [&vaultPath](const QString&, const QString&) { return vaultPath; });
+        window.setPasswordCallback(
+            [passphrase](ste::PasswordDialog::Mode, const QString&, const QString&) {
+                return makePassphrase(passphrase);
+            });
+
+        window.mainToolbar()->openFileAction()->trigger();
+        if (!QTest::qWaitFor([&]() { return vaultSpy.count() >= 1 && dbOpenedSpy.count() >= 1; },
+                             10'000)) {
+            lastFailureDetail = QStringLiteral("Reopening vault after lockSession() timed out");
+            return false;
+        }
+        if (!vaultSpy.at(0).at(0).toBool() || !dbOpenedSpy.at(0).at(0).toBool()) {
+            lastFailureDetail = QStringLiteral("Reopening vault after lockSession() failed: %1")
+                                    .arg(vaultSpy.at(0).at(2).toString());
+            return false;
+        }
+
+        activeNodes = dbOpenedSpy.at(0).at(2).value<std::vector<ste::NodeMeta>>();
+        if (static_cast<int>(activeNodes.size()) < kMinActiveNodes) {
+            lastFailureDetail =
+                QStringLiteral("Unexpected node count after reopen: %1").arg(activeNodes.size());
+            return false;
+        }
+        return drainAllAsync();
+    }
+
+    // Brings UI, caches, debounce timers, worker, thread pools, and deferred deletes to an
+    // identical quiescent state before every memory/FD/thread checkpoint (no malloc_trim here).
+    bool settleToQuiescentState() {
+        ste::NoteEditor* editor = window.noteEditor();
+        if (editor->isSpellCheckEnabled()) {
             window.mainToolbar()->spellCheckButton()->click();
             QCoreApplication::processEvents();
         }
+        if (editor->spellChecker()->isDictionaryLoaded()) {
+            lastFailureDetail = QStringLiteral("SpellChecker still loaded in quiescent state");
+            return false;
+        }
+
         window.mainToolbar()->clearSearch();
+        editor->clearImageSelection();
+        window.sessionController()->flushNow();
+        if (!drainAllAsync()) {
+            return false;
+        }
+
+        // Deterministically populate the 10-entry document/note LRU caches with neutral text-only
+        // nodes ending on pinnedRootNodeId so pinnedMediaNodeId's large placeholder cache is never
+        // present at one checkpoint and evicted at another.
+        std::vector<ste::NodeId> neutralIds;
+        neutralIds.reserve(11);
+        for (const ste::NodeMeta& meta : activeNodes) {
+            if (meta.id == pinnedMediaNodeId || meta.id == pinnedRootNodeId) {
+                continue;
+            }
+            neutralIds.push_back(meta.id);
+            if (neutralIds.size() == 10) {
+                break;
+            }
+        }
         if (pinnedRootNodeId != 0) {
-            if (!selectNodeAndWait(pinnedRootNodeId)) {
+            neutralIds.push_back(pinnedRootNodeId);
+        }
+        for (const ste::NodeId id : neutralIds) {
+            if (!selectNodeAndWait(id)) {
                 return false;
             }
         }
+
         window.sessionController()->flushNow();
         QMetaObject::invokeMethod(
             &worker, [this]() { worker.releaseMemory(); }, Qt::BlockingQueuedConnection);
+
+        // Allow short UI debounce timers (HeadingIndex 300 ms, search 175 ms, spell minimize 20 ms)
+        // to fire and settle before draining events and deferred deletes.
+        QTest::qWait(350);
         return drainAllAsync();
     }
 };
@@ -1200,7 +1284,8 @@ private slots:
             QVERIFY2(fx.seedInitialTree(), "Failed to seed initial node hierarchy");
             QVERIFY2(!fx.hasAnyError(), qPrintable(fx.lastFailureDetail));
 
-            // Warmup phase: execute every action category 3 times to prime one-time caches.
+            // Warmup phase: execute every action category 3 times plus 1 lock/reopen cycle to
+            // prime one-time Qt/Fontconfig/SQLCipher/openExistingVault allocations before baseline.
             for (int pass = 0; pass < kWarmupPasses; ++pass) {
                 for (int sub = 0; sub < 6; ++sub) {
                     QVERIFY2(fx.runTreeCrudAction(rng, sub), qPrintable(fx.lastFailureDetail));
@@ -1213,19 +1298,27 @@ private slots:
                 QVERIFY2(fx.runImagePipelineAction(rng, pass == 0),
                          qPrintable(fx.lastFailureDetail));
                 QVERIFY2(fx.runHibernationCycleAction(), qPrintable(fx.lastFailureDetail));
+                if (pass == kWarmupPasses - 1) {
+                    QVERIFY2(fx.runLockAndReopenCycle(vaultPath, kPassphrase),
+                             qPrintable(fx.lastFailureDetail));
+                }
                 QVERIFY2(!fx.hasAnyError(), qPrintable(fx.lastFailureDetail));
             }
 
-            QVERIFY(fx.normalizeForCheckpoint());
+            QVERIFY2(fx.settleToQuiescentState(), qPrintable(fx.lastFailureDetail));
             const MemorySnapshot warmupBaseline = captureMetrics(0, fx.window);
             logMemorySnapshot("WARMUP_BASELINE", warmupBaseline);
 
             std::vector<MemorySnapshot> checkpoints;
             checkpoints.push_back(warmupBaseline);
 
-            const int checkpointInterval = std::max(1, iterations / 6);
+            const int cp33 = std::max(1, iterations / 3);
+            const int cp50 = std::max(cp33 + 1, iterations / 2);
+            const int cp66 = std::max(cp50 + 1, (iterations * 2) / 3);
+            MemorySnapshot midSnap = warmupBaseline;
+            bool capturedMidSnap = false;
 
-            // Main seeded soak loop.
+            // Main seeded soak loop (includes 2 full Lock Session -> reopen vault cycles).
             for (int iter = 1; iter <= iterations; ++iter) {
                 const int roll = std::uniform_int_distribution<int>(0, 99)(rng);
                 bool ok = false;
@@ -1248,20 +1341,66 @@ private slots:
                 QVERIFY2(ok, qPrintable(QStringLiteral("Soak iteration %1 failed: %2")
                                             .arg(iter)
                                             .arg(fx.lastFailureDetail)));
+
+                // Run full Lock Session -> reopen teardown cycles at 33% and 66%.
+                if (iter == cp33 || iter == cp66) {
+                    QVERIFY2(fx.runLockAndReopenCycle(vaultPath, kPassphrase),
+                             qPrintable(QStringLiteral("Lock/reopen cycle at iter %1 failed: %2")
+                                            .arg(iter)
+                                            .arg(fx.lastFailureDetail)));
+                }
+
                 QVERIFY2(!fx.hasAnyError(),
                          qPrintable(QStringLiteral("Error recorded at iteration %1: %2")
                                         .arg(iter)
                                         .arg(fx.lastFailureDetail)));
 
-                if (iter % checkpointInterval == 0 || iter == iterations) {
-                    QVERIFY(fx.normalizeForCheckpoint());
+                if (iter == cp33 || iter == cp50 || iter == cp66 || iter == iterations) {
+                    QVERIFY2(fx.settleToQuiescentState(), qPrintable(fx.lastFailureDetail));
                     const MemorySnapshot snap = captureMetrics(iter, fx.window);
-                    logMemorySnapshot("CHECKPOINT", snap);
+                    const char* label = (iter == iterations)
+                                            ? "FINAL"
+                                            : ((iter == cp50) ? "MIDPOINT" : "CHECKPOINT");
+                    logMemorySnapshot(label, snap);
                     checkpoints.push_back(snap);
+                    if (iter == cp50) {
+                        midSnap = snap;
+                        capturedMidSnap = true;
+                    }
                 }
             }
 
-            QVERIFY2(checkpoints.size() >= 3, "Expected at least 3 memory checkpoints");
+            QVERIFY2(checkpoints.size() >= 4,
+                     "Expected baseline + intermediate + final checkpoints");
+            QVERIFY2(capturedMidSnap, "Expected midpoint checkpoint to be captured");
+
+            const MemorySnapshot& finalSnap = checkpoints.back();
+
+            // Diagnostic-only single malloc_trim(0) AFTER the final raw checkpoint to quantify
+            // glibc allocator arena retention without causing any observer effect during the soak.
+#if defined(__GLIBC__)
+            if constexpr (!kRunningUnderAsan) {
+                ::malloc_trim(0);
+                const std::int64_t trimmedDirtyKb =
+                    parseProcIntField(QStringLiteral("/proc/self/smaps_rollup"), "Private_Dirty:");
+                const std::int64_t trimmedRssKb =
+                    parseProcIntField(QStringLiteral("/proc/self/status"), "VmRSS:");
+                const std::int64_t glibcRetainedKb =
+                    (finalSnap.privateDirtyKb > 0 && trimmedDirtyKb > 0)
+                        ? std::max<std::int64_t>(0, finalSnap.privateDirtyKb - trimmedDirtyKb)
+                        : 0;
+                qInfo().noquote()
+                    << QStringLiteral(
+                           "[SOAK FINAL_TRIM] raw_Private_Dirty=%1 kB | trimmed_Private_Dirty=%2 "
+                           "kB "
+                           "| glibc_retained=%3 kB | raw_VmRSS=%4 kB | trimmed_VmRSS=%5 kB")
+                           .arg(finalSnap.privateDirtyKb)
+                           .arg(trimmedDirtyKb)
+                           .arg(glibcRetainedKb)
+                           .arg(finalSnap.vmRssKb)
+                           .arg(trimmedRssKb);
+            }
+#endif
 
             // Check 1: Zero worker / DB / image / save errors across the entire soak.
             QCOMPARE(fx.operationFailures, 0);
@@ -1272,8 +1411,6 @@ private slots:
             QCOMPARE(fx.imageLoadFailures, 0);
 
             // Check 2: QObject child counts must remain bounded and not grow monotonically.
-            const MemorySnapshot& earlyRef = checkpoints[1];
-            const MemorySnapshot& finalSnap = checkpoints.back();
             int consecutiveMainGrowth = 0;
             int consecutiveEditorGrowth = 0;
             for (std::size_t i = 1; i < checkpoints.size(); ++i) {
@@ -1309,39 +1446,82 @@ private slots:
                                     .arg(warmupBaseline.noteEditorQObjects)
                                     .arg(finalSnap.noteEditorQObjects)));
 
-            // Check 3: Post-warmup Private_Dirty / VmRSS plateau (skipped under ASan quarantine
-            // and heaptrack LD_PRELOAD, which maintain their own internal process-resident buffers
-            // while verifying leaks/peaks directly).
+            // Check 3: Open File Descriptors and Thread count must not leak or grow.
+            QVERIFY2(warmupBaseline.openFds > 0 && finalSnap.openFds > 0,
+                     "Failed to read open file descriptor count from /proc/self/fd");
+            QVERIFY2(warmupBaseline.threadCount > 0 && finalSnap.threadCount > 0,
+                     "Failed to read thread count from /proc/self/status");
+            QVERIFY2(
+                finalSnap.openFds <= warmupBaseline.openFds,
+                qPrintable(QStringLiteral("File descriptor leak detected: baseline=%1 final=%2")
+                               .arg(warmupBaseline.openFds)
+                               .arg(finalSnap.openFds)));
+            QVERIFY2(
+                finalSnap.threadCount <= warmupBaseline.threadCount,
+                qPrintable(QStringLiteral("Thread count grew across soak: baseline=%1 final=%2")
+                               .arg(warmupBaseline.threadCount)
+                               .arg(finalSnap.threadCount)));
+
+            // Check 4: Raw post-warmup Private_Dirty / VmRSS plateau (total and second-half drift;
+            // skipped under ASan quarantine and heaptrack LD_PRELOAD, which maintain their own
+            // internal process-resident buffers while verifying leaks/peaks directly).
             if constexpr (!kRunningUnderAsan) {
                 if (!isRunningUnderHeaptrack()) {
-                    QVERIFY2(earlyRef.vmRssKb > 0 && finalSnap.vmRssKb > 0,
+                    QVERIFY2(warmupBaseline.vmRssKb > 0 && finalSnap.vmRssKb > 0,
                              "Failed to read VmRSS from /proc/self/status");
-                    const std::int64_t rssDriftKb = finalSnap.vmRssKb - earlyRef.vmRssKb;
-                    const std::int64_t dirtyDriftKb =
-                        (earlyRef.privateDirtyKb > 0 && finalSnap.privateDirtyKb > 0)
-                            ? (finalSnap.privateDirtyKb - earlyRef.privateDirtyKb)
-                            : rssDriftKb;
+                    const std::int64_t totalRssDriftKb = finalSnap.vmRssKb - warmupBaseline.vmRssKb;
+                    const std::int64_t totalDirtyDriftKb =
+                        (warmupBaseline.privateDirtyKb > 0 && finalSnap.privateDirtyKb > 0)
+                            ? (finalSnap.privateDirtyKb - warmupBaseline.privateDirtyKb)
+                            : totalRssDriftKb;
+                    const std::int64_t secondHalfRssDriftKb = finalSnap.vmRssKb - midSnap.vmRssKb;
+                    const std::int64_t secondHalfDirtyDriftKb =
+                        (midSnap.privateDirtyKb > 0 && finalSnap.privateDirtyKb > 0)
+                            ? (finalSnap.privateDirtyKb - midSnap.privateDirtyKb)
+                            : secondHalfRssDriftKb;
 
                     qInfo().noquote()
-                        << QStringLiteral("[SOAK PLATEAU] ref=#%1 -> final=#%2 | "
+                        << QStringLiteral("[SOAK PLATEAU] baseline=#0 -> final=#%1 | "
+                                          "Private_Dirty drift=%2 kB | VmRSS drift=%3 kB | "
+                                          "limit=%4 kB")
+                               .arg(finalSnap.checkpoint)
+                               .arg(totalDirtyDriftKb)
+                               .arg(totalRssDriftKb)
+                               .arg(kMaxPlateauDriftKb);
+                    qInfo().noquote()
+                        << QStringLiteral("[SOAK SECOND_HALF] mid=#%1 -> final=#%2 | "
                                           "Private_Dirty drift=%3 kB | VmRSS drift=%4 kB | "
                                           "limit=%5 kB")
-                               .arg(earlyRef.checkpoint)
+                               .arg(midSnap.checkpoint)
                                .arg(finalSnap.checkpoint)
-                               .arg(dirtyDriftKb)
-                               .arg(rssDriftKb)
-                               .arg(kMaxPlateauDriftKb);
+                               .arg(secondHalfDirtyDriftKb)
+                               .arg(secondHalfRssDriftKb)
+                               .arg(kMaxSecondHalfDriftKb);
 
-                    QVERIFY2(dirtyDriftKb <= kMaxPlateauDriftKb,
-                             qPrintable(QStringLiteral("Private_Dirty grew by %1 kB after warmup "
-                                                       "plateau (limit %2 kB)")
-                                            .arg(dirtyDriftKb)
+                    QVERIFY2(totalDirtyDriftKb <= kMaxPlateauDriftKb,
+                             qPrintable(QStringLiteral("Private_Dirty grew by %1 kB from baseline "
+                                                       "to final (limit %2 kB)")
+                                            .arg(totalDirtyDriftKb)
                                             .arg(kMaxPlateauDriftKb)));
-                    QVERIFY2(rssDriftKb <= kMaxPlateauDriftKb,
-                             qPrintable(QStringLiteral("VmRSS grew by %1 kB after warmup plateau "
+                    QVERIFY2(totalRssDriftKb <= kMaxPlateauDriftKb,
+                             qPrintable(QStringLiteral("VmRSS grew by %1 kB from baseline to final "
                                                        "(limit %2 kB)")
-                                            .arg(rssDriftKb)
+                                            .arg(totalRssDriftKb)
                                             .arg(kMaxPlateauDriftKb)));
+                    QVERIFY2(secondHalfDirtyDriftKb <= kMaxSecondHalfDriftKb,
+                             qPrintable(QStringLiteral("Private_Dirty grew by %1 kB in second half "
+                                                       "(mid=#%2 -> final=#%3, limit %4 kB)")
+                                            .arg(secondHalfDirtyDriftKb)
+                                            .arg(midSnap.checkpoint)
+                                            .arg(finalSnap.checkpoint)
+                                            .arg(kMaxSecondHalfDriftKb)));
+                    QVERIFY2(secondHalfRssDriftKb <= kMaxSecondHalfDriftKb,
+                             qPrintable(QStringLiteral("VmRSS grew by %1 kB in second half "
+                                                       "(mid=#%2 -> final=#%3, limit %4 kB)")
+                                            .arg(secondHalfRssDriftKb)
+                                            .arg(midSnap.checkpoint)
+                                            .arg(finalSnap.checkpoint)
+                                            .arg(kMaxSecondHalfDriftKb)));
                 } else {
                     qInfo().noquote()
                         << QStringLiteral("[SOAK PLATEAU] Skipped /proc RSS cap under heaptrack "
@@ -1389,6 +1569,10 @@ int main(int argc, char* argv[]) {
 #if defined(__GLIBC__)
     if (!kRunningUnderAsan && !qEnvironmentVariableIsSet("STE_SOAK_UNBOUNDED_ARENAS")) {
         ::mallopt(M_ARENA_MAX, 2);
+        // Disable glibc's dynamic mmap-threshold ramp so large transient buffers (e.g., 8.3 MB
+        // 1920x1080 QImages) return via munmap on free instead of creating +/-8 MB sawtooth noise
+        // across raw checkpoints (live allocations still count 100% in Private_Dirty/VmRSS).
+        ::mallopt(M_MMAP_THRESHOLD, 256 * 1024);
     }
 #endif
     QApplication app(argc, argv);
