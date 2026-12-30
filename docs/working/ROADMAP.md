@@ -44,7 +44,7 @@
 - [x] **M3.4b:** Implement modal crop/aspect-ratio dialog (`QPainter`) and zoom viewer window (FR-22, NFR-14), wire them into `NoteEditor`, and create milestone tag `v0.3.0-alpha.1`.
 
 ## M4 — FTS5 Search, Spell Check, Backups & Export (`v0.4.0-alpha.1`)
-- [ ] **M4.1:** Implement integrated toolbar search (150–200 ms debounce, current node vs. all nodes via FTS5, next/previous buttons, FR-20).
+- [x] **M4.1:** Implement integrated toolbar search (150–200 ms debounce, current node vs. all nodes via FTS5, next/previous buttons, FR-20).
 - [ ] **M4.2:** Implement `SpellChecker` (`libhunspell` via on-demand `QSyntaxHighlighter` + toolbar toggle button, FR-19).
 - [ ] **M4.3:** Implement `BackupService` (Online Backup API, up to 2 rotated copies, `.tmp` + atomic `rename()`, FR-26/NFR-19).
 - [ ] **M4.4:** Implement `PdfExporter` (white background / dark text conversion, FR-27) and `DatabaseExporter` (WAL checkpoint + export, FR-28).
