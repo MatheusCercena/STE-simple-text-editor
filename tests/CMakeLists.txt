@@ -397,6 +397,20 @@ set_tests_properties(test_settings_dialog PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
 
+add_executable(test_qa_soak
+        test_qa_soak.cpp
+)
+
+target_link_libraries(test_qa_soak PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_qa_soak COMMAND test_qa_soak)
+set_tests_properties(test_qa_soak PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
+
 if(STE_ENABLE_PCH)
     set(STE_CORE_TEST_TARGETS
             test_secure_buffer
@@ -428,6 +442,7 @@ if(STE_ENABLE_PCH)
             test_exporters
             test_vault_lifecycle
             test_settings_dialog
+            test_qa_soak
     )
 
     target_precompile_headers(test_secure_buffer PRIVATE
