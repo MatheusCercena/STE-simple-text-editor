@@ -20,6 +20,7 @@ class QMouseEvent;
 class QPaintEvent;
 class QShortcut;
 class QTextCharFormat;
+class QTimer;
 
 namespace ste {
 
@@ -130,6 +131,8 @@ private:
     void applyCharFormat(const QTextCharFormat& format);
     void emitFormatStateChanged();
     void triggerInsertImageFromFile();
+    void clearClipboardImageCache();
+    static QImage normalizeInlineImage(const QImage& image);
     int logicalPointSizeForFormat(const QTextCharFormat& format) const;
     FontCategory fontCategoryForFormat(const QTextCharFormat& format) const;
 
@@ -143,6 +146,8 @@ private:
     bool m_internalFormatUpdate = false;
     bool m_promptForRichPasteEnabled = false;
     int m_nextPendingImageToken = 1;
+    QImage m_cachedClipboardImage;
+    QTimer* m_clipboardCacheTimer = nullptr;
     std::function<bool()> m_richPasteConfirmCallback;
     std::function<QString()> m_imageFilePickerCallback;
 };

@@ -122,6 +122,19 @@ bool ImagePipeline::needsWhiteBackground(const QImage& rgbaImage) {
     return meanLuminance < kDarkLuminanceThreshold;
 }
 
+QImage ImagePipeline::applyWhiteBackgroundIfNeeded(const QImage& image) {
+    if (image.isNull() || !image.hasAlphaChannel()) {
+        return image;
+    }
+    const QImage rgba = (image.format() == QImage::Format_RGBA8888)
+                            ? image
+                            : image.convertToFormat(QImage::Format_RGBA8888);
+    if (!needsWhiteBackground(rgba)) {
+        return image;
+    }
+    return compositeOnWhite(rgba);
+}
+
 Result<EncodedImage> ImagePipeline::processAndEncode(const QImage& input) {
     return processAndEncode(input, Options{});
 }
@@ -144,9 +157,7 @@ Result<EncodedImage> ImagePipeline::processAndEncode(const QImage& input, const 
         return {std::nullopt, QStringLiteral("Failed to normalize image to RGBA8888")};
     }
 
-    if (needsWhiteBackground(working)) {
-        working = compositeOnWhite(working);
-    }
+    working = applyWhiteBackgroundIfNeeded(working);
 
     const qsizetype stride = working.bytesPerLine();
     if (stride <= 0 || stride > std::numeric_limits<int>::max()) {

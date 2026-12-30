@@ -54,6 +54,7 @@ private slots:
     void testDragAndDropImageAndFileUrl();
     void testContextMenuInsertImage();
     void testAsyncPipelineAndDeduplicationEndToEnd();
+    void testRapidBurstCoalescing();
 };
 
 void TestImageInsertion::testExtractImageIds() {
@@ -325,6 +326,92 @@ void TestImageInsertion::testAsyncPipelineAndDeduplicationEndToEnd() {
     QVERIFY(window.sessionController()->flushNow());
     QVERIFY(saveCompletedSpy.wait(5000));
     QVERIFY(saveCompletedSpy.at(0).at(1).toBool());
+
+    window.bindDatabaseWorker(nullptr);
+    QMetaObject::invokeMethod(
+        worker, [worker]() { worker->closeDatabase(false, 0, QString{}); },
+        Qt::BlockingQueuedConnection);
+    workerThread.quit();
+    workerThread.wait();
+}
+
+void TestImageInsertion::testRapidBurstCoalescing() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString dbPath = tempDir.filePath(QStringLiteral("burst.db"));
+
+    QThread workerThread;
+    auto* worker = new ste::DatabaseWorker();
+    worker->moveToThread(&workerThread);
+    QObject::connect(&workerThread, &QThread::finished, worker, &QObject::deleteLater);
+    workerThread.start();
+
+    QSignalSpy openedSpy(worker, &ste::DatabaseWorker::databaseOpened);
+    QSignalSpy treeSpy(worker, &ste::DatabaseWorker::treeNodesUpdated);
+
+    QMetaObject::invokeMethod(
+        worker,
+        [worker, dbPath]() { worker->openDatabase(dbPath, makePassphrase("burst-pass-123"), 30); },
+        Qt::QueuedConnection);
+    QVERIFY(openedSpy.wait(5000));
+    QVERIFY(openedSpy.at(0).at(0).toBool());
+
+    QMetaObject::invokeMethod(
+        worker, [worker]() { worker->createNode(std::nullopt, 0, QStringLiteral("Burst Note")); },
+        Qt::QueuedConnection);
+    QVERIFY(treeSpy.wait(5000));
+    const auto activeNodes = treeSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>();
+    QVERIFY(!activeNodes.empty());
+    const ste::NodeId nodeId = activeNodes.front().id;
+
+    ste::MainWindow window;
+    window.bindDatabaseWorker(worker);
+
+    QSignalSpy contentReadySpy(window.sessionController(),
+                               &ste::SessionController::noteContentReady);
+    QSignalSpy storeRequestSpy(window.sessionController(),
+                               &ste::SessionController::requestStoreImage);
+    QSignalSpy imageReadySpy(window.sessionController(), &ste::SessionController::imageReady);
+
+    window.sessionController()->selectNode(nodeId);
+    QVERIFY(contentReadySpy.wait(5000));
+
+    const QImage largeImg = makeTestImage(1920, 1080, QColor(Qt::white), QColor(Qt::darkBlue));
+    QApplication::clipboard()->setImage(largeImg);
+
+    constexpr int kBurstCount = 20;
+    for (int i = 0; i < kBurstCount; ++i) {
+        window.noteEditor()->paste();
+    }
+
+    QTRY_COMPARE_WITH_TIMEOUT(imageReadySpy.count(), kBurstCount, 5000);
+    // All 20 identical in-flight pastes must coalesce into a single encode + store request.
+    QCOMPARE(storeRequestSpy.count(), 1);
+
+    const QString finalHtml = window.noteEditor()->toLogicalHtml();
+    QVERIFY(!finalHtml.contains(QStringLiteral("db://img/pending_")));
+    const auto ids = ste::NoteDocument::extractImageIds(finalHtml);
+    QCOMPARE(ids.size(), std::size_t{1});
+
+    // Cached/displayed image in NoteDocument is normalized to <= 1280px width,
+    // while the OS clipboard retains the untouched original 1920x1080 image.
+    const QImage displayed = qvariant_cast<QImage>(window.noteEditor()->noteDocument()->resource(
+        QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/%1").arg(ids.front()))));
+    QCOMPARE(displayed.width(), 1280);
+    QCOMPARE(QApplication::clipboard()->image().size(), QSize(1920, 1080));
+
+    // Dark transparent PNG receives a white background immediately in the editor preview.
+    QImage darkTransparent(200, 120, QImage::Format_RGBA8888);
+    darkTransparent.fill(Qt::transparent);
+    {
+        QPainter p(&darkTransparent);
+        p.fillRect(40, 20, 120, 80, QColor(15, 15, 15, 255));
+    }
+    const int darkToken = window.noteEditor()->insertInlineImage(darkTransparent);
+    QVERIFY(darkToken > 0);
+    const QImage darkPreview = qvariant_cast<QImage>(window.noteEditor()->noteDocument()->resource(
+        QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/pending_%1").arg(darkToken))));
+    QCOMPARE(darkPreview.pixelColor(0, 0), QColor(255, 255, 255, 255));
 
     window.bindDatabaseWorker(nullptr);
     QMetaObject::invokeMethod(

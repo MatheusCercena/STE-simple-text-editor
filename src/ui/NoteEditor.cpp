@@ -1,9 +1,12 @@
 #include "ui/NoteEditor.h"
 
+#include "services/ImagePipeline.h"
 #include "ui/NoteDocument.h"
 #include "utils/HtmlSanitizer.h"
 
 #include <QAction>
+#include <QApplication>
+#include <QClipboard>
 #include <QColor>
 #include <QContextMenuEvent>
 #include <QFileDialog>
@@ -24,6 +27,7 @@
 #include <QTextDocument>
 #include <QTextFragment>
 #include <QTextImageFormat>
+#include <QTimer>
 #include <QUrl>
 
 #include <algorithm>
@@ -36,6 +40,7 @@ namespace ste {
 namespace {
 
 constexpr int kMaxInlineImageWidthPx = 1280;
+constexpr int kClipboardImageCacheTtlMs = 3000;
 
 QImage loadLocalImageFile(const QString& filePath) {
     if (filePath.isEmpty()) {
@@ -125,6 +130,15 @@ NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
             [this](const QTextCharFormat&) { emitFormatStateChanged(); });
     connect(this, &QTextEdit::undoAvailable, this, [this](bool) { emitFormatStateChanged(); });
     connect(this, &QTextEdit::redoAvailable, this, [this](bool) { emitFormatStateChanged(); });
+
+    m_clipboardCacheTimer = new QTimer(this);
+    m_clipboardCacheTimer->setSingleShot(true);
+    m_clipboardCacheTimer->setInterval(kClipboardImageCacheTtlMs);
+    connect(m_clipboardCacheTimer, &QTimer::timeout, this, &NoteEditor::clearClipboardImageCache);
+
+    if (QClipboard* clipboard = QApplication::clipboard(); clipboard != nullptr) {
+        connect(clipboard, &QClipboard::dataChanged, this, &NoteEditor::clearClipboardImageCache);
+    }
 }
 
 NoteDocument* NoteEditor::noteDocument() const noexcept {
@@ -191,13 +205,18 @@ int NoteEditor::insertInlineImage(const QImage& image) {
         return 0;
     }
 
-    const QSize displaySize = computeInlineDisplaySize(image.size());
-    if (!displaySize.isValid()) {
+    // Reuse the already-normalized clipboard image when pasting from cache (0 ms, COW-shared);
+    // otherwise normalize once to <= 1280px + white-background heuristic (NFR-10, NFR-14).
+    const bool alreadyNormalized = (!m_cachedClipboardImage.isNull() && image.cacheKey() != 0 &&
+                                    image.cacheKey() == m_cachedClipboardImage.cacheKey());
+    const QImage normalizedImage = alreadyNormalized ? image : normalizeInlineImage(image);
+    const QSize displaySize = computeInlineDisplaySize(normalizedImage.size());
+    if (normalizedImage.isNull() || !displaySize.isValid()) {
         return 0;
     }
 
     const int tempToken = m_nextPendingImageToken++;
-    m_noteDocument->registerPendingImage(tempToken, image);
+    m_noteDocument->registerPendingImage(tempToken, normalizedImage);
 
     QTextImageFormat imageFormat;
     imageFormat.setName(QStringLiteral("db://img/pending_%1").arg(tempToken));
@@ -210,7 +229,7 @@ int NoteEditor::insertInlineImage(const QImage& image) {
     cursor.endEditBlock();
     setTextCursor(cursor);
 
-    emit imageInsertRequested(tempToken, image);
+    emit imageInsertRequested(tempToken, normalizedImage);
     return tempToken;
 }
 
@@ -325,13 +344,32 @@ void NoteEditor::insertFromMimeData(const QMimeData* source) {
         return;
     }
 
+    const QClipboard* clipboard = QApplication::clipboard();
+    const bool isClipboardSource = (clipboard != nullptr && source == clipboard->mimeData());
+
+    if (isClipboardSource && !m_cachedClipboardImage.isNull()) {
+        if (m_clipboardCacheTimer != nullptr) {
+            m_clipboardCacheTimer->start();
+        }
+        insertInlineImage(m_cachedClipboardImage);
+        return;
+    }
+
     if (source->hasImage()) {
         QImage image = qvariant_cast<QImage>(source->imageData());
         if (image.isNull() && source->imageData().canConvert<QPixmap>()) {
             image = qvariant_cast<QPixmap>(source->imageData()).toImage();
         }
         if (!image.isNull()) {
-            insertInlineImage(image);
+            if (isClipboardSource) {
+                m_cachedClipboardImage = normalizeInlineImage(image);
+                if (m_clipboardCacheTimer != nullptr) {
+                    m_clipboardCacheTimer->start();
+                }
+                insertInlineImage(m_cachedClipboardImage);
+            } else {
+                insertInlineImage(image);
+            }
             return;
         }
     }
@@ -345,7 +383,15 @@ void NoteEditor::insertFromMimeData(const QMimeData* source) {
             }
             const QImage image = loadLocalImageFile(url.toLocalFile());
             if (!image.isNull()) {
-                insertInlineImage(image);
+                if (isClipboardSource && urls.size() == 1) {
+                    m_cachedClipboardImage = normalizeInlineImage(image);
+                    if (m_clipboardCacheTimer != nullptr) {
+                        m_clipboardCacheTimer->start();
+                    }
+                    insertInlineImage(m_cachedClipboardImage);
+                } else {
+                    insertInlineImage(image);
+                }
                 insertedAny = true;
             }
         }
@@ -418,6 +464,24 @@ void NoteEditor::triggerInsertImageFromFile() {
 
 void NoteEditor::emitFormatStateChanged() {
     emit formatStateChanged(currentFormatState());
+}
+
+void NoteEditor::clearClipboardImageCache() {
+    m_cachedClipboardImage = QImage{};
+    if (m_clipboardCacheTimer != nullptr) {
+        m_clipboardCacheTimer->stop();
+    }
+}
+
+QImage NoteEditor::normalizeInlineImage(const QImage& image) {
+    if (image.isNull()) {
+        return {};
+    }
+    QImage normalized = image;
+    if (normalized.width() > kMaxInlineImageWidthPx) {
+        normalized = normalized.scaledToWidth(kMaxInlineImageWidthPx, Qt::SmoothTransformation);
+    }
+    return ImagePipeline::applyWhiteBackgroundIfNeeded(normalized);
 }
 
 } // namespace ste

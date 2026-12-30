@@ -21,6 +21,7 @@ public:
     static Result<EncodedImage> processAndEncode(const QImage& input);
     static Result<QImage> decodeWebP(const QByteArray& webpBlob);
     static bool needsWhiteBackground(const QImage& rgbaImage);
+    static QImage applyWhiteBackgroundIfNeeded(const QImage& image);
 };
 
 } // namespace ste

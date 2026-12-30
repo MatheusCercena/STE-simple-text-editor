@@ -175,6 +175,28 @@ void SessionController::submitPendingImage(int tempToken, const QImage& image) {
 
     const NodeId nodeId = *m_activeNodeId;
     const bool dedup = m_imageDeduplicationEnabled;
+    const qint64 cacheKey = image.cacheKey();
+
+    // Coalesce identical in-flight image submissions (e.g., rapid Ctrl+V bursts) so
+    // libwebp downscale + encoding runs once instead of N redundant times.
+    if (dedup && cacheKey != 0) {
+        if (auto keyIt = m_inFlightByCacheKey.find({nodeId, cacheKey});
+            keyIt != m_inFlightByCacheKey.end()) {
+            if (auto jobIt = m_inFlightImages.find({nodeId, keyIt->second});
+                jobIt != m_inFlightImages.end()) {
+                jobIt->second.coalescedTokens.push_back(tempToken);
+                return;
+            }
+        }
+        m_inFlightByCacheKey[{nodeId, cacheKey}] = tempToken;
+    }
+
+    m_inFlightImages[{nodeId, tempToken}] = InFlightImageJob{
+        .imageCacheKey = (dedup ? cacheKey : 0),
+        .encodedSize = QSize{},
+        .coalescedTokens = {},
+    };
+
     const QPointer<SessionController> self(this);
     const QImage imageCopy = image;
 
@@ -190,11 +212,25 @@ void SessionController::submitPendingImage(int tempToken, const QImage& image) {
                     return;
                 }
                 if (!encoded.ok()) {
+                    std::vector<int> coalesced;
+                    if (auto jobIt = self->m_inFlightImages.find({nodeId, tempToken});
+                        jobIt != self->m_inFlightImages.end()) {
+                        if (jobIt->second.imageCacheKey != 0) {
+                            self->m_inFlightByCacheKey.erase({nodeId, jobIt->second.imageCacheKey});
+                        }
+                        coalesced = std::move(jobIt->second.coalescedTokens);
+                        self->m_inFlightImages.erase(jobIt);
+                    }
                     emit self->imageInsertFailed(nodeId, tempToken, encoded.error);
+                    for (const int extraToken : coalesced) {
+                        emit self->imageInsertFailed(nodeId, extraToken, encoded.error);
+                    }
                     return;
                 }
-                self->m_inFlightImageSizes[{nodeId, tempToken}] =
-                    QSize(encoded.value->width, encoded.value->height);
+                if (auto jobIt = self->m_inFlightImages.find({nodeId, tempToken});
+                    jobIt != self->m_inFlightImages.end()) {
+                    jobIt->second.encodedSize = QSize(encoded.value->width, encoded.value->height);
+                }
                 emit self->requestStoreImage(nodeId, tempToken, *encoded.value, dedup);
             },
             Qt::QueuedConnection);
@@ -230,7 +266,8 @@ void SessionController::handleRestored() {
 void SessionController::clearSession() {
     m_autoSaveTimer.stop();
     m_cache.clear();
-    m_inFlightImageSizes.clear();
+    m_inFlightImages.clear();
+    m_inFlightByCacheKey.clear();
 
     m_sessionActive = false;
     m_isMinimized = false;
@@ -352,19 +389,29 @@ void SessionController::onNodeSaved(NodeId id, bool ok, const QString& error) {
 void SessionController::onImageStored(NodeId nodeId, int tempToken, ImageId finalId,
                                       const QString& error) {
     QSize dimensions;
-    if (auto it = m_inFlightImageSizes.find({nodeId, tempToken});
-        it != m_inFlightImageSizes.end()) {
-        dimensions = it->second;
-        m_inFlightImageSizes.erase(it);
+    std::vector<int> coalesced;
+    if (auto it = m_inFlightImages.find({nodeId, tempToken}); it != m_inFlightImages.end()) {
+        dimensions = it->second.encodedSize;
+        coalesced = std::move(it->second.coalescedTokens);
+        if (it->second.imageCacheKey != 0) {
+            m_inFlightByCacheKey.erase({nodeId, it->second.imageCacheKey});
+        }
+        m_inFlightImages.erase(it);
     }
 
     if (!error.isEmpty() || finalId <= 0) {
-        emit imageInsertFailed(nodeId, tempToken,
-                               error.isEmpty() ? QStringLiteral("Failed to store image") : error);
+        const QString msg = error.isEmpty() ? QStringLiteral("Failed to store image") : error;
+        emit imageInsertFailed(nodeId, tempToken, msg);
+        for (const int extraToken : coalesced) {
+            emit imageInsertFailed(nodeId, extraToken, msg);
+        }
         return;
     }
 
     emit imageReady(nodeId, tempToken, finalId, dimensions.width(), dimensions.height());
+    for (const int extraToken : coalesced) {
+        emit imageReady(nodeId, extraToken, finalId, dimensions.width(), dimensions.height());
+    }
 }
 
 void SessionController::onAutoSaveTimeout() {

@@ -113,7 +113,14 @@ private:
     QTimer m_autoSaveTimer;
     QThreadPool m_imageThreadPool;
     SnapshotProvider m_snapshotProvider;
-    std::map<std::pair<NodeId, int>, QSize> m_inFlightImageSizes;
+
+    struct InFlightImageJob {
+        qint64 imageCacheKey = 0;
+        QSize encodedSize;
+        std::vector<int> coalescedTokens;
+    };
+    std::map<std::pair<NodeId, int>, InFlightImageJob> m_inFlightImages;
+    std::map<std::pair<NodeId, qint64>, int> m_inFlightByCacheKey;
 
     std::optional<NodeId> m_activeNodeId;
     std::optional<NodeId> m_pendingFetchNodeId;
