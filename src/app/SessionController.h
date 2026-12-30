@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -65,6 +66,7 @@ public:
     void invalidateNode(NodeId id);
     void submitPendingImage(int tempToken, const QImage& image);
     void requestImageLoad(ImageId imageId);
+    [[nodiscard]] bool hasInFlightImagesForNode(NodeId nodeId) const noexcept;
     void handleMinimized();
     void handleRestored();
     void clearSession();
@@ -91,6 +93,7 @@ signals:
     void imageInsertFailed(ste::NodeId nodeId, int tempToken, const QString& error);
     void imageDecoded(ste::ImageId imageId, const QImage& image);
     void imageLoadFailed(ste::ImageId imageId, const QString& error);
+    void imageLoadsReset();
 
     // Outbound async requests connected to DatabaseWorker slots (Qt::AutoConnection).
     void requestFetchNodeContent(ste::NodeId id);
@@ -114,11 +117,14 @@ private slots:
 private:
     void setSaveState(SaveState state, const QDateTime& timestamp = QDateTime{},
                       const QString& errorMessage = QString{});
+    void resolveBackgroundNodeToken(NodeId nodeId, int tempToken, ImageId finalId);
+    void flushBackgroundNodeIfSettled(NodeId nodeId);
 
     DatabaseWorker* m_worker = nullptr;
     NoteCache m_cache;
     QTimer m_autoSaveTimer;
     QThreadPool m_imageThreadPool;
+    QThreadPool m_decodeThreadPool;
     SnapshotProvider m_snapshotProvider;
 
     struct InFlightImageJob {
@@ -128,6 +134,7 @@ private:
     };
     std::map<std::pair<NodeId, int>, InFlightImageJob> m_inFlightImages;
     std::map<std::pair<NodeId, qint64>, int> m_inFlightByCacheKey;
+    std::unordered_map<NodeId, NodeContent> m_pendingBackgroundNodes;
     std::unordered_set<ImageId> m_inFlightImageLoads;
     std::uint64_t m_imageLoadGeneration = 0;
 

@@ -4,6 +4,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QRectF>
 #include <QResizeEvent>
+#include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QTextBlock>
 #include <QTextFragment>
@@ -102,9 +103,10 @@ QSet<ImageId> NoteEditor::visibleImageIds() const {
 }
 
 void NoteEditor::triggerVisibleImagesLoad() {
-    if (m_noteDocument == nullptr) {
+    if (m_noteDocument == nullptr || m_updatingVisibleImages) {
         return;
     }
+    const QScopedValueRollback<bool> guard(m_updatingVisibleImages, true);
 
     QSet<ImageId> visibleIds;
     const std::vector<ImageId> orderedIds =
@@ -132,6 +134,10 @@ void NoteEditor::triggerVisibleImagesLoad() {
         m_requestedImageIds.insert(id);
         emit imageLoadRequested(id);
     }
+}
+
+void NoteEditor::resetPendingImageLoadRequests() {
+    m_requestedImageIds.clear();
 }
 
 void NoteEditor::applyDecodedImage(ImageId id, const QImage& image) {

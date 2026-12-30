@@ -174,7 +174,11 @@ void DatabaseWorker::saveNodeContent(NodeId id, const QString& html, const QStri
             return;
         }
 
-        auto refRes = m_repo.syncNodeImageRefs(id, imageIds);
+        // Do not prune existing node_image_refs or delete orphan BLOBs when the HTML snapshot
+        // still contains unresolved db://img/pending_<token> placeholders whose storeImageAsync
+        // calls may already have committed on this worker thread.
+        const bool pruneUnreferenced = !html.contains(QLatin1StringView("db://img/pending_"));
+        auto refRes = m_repo.syncNodeImageRefs(id, imageIds, pruneUnreferenced);
         if (!refRes.ok()) {
             emit nodeSaved(id, false, refRes.error);
             return;

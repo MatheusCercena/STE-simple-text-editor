@@ -107,10 +107,12 @@ public:
     int insertInlineImage(const QImage& image);
     bool resolvePendingImage(int tempToken, ImageId finalId, int width, int height);
     static bool resolvePendingImageInDocument(NoteDocument* doc, int tempToken, ImageId finalId,
-                                              int width, int height);
+                                              int width, int height,
+                                              bool retainDecodedInCache = true);
 
     void jumpToBlock(int blockNumber);
     void triggerVisibleImagesLoad();
+    void resetPendingImageLoadRequests();
     void applyDecodedImage(ImageId id, const QImage& image);
     void markImageLoadFailed(ImageId id);
     QSet<ImageId> visibleImageIds() const;
@@ -146,14 +148,18 @@ private:
     NoteDocument* m_defaultDocument = nullptr;
     NoteDocument* m_noteDocument = nullptr;
     QMetaObject::Connection m_docContentsChangedConn;
+    QMetaObject::Connection m_docLayoutSizeChangedConn;
     QShortcut* m_redoShortcut = nullptr;
     FontCategory m_defaultFontCategory = FontCategory::SansSerif;
     qreal m_baseFontPointSize = static_cast<qreal>(kDefaultFontPointSize);
     int m_zoomPercent = kDefaultZoomPercent;
     bool m_internalFormatUpdate = false;
+    bool m_updatingVisibleImages = false;
     bool m_promptForRichPasteEnabled = false;
     int m_nextPendingImageToken = 1;
     QImage m_cachedClipboardImage;
+    qint64 m_lastNormalizedSourceKey = 0;
+    QImage m_lastNormalizedImage;
     QTimer* m_clipboardCacheTimer = nullptr;
     QSet<ImageId> m_requestedImageIds;
     std::function<bool()> m_richPasteConfirmCallback;

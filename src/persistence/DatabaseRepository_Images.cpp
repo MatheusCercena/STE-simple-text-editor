@@ -119,7 +119,8 @@ Result<QByteArray> DatabaseRepository::loadImageBlob(ImageId imageId) {
 }
 
 Result<bool> DatabaseRepository::syncNodeImageRefs(NodeId nodeId,
-                                                   const std::vector<ImageId>& referencedIds) {
+                                                   const std::vector<ImageId>& referencedIds,
+                                                   bool pruneUnreferenced) {
     QString err;
     sqlite3* db = detail::requireOpenDb(m_conn, err);
     if (db == nullptr) {
@@ -135,13 +136,17 @@ Result<bool> DatabaseRepository::syncNodeImageRefs(NodeId nodeId,
         return {std::nullopt, metaRes.error};
     }
 
-    auto deleteRefsRes = detail::SqliteStmt::prepare(
-        db, "DELETE FROM node_image_refs WHERE node_id = ?;", "Failed to prepare image refs clear");
-    if (!deleteRefsRes.ok()) {
-        return {std::nullopt, deleteRefsRes.error};
-    }
-    if (!deleteRefsRes.value->bindInt64(1, nodeId) || deleteRefsRes.value->step() != SQLITE_DONE) {
-        return {std::nullopt, detail::makeSqliteError(db, "Failed to clear node image refs")};
+    if (pruneUnreferenced) {
+        auto deleteRefsRes =
+            detail::SqliteStmt::prepare(db, "DELETE FROM node_image_refs WHERE node_id = ?;",
+                                        "Failed to prepare image refs clear");
+        if (!deleteRefsRes.ok()) {
+            return {std::nullopt, deleteRefsRes.error};
+        }
+        if (!deleteRefsRes.value->bindInt64(1, nodeId) ||
+            deleteRefsRes.value->step() != SQLITE_DONE) {
+            return {std::nullopt, detail::makeSqliteError(db, "Failed to clear node image refs")};
+        }
     }
 
     auto insertRefRes =
@@ -162,8 +167,10 @@ Result<bool> DatabaseRepository::syncNodeImageRefs(NodeId nodeId,
         }
     }
 
-    if (auto res = detail::cleanupOrphanImages(db); !res.ok()) {
-        return res;
+    if (pruneUnreferenced) {
+        if (auto res = detail::cleanupOrphanImages(db); !res.ok()) {
+            return res;
+        }
     }
 
     return tx.commit();

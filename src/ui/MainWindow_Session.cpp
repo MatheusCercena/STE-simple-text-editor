@@ -52,13 +52,15 @@ void MainWindow::wireSessionController() {
                 }
                 if (m_sessionController != nullptr &&
                     m_sessionController->activeNodeId() == nodeId) {
-                    m_noteEditor->resolvePendingImage(tempToken, finalId, width, height);
+                    if (m_noteEditor->resolvePendingImage(tempToken, finalId, width, height)) {
+                        m_sessionController->markDirty();
+                    }
                     return;
                 }
                 auto it = m_nodeDocuments.find(nodeId);
                 if (it != m_nodeDocuments.end() && it->second.document != nullptr) {
                     NoteEditor::resolvePendingImageInDocument(it->second.document.get(), tempToken,
-                                                              finalId, width, height);
+                                                              finalId, width, height, false);
                 }
             });
     connect(m_sessionController, &SessionController::imageInsertFailed, this,
@@ -83,6 +85,8 @@ void MainWindow::wireSessionController() {
                 &NoteEditor::applyDecodedImage);
         connect(m_sessionController, &SessionController::imageLoadFailed, m_noteEditor,
                 [this](ImageId id, const QString&) { m_noteEditor->markImageLoadFailed(id); });
+        connect(m_sessionController, &SessionController::imageLoadsReset, m_noteEditor,
+                &NoteEditor::resetPendingImageLoadRequests);
         connect(m_noteEditor, &NoteEditor::activeDocumentContentsChanged, this, [this]() {
             if (m_loadingNoteContent || m_noteEditor->isInternalFormatUpdate()) {
                 return;

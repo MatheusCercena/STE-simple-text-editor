@@ -6,13 +6,78 @@
 #include <QMetaObject>
 #include <QMetaType>
 #include <QPointer>
+#include <QRegularExpression>
+#include <QSet>
 #include <QThread>
+#include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <utility>
 
 namespace ste {
+
+namespace {
+
+std::vector<ImageId> extractResolvedImageIds(const QString& html) {
+    std::vector<ImageId> ids;
+    if (html.isEmpty()) {
+        return ids;
+    }
+
+    static const QRegularExpression kImgSrcRegex(
+        QStringLiteral(R"re(<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'))re"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    QSet<ImageId> seen;
+    QRegularExpressionMatchIterator it = kImgSrcRegex.globalMatch(html);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch match = it.next();
+        const QString rawUrl = !match.captured(1).isEmpty() ? match.captured(1) : match.captured(2);
+        const QUrl url(rawUrl.trimmed());
+        if (!url.isValid() ||
+            url.scheme().compare(QLatin1StringView("db"), Qt::CaseInsensitive) != 0 ||
+            url.host().compare(QLatin1StringView("img"), Qt::CaseInsensitive) != 0 ||
+            !url.query().isEmpty() || !url.fragment().isEmpty() || url.port() != -1 ||
+            !url.userInfo().isEmpty()) {
+            continue;
+        }
+        QString path = url.path();
+        if (!path.startsWith(QLatin1Char('/'))) {
+            continue;
+        }
+        path.remove(0, 1);
+        if (path.isEmpty()) {
+            continue;
+        }
+        bool allDigits = true;
+        for (const QChar ch : path) {
+            if (!ch.isDigit()) {
+                allDigits = false;
+                break;
+            }
+        }
+        if (!allDigits) {
+            continue;
+        }
+        bool ok = false;
+        const ImageId id = path.toLongLong(&ok);
+        if (ok && id > 0 && !seen.contains(id)) {
+            seen.insert(id);
+            ids.push_back(id);
+        }
+    }
+    return ids;
+}
+
+void replacePendingTokenInHtml(QString& html, int tempToken, ImageId finalId) {
+    const QString finalDouble = QStringLiteral("\"db://img/%1\"").arg(finalId);
+    const QString finalSingle = QStringLiteral("'db://img/%1'").arg(finalId);
+    html.replace(QStringLiteral("\"db://img/pending_%1\"").arg(tempToken), finalDouble);
+    html.replace(QStringLiteral("'db://img/pending_%1'").arg(tempToken), finalSingle);
+}
+
+} // namespace
 
 SessionController::SessionController(DatabaseWorker* worker, QObject* parent,
                                      int autoSaveIntervalMs)
@@ -25,6 +90,7 @@ SessionController::SessionController(DatabaseWorker* worker, QObject* parent,
     qRegisterMetaType<SaveState>("ste::SessionController::SaveState");
 
     m_imageThreadPool.setMaxThreadCount(std::clamp(QThread::idealThreadCount(), 1, 2));
+    m_decodeThreadPool.setMaxThreadCount(std::clamp(QThread::idealThreadCount(), 1, 2));
 
     m_autoSaveTimer.setSingleShot(false);
     m_autoSaveTimer.setInterval(autoSaveIntervalMs > 0 ? autoSaveIntervalMs
@@ -53,6 +119,7 @@ SessionController::SessionController(DatabaseWorker* worker, QObject* parent,
 
 SessionController::~SessionController() {
     m_imageThreadPool.waitForDone();
+    m_decodeThreadPool.waitForDone();
 }
 
 void SessionController::setSnapshotProvider(SnapshotProvider provider) {
@@ -87,8 +154,14 @@ void SessionController::selectNode(NodeId id) {
     }
 
     bool flushedPrevious = false;
-    if (m_activeNodeId.has_value() && m_isDirty) {
-        flushedPrevious = flushNow();
+    if (m_activeNodeId.has_value()) {
+        const NodeId prevId = *m_activeNodeId;
+        if (m_isDirty) {
+            flushedPrevious = flushNow();
+        } else if (m_snapshotProvider && hasInFlightImagesForNode(prevId)) {
+            const DocumentSnapshot snap = m_snapshotProvider();
+            m_pendingBackgroundNodes[prevId] = NodeContent{prevId, snap.html, snap.plainText};
+        }
     }
 
     m_sessionActive = true;
@@ -101,6 +174,7 @@ void SessionController::selectNode(NodeId id) {
     ++m_editRevision;
     ++m_imageLoadGeneration;
     m_inFlightImageLoads.clear();
+    emit imageLoadsReset();
     m_pendingFetchNodeId.reset();
     if (!flushedPrevious) {
         if (m_lastSavedAt.isValid()) {
@@ -108,6 +182,16 @@ void SessionController::selectNode(NodeId id) {
         } else {
             setSaveState(SaveState::Clean);
         }
+    }
+
+    if (auto bgIt = m_pendingBackgroundNodes.find(id); bgIt != m_pendingBackgroundNodes.end()) {
+        NodeContent latest = bgIt->second;
+        if (!hasInFlightImagesForNode(id)) {
+            m_pendingBackgroundNodes.erase(bgIt);
+        }
+        m_cache.put(latest);
+        emit noteContentReady(id, latest);
+        return;
     }
 
     if (auto cached = m_cache.get(id); cached.has_value()) {
@@ -138,6 +222,13 @@ bool SessionController::flushNow() {
     const NodeId nodeId = *m_activeNodeId;
     DocumentSnapshot snapshot = m_snapshotProvider();
 
+    if (hasInFlightImagesForNode(nodeId) ||
+        snapshot.html.contains(QLatin1StringView("db://img/pending_"))) {
+        m_pendingBackgroundNodes[nodeId] = NodeContent{nodeId, snapshot.html, snapshot.plainText};
+    } else {
+        m_pendingBackgroundNodes.erase(nodeId);
+    }
+
     m_saveInFlight = true;
     m_savingNodeId = nodeId;
     m_savingRevision = m_editRevision;
@@ -152,6 +243,7 @@ bool SessionController::flushNow() {
 
 void SessionController::invalidateNode(NodeId id) {
     m_cache.invalidate(id);
+    m_pendingBackgroundNodes.erase(id);
 
     if (m_savingNodeId.has_value() && *m_savingNodeId == id) {
         m_saveInFlight = false;
@@ -253,6 +345,11 @@ void SessionController::requestImageLoad(ImageId imageId) {
     emit requestFetchImageBlob(imageId);
 }
 
+bool SessionController::hasInFlightImagesForNode(NodeId nodeId) const noexcept {
+    const auto it = m_inFlightImages.lower_bound({nodeId, 0});
+    return it != m_inFlightImages.end() && it->first.first == nodeId;
+}
+
 void SessionController::handleMinimized() {
     if (m_isMinimized) {
         return;
@@ -284,8 +381,10 @@ void SessionController::clearSession() {
     m_cache.clear();
     m_inFlightImages.clear();
     m_inFlightByCacheKey.clear();
+    m_pendingBackgroundNodes.clear();
     m_inFlightImageLoads.clear();
     ++m_imageLoadGeneration;
+    emit imageLoadsReset();
 
     m_sessionActive = false;
     m_isMinimized = false;
@@ -388,7 +487,12 @@ void SessionController::onNodeSaved(NodeId id, bool ok, const QString& error) {
             isCurrentActiveNode && (m_editRevision != m_savingRevision);
 
         if (!editedSinceSaveStarted) {
-            m_cache.put(m_pendingSavedContent);
+            const bool hasUnresolvedPending =
+                m_pendingSavedContent.html.contains(QLatin1StringView("db://img/pending_")) ||
+                m_pendingBackgroundNodes.contains(id);
+            if (!hasUnresolvedPending) {
+                m_cache.put(m_pendingSavedContent);
+            }
             if (isCurrentActiveNode) {
                 m_isDirty = false;
                 setSaveState(SaveState::Saved, now);
@@ -423,12 +527,25 @@ void SessionController::onImageStored(NodeId nodeId, int tempToken, ImageId fina
         for (const int extraToken : coalesced) {
             emit imageInsertFailed(nodeId, extraToken, msg);
         }
+        if (!m_activeNodeId.has_value() || *m_activeNodeId != nodeId) {
+            flushBackgroundNodeIfSettled(nodeId);
+        }
         return;
     }
 
     emit imageReady(nodeId, tempToken, finalId, dimensions.width(), dimensions.height());
     for (const int extraToken : coalesced) {
         emit imageReady(nodeId, extraToken, finalId, dimensions.width(), dimensions.height());
+    }
+
+    if (!m_activeNodeId.has_value() || *m_activeNodeId != nodeId) {
+        resolveBackgroundNodeToken(nodeId, tempToken, finalId);
+        for (const int extraToken : coalesced) {
+            resolveBackgroundNodeToken(nodeId, extraToken, finalId);
+        }
+        flushBackgroundNodeIfSettled(nodeId);
+    } else if (!hasInFlightImagesForNode(nodeId)) {
+        m_pendingBackgroundNodes.erase(nodeId);
     }
 }
 
@@ -445,7 +562,7 @@ void SessionController::onImageBlobLoaded(ImageId imageId, const QByteArray& web
     const QPointer<SessionController> self(this);
     const std::uint64_t generation = m_imageLoadGeneration;
 
-    (void)QtConcurrent::run(&m_imageThreadPool, [self, imageId, generation, webpBlob]() {
+    (void)QtConcurrent::run(&m_decodeThreadPool, [self, imageId, generation, webpBlob]() {
         Result<QImage> decoded = ImagePipeline::decodeWebP(webpBlob);
         if (!self) {
             return;
@@ -487,6 +604,38 @@ void SessionController::setSaveState(SaveState state, const QDateTime& timestamp
     if (changed) {
         emit statusChanged(m_saveState, timestamp, m_lastError);
     }
+}
+
+void SessionController::resolveBackgroundNodeToken(NodeId nodeId, int tempToken, ImageId finalId) {
+    auto it = m_pendingBackgroundNodes.find(nodeId);
+    if (it == m_pendingBackgroundNodes.end()) {
+        if (auto cached = m_cache.get(nodeId); cached.has_value()) {
+            it = m_pendingBackgroundNodes.emplace(nodeId, *cached).first;
+        } else {
+            return;
+        }
+    }
+
+    replacePendingTokenInHtml(it->second.html, tempToken, finalId);
+    m_cache.put(it->second);
+}
+
+void SessionController::flushBackgroundNodeIfSettled(NodeId nodeId) {
+    if (hasInFlightImagesForNode(nodeId)) {
+        return;
+    }
+
+    auto it = m_pendingBackgroundNodes.find(nodeId);
+    if (it == m_pendingBackgroundNodes.end()) {
+        return;
+    }
+
+    NodeContent resolved = std::move(it->second);
+    m_pendingBackgroundNodes.erase(it);
+    m_cache.put(resolved);
+
+    const std::vector<ImageId> imageIds = extractResolvedImageIds(resolved.html);
+    emit requestSaveNodeContent(nodeId, resolved.html, resolved.plainText, imageIds);
 }
 
 } // namespace ste

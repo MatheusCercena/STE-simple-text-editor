@@ -8,9 +8,11 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QItemSelectionModel>
 #include <QMetaObject>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QTreeView>
 #include <Qt>
 
 #include <memory>
@@ -116,6 +118,12 @@ int main(int argc, char* argv[]) {
                 }
                 window.nodeTreeModel()->resetFromMetadata(std::move(activeNodes));
                 window.expandAllNodes();
+                const QModelIndex firstIdx = window.nodeTreeModel()->index(0, 0);
+                if (firstIdx.isValid() && window.sidebarTreeView() != nullptr &&
+                    window.sidebarTreeView()->selectionModel() != nullptr) {
+                    window.sidebarTreeView()->selectionModel()->setCurrentIndex(
+                        firstIdx, QItemSelectionModel::ClearAndSelect);
+                }
             },
             Qt::QueuedConnection);
 

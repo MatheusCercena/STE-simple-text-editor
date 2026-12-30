@@ -4,6 +4,7 @@
 #include "ui/NoteDocument.h"
 #include "utils/HtmlSanitizer.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -159,6 +160,9 @@ void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
     if (m_docContentsChangedConn) {
         QObject::disconnect(m_docContentsChangedConn);
     }
+    if (m_docLayoutSizeChangedConn) {
+        QObject::disconnect(m_docLayoutSizeChangedConn);
+    }
 
     // NFR-12: fully clear decoded image RAM cache when switching away from a node document.
     if (m_noteDocument != nullptr && m_noteDocument != target) {
@@ -179,6 +183,11 @@ void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
 
     m_docContentsChangedConn = connect(m_noteDocument, &QTextDocument::contentsChanged, this,
                                        &NoteEditor::activeDocumentContentsChanged);
+    if (QAbstractTextDocumentLayout* layout = m_noteDocument->documentLayout(); layout != nullptr) {
+        m_docLayoutSizeChangedConn = connect(
+            layout, &QAbstractTextDocumentLayout::documentSizeChanged, this,
+            [this](const QSizeF&) { triggerVisibleImagesLoad(); }, Qt::QueuedConnection);
+    }
     emitFormatStateChanged();
 }
 
@@ -216,11 +225,29 @@ int NoteEditor::insertInlineImage(const QImage& image) {
         return 0;
     }
 
-    // Reuse the already-normalized clipboard image when pasting from cache (0 ms, COW-shared);
-    // otherwise normalize once to <= 1280px + white-background heuristic (NFR-10, NFR-14).
-    const bool alreadyNormalized = (!m_cachedClipboardImage.isNull() && image.cacheKey() != 0 &&
-                                    image.cacheKey() == m_cachedClipboardImage.cacheKey());
-    const QImage normalizedImage = alreadyNormalized ? image : normalizeInlineImage(image);
+    // Reuse the already-normalized clipboard/burst image when pasting from cache (0 ms,
+    // COW-shared); otherwise normalize once to <= 1280px + white-background heuristic (NFR-10,
+    // NFR-14).
+    const qint64 srcKey = image.cacheKey();
+    QImage normalizedImage;
+    if (!m_cachedClipboardImage.isNull() && srcKey != 0 &&
+        srcKey == m_cachedClipboardImage.cacheKey()) {
+        normalizedImage = image;
+    } else if (!m_lastNormalizedImage.isNull() && srcKey != 0 &&
+               (srcKey == m_lastNormalizedSourceKey ||
+                srcKey == m_lastNormalizedImage.cacheKey())) {
+        normalizedImage = m_lastNormalizedImage;
+        if (m_clipboardCacheTimer != nullptr) {
+            m_clipboardCacheTimer->start();
+        }
+    } else {
+        normalizedImage = normalizeInlineImage(image);
+        m_lastNormalizedSourceKey = srcKey;
+        m_lastNormalizedImage = normalizedImage;
+        if (m_clipboardCacheTimer != nullptr) {
+            m_clipboardCacheTimer->start();
+        }
+    }
     const QSize displaySize = computeInlineDisplaySize(normalizedImage.size());
     if (normalizedImage.isNull() || !displaySize.isValid()) {
         return 0;
@@ -257,12 +284,16 @@ bool NoteEditor::resolvePendingImage(int tempToken, ImageId finalId, int width, 
 }
 
 bool NoteEditor::resolvePendingImageInDocument(NoteDocument* doc, int tempToken, ImageId finalId,
-                                               int width, int height) {
+                                               int width, int height, bool retainDecodedInCache) {
     if (doc == nullptr || tempToken <= 0 || finalId <= 0) {
         return false;
     }
 
-    doc->resolvePendingImage(tempToken, finalId);
+    if (retainDecodedInCache) {
+        doc->resolvePendingImage(tempToken, finalId);
+    } else {
+        (void)doc->takePendingImage(tempToken);
+    }
 
     const QString pendingUrl = QStringLiteral("db://img/pending_%1").arg(tempToken);
     const QString finalUrl = QStringLiteral("db://img/%1").arg(finalId);
@@ -478,6 +509,8 @@ void NoteEditor::emitFormatStateChanged() {
 
 void NoteEditor::clearClipboardImageCache() {
     m_cachedClipboardImage = QImage{};
+    m_lastNormalizedSourceKey = 0;
+    m_lastNormalizedImage = QImage{};
     if (m_clipboardCacheTimer != nullptr) {
         m_clipboardCacheTimer->stop();
     }

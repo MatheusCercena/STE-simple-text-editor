@@ -36,7 +36,8 @@ public:
 
     Result<ImageId> storeImage(NodeId nodeId, const EncodedImage& img, bool enableDedup);
     Result<QByteArray> loadImageBlob(ImageId imageId);
-    Result<bool> syncNodeImageRefs(NodeId nodeId, const std::vector<ImageId>& referencedIds);
+    Result<bool> syncNodeImageRefs(NodeId nodeId, const std::vector<ImageId>& referencedIds,
+                                   bool pruneUnreferenced = true);
 
     Result<std::vector<SearchHit>> searchFts(const QString& query);
 

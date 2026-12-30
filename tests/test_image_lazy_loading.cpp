@@ -1,21 +1,34 @@
 #include "app/SessionController.h"
+#include "models/NodeTreeModel.h"
+#include "persistence/DatabaseRepository.h"
+#include "persistence/DatabaseWorker.h"
+#include "persistence/SqliteConnection.h"
 #include "services/ImagePipeline.h"
+#include "ui/MainWindow.h"
 #include "ui/NoteDocument.h"
 #include "ui/NoteEditor.h"
+#include "utils/SecureBuffer.h"
 
 #include <QColor>
 #include <QCoreApplication>
 #include <QImage>
+#include <QItemSelectionModel>
 #include <QMetaObject>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QString>
+#include <QTemporaryDir>
 #include <QTextDocument>
+#include <QThread>
+#include <QTreeView>
 #include <QUrl>
 #include <QVariant>
 #include <QtTest/QtTest>
 
 #include <cstddef>
+#include <memory>
+#include <optional>
+#include <vector>
 
 namespace ste {
 
@@ -282,6 +295,152 @@ private slots:
             qvariant_cast<QImage>(doc.resource(QTextDocument::ImageResource, url));
         QCOMPARE(afterUnload.size(), QSize(240, 160));
         QCOMPARE(afterUnload.format(), QImage::Format_Mono);
+    }
+
+    void multiNodeSwitchWhileEncodingAndCacheMissBounceNeverLeaveGrayImages() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dbPath = tempDir.filePath(QStringLiteral("lazy-race.db"));
+
+        auto makePass = []() {
+            auto buf = std::make_shared<SecureBuffer>(16);
+            buf->assign("race-test-pass");
+            return buf;
+        };
+
+        // Seed 12 nodes (> kMaxCachedDocuments = 10) across hierarchies.
+        {
+            SqliteConnection conn;
+            QVERIFY(conn.open(dbPath, *makePass()).ok());
+            DatabaseRepository repo(conn);
+            QVERIFY(repo.initializeSchema().ok());
+            const auto rootA = repo.createNode(std::nullopt, 0, QStringLiteral("Work"));
+            QVERIFY(rootA.ok());
+            for (int i = 0; i < 6; ++i) {
+                QVERIFY(
+                    repo.createNode(*rootA.value, i, QStringLiteral("WorkChild %1").arg(i)).ok());
+            }
+            const auto rootB = repo.createNode(std::nullopt, 1, QStringLiteral("Personal"));
+            QVERIFY(rootB.ok());
+            for (int i = 0; i < 4; ++i) {
+                QVERIFY(repo.createNode(*rootB.value, i, QStringLiteral("PersonalChild %1").arg(i))
+                            .ok());
+            }
+            conn.close();
+        }
+
+        QThread workerThread;
+        DatabaseWorker worker;
+        worker.moveToThread(&workerThread);
+        workerThread.start();
+
+        MainWindow window;
+        window.resize(900, 620);
+        window.bindDatabaseWorker(&worker);
+
+        bool opened = false;
+        std::vector<NodeMeta> nodes;
+        connect(
+            &worker, &DatabaseWorker::databaseOpened, &window,
+            [&](bool ok, const QString&, std::vector<NodeMeta> activeNodes) {
+                nodes = activeNodes;
+                window.nodeTreeModel()->resetFromMetadata(std::move(activeNodes));
+                window.expandAllNodes();
+                opened = ok;
+            },
+            Qt::QueuedConnection);
+
+        QSignalSpy loadFailSpy(window.sessionController(), &SessionController::imageLoadFailed);
+        QSignalSpy readySpy(window.sessionController(), &SessionController::imageReady);
+
+        const auto openPass = makePass();
+        QMetaObject::invokeMethod(
+            &worker, [&worker, dbPath, openPass]() { worker.openDatabase(dbPath, openPass, 30); },
+            Qt::QueuedConnection);
+
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(opened, 5000);
+        QVERIFY(nodes.size() >= 12);
+
+        auto selectNodeInTree = [&](NodeId id) {
+            const QModelIndex idx = window.nodeTreeModel()->indexForNodeId(id);
+            QVERIFY(idx.isValid());
+            window.sidebarTreeView()->selectionModel()->setCurrentIndex(
+                idx, QItemSelectionModel::ClearAndSelect);
+        };
+
+        const NodeId nodeA = nodes[2].id;
+        const NodeId nodeB = nodes[9].id;
+        const NodeId nodeEmpty = nodes[0].id;
+
+        // 1. Insert 6 images in nodeA and immediately switch across all 12 nodes (>10 LRU eviction)
+        //    before background WebP encodes finish.
+        selectNodeInTree(nodeA);
+        QTRY_COMPARE(window.sessionController()->activeNodeId(), std::optional<NodeId>(nodeA));
+        QTest::qWait(30);
+
+        for (int i = 0; i < 6; ++i) {
+            const QImage img = makeSolidImage(320, 200, QColor(40 + i * 30, 120, 200 - i * 20));
+            QVERIFY(window.noteEditor()->insertInlineImage(img) > 0);
+            window.noteEditor()->insertPlainText(QStringLiteral("\n"));
+        }
+
+        for (const NodeMeta& meta : nodes) {
+            selectNodeInTree(meta.id);
+            QCoreApplication::processEvents();
+        }
+
+        QTRY_COMPARE_WITH_TIMEOUT(readySpy.count(), 6, 5000);
+        // Let the final background resolved-HTML save settle on DatabaseWorker.
+        QTest::qWait(150);
+
+        // 2. Return to nodeA after >10-node eviction: HTML must have 0 pending_ tags and all
+        //    visible images must decode to real pixels (not gray Format_Mono placeholders).
+        selectNodeInTree(nodeA);
+        QTest::qWait(150);
+        const QString resolvedHtml = window.noteEditor()->toLogicalHtml();
+        QCOMPARE(resolvedHtml.count(QStringLiteral("db://img/pending_")), qsizetype{0});
+        QCOMPARE(NoteDocument::extractImageIds(resolvedHtml).size(), std::size_t{6});
+
+        QTRY_VERIFY_WITH_TIMEOUT(!window.noteEditor()->visibleImageIds().isEmpty(), 3000);
+        for (const ImageId id : window.noteEditor()->visibleImageIds()) {
+            QTRY_VERIFY_WITH_TIMEOUT(window.noteEditor()->noteDocument()->hasDecodedImage(id),
+                                     3000);
+            const QImage rendered =
+                qvariant_cast<QImage>(window.noteEditor()->noteDocument()->resource(
+                    QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/%1").arg(id))));
+            QVERIFY(!rendered.isNull());
+            QVERIFY(rendered.format() != QImage::Format_Mono);
+        }
+
+        // 3. Cache-miss node bounce: switch away to clear nodeA's QCache, invalidate nodeEmpty so
+        //    selecting it misses NoteCache, then bounce nodeA -> nodeEmpty -> nodeA in the same
+        //    tick and verify visible images still reload instead of sticking on gray placeholders.
+        selectNodeInTree(nodeB);
+        QTest::qWait(80);
+        window.sessionController()->invalidateNode(nodeEmpty);
+
+        selectNodeInTree(nodeA);
+        selectNodeInTree(nodeEmpty);
+        selectNodeInTree(nodeA);
+
+        for (const ImageId id : window.noteEditor()->visibleImageIds()) {
+            QTRY_VERIFY_WITH_TIMEOUT(window.noteEditor()->noteDocument()->hasDecodedImage(id),
+                                     3000);
+            const QImage rendered =
+                qvariant_cast<QImage>(window.noteEditor()->noteDocument()->resource(
+                    QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/%1").arg(id))));
+            QVERIFY(!rendered.isNull());
+            QVERIFY(rendered.format() != QImage::Format_Mono);
+        }
+        QCOMPARE(loadFailSpy.count(), qsizetype{0});
+
+        window.bindDatabaseWorker(nullptr);
+        QMetaObject::invokeMethod(
+            &worker, [&worker]() { worker.closeDatabase(false, 0, QString{}); },
+            Qt::BlockingQueuedConnection);
+        workerThread.quit();
+        workerThread.wait();
     }
 };
 
