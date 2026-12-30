@@ -34,6 +34,7 @@ class QTimer;
 namespace ste {
 
 class NoteDocument;
+class SpellChecker;
 
 enum class EditorListStyle {
     None,
@@ -140,6 +141,11 @@ public:
     int currentSearchMatchIndex() const noexcept { return m_currentSearchMatchIndex; }
     int searchMatchCount() const noexcept { return static_cast<int>(m_searchMatches.size()); }
 
+    // On-demand spell checking via libhunspell QSyntaxHighlighter (FR-19, NFR-20).
+    void setSpellCheckEnabled(bool enabled);
+    bool isSpellCheckEnabled() const noexcept;
+    SpellChecker* spellChecker() const noexcept { return m_spellChecker; }
+
 signals:
     void zoomPercentChanged(int percent);
     void formatStateChanged(const ste::EditorFormatState& state);
@@ -198,6 +204,7 @@ private:
 
     NoteDocument* m_defaultDocument = nullptr;
     NoteDocument* m_noteDocument = nullptr;
+    SpellChecker* m_spellChecker = nullptr;
     QMetaObject::Connection m_docContentsChangedConn;
     QMetaObject::Connection m_docLayoutSizeChangedConn;
     QShortcut* m_redoShortcut = nullptr;

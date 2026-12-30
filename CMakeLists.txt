@@ -151,6 +151,8 @@ set(STE_SERVICE_SOURCES
         src/services/ImagePipeline.cpp
         src/services/NoteCache.h
         src/services/NoteCache.cpp
+        src/services/SpellChecker.h
+        src/services/SpellChecker.cpp
 )
 
 set(STE_PERSISTENCE_SOURCES

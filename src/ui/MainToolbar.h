@@ -122,6 +122,11 @@ public:
     QToolButton* zoomResetButton() const noexcept { return m_zoomResetButton; }
     QToolButton* zoomInButton() const noexcept { return m_zoomInButton; }
 
+    // FR-19: Lightweight spell-check toggle.
+    QToolButton* spellCheckButton() const noexcept { return m_spellCheckButton; }
+    bool isSpellCheckChecked() const noexcept;
+    void setSpellCheckChecked(bool checked);
+
     // FR-20: Integrated toolbar search.
     QLineEdit* searchLineEdit() const noexcept { return m_searchLineEdit; }
     QToolButton* searchScopeButton() const noexcept { return m_searchScopeButton; }
@@ -190,6 +195,8 @@ signals:
     void zoomOutRequested();
     void zoomResetRequested();
     void zoomInRequested();
+
+    void spellCheckToggled(bool enabled);
 
     void searchQueryChanged(const QString& query, ste::SearchScope scope);
     void searchNextRequested();
@@ -324,6 +331,8 @@ private:
     QToolButton* m_zoomOutButton = nullptr;
     QToolButton* m_zoomResetButton = nullptr;
     QToolButton* m_zoomInButton = nullptr;
+
+    QToolButton* m_spellCheckButton = nullptr;
 
     QWidget* m_searchContainer = nullptr;
     QLineEdit* m_searchLineEdit = nullptr;

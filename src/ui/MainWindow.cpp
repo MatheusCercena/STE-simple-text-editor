@@ -622,6 +622,10 @@ void MainWindow::wireToolbarToEditor() {
     connect(m_mainToolbar, &MainToolbar::zoomResetRequested, m_noteEditor, &NoteEditor::resetZoom);
     connect(m_mainToolbar, &MainToolbar::zoomInRequested, m_noteEditor, &NoteEditor::zoomInStep);
 
+    // FR-19: Lightweight on-demand spell check toggle (disabled by default on startup, NFR-20).
+    connect(m_mainToolbar, &MainToolbar::spellCheckToggled, m_noteEditor,
+            &NoteEditor::setSpellCheckEnabled);
+
     // Editor -> Toolbar sync.
     connect(m_noteEditor, &NoteEditor::zoomPercentChanged, m_mainToolbar,
             &MainToolbar::setZoomPercent);

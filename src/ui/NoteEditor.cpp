@@ -1,6 +1,7 @@
 #include "ui/NoteEditor.h"
 
 #include "services/ImagePipeline.h"
+#include "services/SpellChecker.h"
 #include "ui/NoteDocument.h"
 #include "utils/HtmlSanitizer.h"
 
@@ -121,6 +122,7 @@ NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
                                  "}"));
 
     m_defaultDocument = new NoteDocument(this);
+    m_spellChecker = new SpellChecker(m_defaultDocument);
     setActiveNoteDocument(m_defaultDocument);
 
     // Ensure Ctrl+Y always triggers document-scoped Redo alongside Ctrl+Z Undo (FR-13),
@@ -230,6 +232,12 @@ void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
     {
         const QScopedValueRollback<bool> guard(m_internalFormatUpdate, true);
         setDocument(m_noteDocument);
+        if (m_spellChecker != nullptr) {
+            m_spellChecker->setDocument(m_noteDocument);
+            if (m_spellChecker->isEnabled()) {
+                m_spellChecker->rehighlight();
+            }
+        }
         const int docZoom = m_noteDocument->appliedZoomPercent();
         applyScaledFont();
         if (docZoom != m_zoomPercent) {
@@ -276,11 +284,73 @@ std::unique_ptr<QMenu> NoteEditor::createEditorContextMenu(const QPoint& pos) {
         return nullptr;
     }
 
+    if (m_spellChecker != nullptr && m_spellChecker->isEnabled() &&
+        m_spellChecker->isDictionaryLoaded()) {
+        QTextCursor wordCursor = pos.isNull() ? textCursor() : cursorForPosition(pos);
+        wordCursor.select(QTextCursor::WordUnderCursor);
+        const QString word = wordCursor.selectedText();
+        if (!word.isEmpty() && m_spellChecker->isWordMisspelled(word)) {
+            const int wordStart = wordCursor.selectionStart();
+            const int wordEnd = wordCursor.selectionEnd();
+            QAction* firstAction = menu->actions().isEmpty() ? nullptr : menu->actions().first();
+
+            constexpr int kMaxSuggestions = 5;
+            const QStringList allSuggestions = m_spellChecker->suggestions(word);
+            const int suggestionCount =
+                std::min<int>(static_cast<int>(allSuggestions.size()), kMaxSuggestions);
+            for (int i = 0; i < suggestionCount; ++i) {
+                const QString suggestion = allSuggestions.at(i);
+                auto* suggestionAction = new QAction(suggestion, menu.get());
+                QFont boldFont = suggestionAction->font();
+                boldFont.setBold(true);
+                suggestionAction->setFont(boldFont);
+                connect(suggestionAction, &QAction::triggered, this,
+                        [this, wordStart, wordEnd, suggestion]() {
+                            if (document() == nullptr) {
+                                return;
+                            }
+                            QTextCursor replaceCursor(document());
+                            replaceCursor.beginEditBlock();
+                            replaceCursor.setPosition(wordStart);
+                            replaceCursor.setPosition(wordEnd, QTextCursor::KeepAnchor);
+                            replaceCursor.insertText(suggestion);
+                            replaceCursor.endEditBlock();
+                            setTextCursor(replaceCursor);
+                        });
+                menu->insertAction(firstAction, suggestionAction);
+            }
+
+            auto* ignoreAction = new QAction(QStringLiteral("Ignore Word"), menu.get());
+            ignoreAction->setObjectName(QStringLiteral("ignoreWordAction"));
+            connect(ignoreAction, &QAction::triggered, this, [this, word]() {
+                if (m_spellChecker != nullptr) {
+                    m_spellChecker->addWord(word);
+                }
+            });
+            menu->insertAction(firstAction, ignoreAction);
+            menu->insertSeparator(firstAction);
+        }
+    }
+
     menu->addSeparator();
     QAction* insertImageAction = menu->addAction(QStringLiteral("Insert Image..."));
     connect(insertImageAction, &QAction::triggered, this, &NoteEditor::triggerInsertImageFromFile);
     appendImageContextMenuActions(menu.get(), pos);
     return menu;
+}
+
+void NoteEditor::setSpellCheckEnabled(bool enabled) {
+    if (m_spellChecker == nullptr) {
+        return;
+    }
+    if (enabled && !m_spellChecker->isDictionaryLoaded()) {
+        (void)m_spellChecker->loadDefaultDictionary();
+    }
+    m_spellChecker->setEnabled(enabled);
+}
+
+bool NoteEditor::isSpellCheckEnabled() const noexcept {
+    return m_spellChecker != nullptr && m_spellChecker->isEnabled();
 }
 
 int NoteEditor::insertInlineImage(const QImage& image) {

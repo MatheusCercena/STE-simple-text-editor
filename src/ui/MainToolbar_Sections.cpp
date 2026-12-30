@@ -357,6 +357,15 @@ void MainToolbar::buildZoomSection() {
     addLayoutItem(m_zoomInButton);
 
     addLayoutSeparator();
+
+    // FR-19: Quick checkable spell-check toggle (disabled by default, NFR-20).
+    m_spellCheckButton =
+        makeTextButton(m_contentHost, QStringLiteral("spellCheckButton"), QStringLiteral("ABC"),
+                       QStringLiteral("Toggle spell check"), true, 36);
+    connect(m_spellCheckButton, &QToolButton::toggled, this, &MainToolbar::spellCheckToggled);
+    addLayoutItem(m_spellCheckButton);
+
+    addLayoutSeparator();
     buildSearchSection();
 }
 
@@ -543,6 +552,18 @@ MainToolbar::~MainToolbar() {
         m_searchIndexEdit->removeEventFilter(this);
         m_searchIndexEdit->disconnect(this);
     }
+}
+
+bool MainToolbar::isSpellCheckChecked() const noexcept {
+    return m_spellCheckButton != nullptr && m_spellCheckButton->isChecked();
+}
+
+void MainToolbar::setSpellCheckChecked(bool checked) {
+    if (m_spellCheckButton == nullptr) {
+        return;
+    }
+    const QSignalBlocker blocker(m_spellCheckButton);
+    m_spellCheckButton->setChecked(checked);
 }
 
 QString MainToolbar::searchQuery() const {
