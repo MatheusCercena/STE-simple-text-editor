@@ -40,6 +40,7 @@ public:
     void registerPendingImage(int tempToken, const QImage& image);
     QImage takePendingImage(int tempToken);
     bool resolvePendingImage(int tempToken, ImageId finalId);
+    int pendingImageCount() const noexcept { return static_cast<int>(m_pendingImages.size()); }
 
     bool containsImageId(ImageId id) const;
     QSize imageDimensionsForId(ImageId id) const;

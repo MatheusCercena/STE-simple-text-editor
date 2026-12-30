@@ -281,3 +281,67 @@ Measured against real installed Hunspell dictionaries (`/usr/share/hunspell/en_U
 ./scripts/profile_perf.sh --skip-perf --skip-strace
 QT_QPA_PLATFORM=offscreen ./build/profile/tests/test_memory_tuning
 ```
+
+---
+
+## 8. Baseline vs. Post-M5.4 Summary (`M5.4a` + `M5.4b` Finalized)
+
+> **Change Summary (`M5.4b`):**
+> 1. **`NoteEditor` transient image retention (`src/ui/NoteEditor.{h,cpp}`):** Bounded transient normalized/clipboard caching to `<= 4 MiB` (`kMaxTransientImageCacheBytes`), reduced clipboard burst TTL from `3000 ms` to `500 ms`, added immediate `0 ms` deferred release (`m_normalizedCacheTimer`) for `m_lastNormalizedImage`, and wired immediate `clearClipboardImageCache()` on `setActiveNoteDocument()` and once `resolvePendingImage()` drains `pendingImageCount() == 0`.
+> 2. **`ImagePipeline::needsWhiteBackground()` & copy-path reduction (`src/services/ImagePipeline.cpp`):** Added SIMD-friendly 32-bit alpha-mask opaque short-circuit (`hasAnyTransparentPixel32`), replaced per-pixel floating-point Rec. 709 math with exact `uint64_t` integer weights (`2126*R + 7152*G + 722*B`), supported `Format_RGBA8888`, `Format_RGBA8888_Premultiplied`, `Format_ARGB32`, and `Format_ARGB32_Premultiplied` directly without temporary `convertToFormat()` allocations, and ran `applyWhiteBackgroundIfNeeded()` before `Format_RGBA8888` conversion in `processAndEncode()`.
+> 3. **`NoteDocument` placeholder cache, allocator hygiene & load/zoom layout passes (`src/ui/NoteDocument.{h,cpp}`, `src/ui/NoteEditor_Zoom.cpp`):** Replaced `QPainter(&placeholder)` on `QImage::Format_Mono` (which forced Qt to allocate a transient ~`3.68 MB` `ARGB32_Premultiplied` shadow buffer for 720p placeholders) with direct MSB-first scanline bit writes and capped `m_placeholderCache` at `512 KiB`; removed `#include <malloc.h>` and both non-quiescent `malloc_trim(0)` calls from `NoteDocument.cpp` (zero `malloc_trim`/`mallopt` calls anywhere outside `src/utils/MemoryTuning.cpp`); batched `applyDefaultLineSpacing()`, `applyDefaultLineSpacingToRange()`, `rescaleDocumentFontSizes()`, and `resolvePendingImageInDocument()` edits inside `beginEditBlock()`/`endEditBlock()`; and guarded `applyScaledFont()` against redundant `setFont()` / `setDefaultFont()` full-document re-layouts while running it before `setHtml()` in `loadLogicalHtml()`.
+
+### 8.1 Memory & Resource Comparison (`profile` Preset)
+
+| Metric | M5.3 Pre-Optimization Baseline (Unoptimized Prod `glibc`) | Post-M5.4a (`MemoryTuning` + Quiescent Trim) | **Post-M5.4b (Finalized M5.4)** | Total Delta (Post-M5.4 vs. M5.3 Baseline) |
+| :--- | ---: | ---: | ---: | :--- |
+| `test_qa_soak` `FINAL #60` `Private_Dirty` | `53,516 kB` (`52.3 MB`) | `17,676 kB` (`17.3 MB`) | **`17,528 kB` (`17.1 MB`)** | **`-35,988 kB` (`-67.2%`)** |
+| `test_qa_soak` `FINAL #60` `VmRSS` | `95,164 kB` (`92.9 MB`) | `59,388 kB` (`58.0 MB`) | **`59,064 kB` (`57.7 MB`)** | **`-36,100 kB` (`-37.9%`)** |
+| `test_qa_soak` Peak `VmHWM` | `125,744 kB` (`122.8 MB`) | `86,156 kB` (`84.1 MB`) | **`85,616 kB` (`83.6 MB`)** | **`-40,128 kB` (`-31.9%`)** |
+| `test_qa_soak` Plateau Drift (`#0 -> #60`, cap `3,072 kB`) | `+3,476 kB` (**FAIL**) | `+52 kB` (PASS) | **`-1,004 kB` `Private_Dirty` / `+116 kB` `VmRSS` (PASS)** | Eliminated drift failure |
+| `test_qa_soak` 2nd-Half Drift (`#30 -> #60`, cap `1,536 kB`) | `-12,352 kB` | `+28 kB` (PASS) | **`+52 kB` (PASS)** | Stable plateau (`3.4%` of cap) |
+| `test_qa_soak` Post-Final `trimProcessHeap()` Retention | `164 kB` | `20 kB` | **`8 kB` (`17,528 -> 17,520 kB`)** | **`-156 kB` (`-95.1%`)** (with 0 `NoteDocument` trims) |
+| `heaptrack` Peak Heap (`test_qa_soak`, `profile`) | `42.89 MB` (2-arena) | `42.65 MB` | **`42.90 MB`** (`0` ASan/UBSan/LSan errors) | `placeholderForSize()` & `m_lastNormalizedImage` removed from peak consumers |
+| `NoteEditor` Transient Image Cache After Settle | Up to `~3.7–8.3 MB` for `3,000 ms` | Up to `~3.7–8.3 MB` for `3,000 ms` | **`0 B`** (bounded `<= 4 MiB` during burst, freed on settle / switch) | **`-100%` post-settle retention** |
+| `NoteDocument` 720p Placeholder Peak Allocation | `~3.68 MB` (`QPainter` ARGB32 shadow) + `112.5 KiB` mono | `~3.68 MB` + `112.5 KiB` | **`112.5 KiB` (`Format_Mono` direct scanline)** | **`-97.0%` peak allocation** |
+| SQLite Pager OS Return (`DatabaseWorker::releaseMemory()` + `closeDatabase()`) | `0 kB` returned to OS (`glibc` held `2,053 kB`) | `-2,348 kB` + `-160 kB` | **`-2,508 kB` returned to OS** (`6,288 -> 3,780 kB`) | Full OS return on minimize/lock (`NFR-17`) |
+| `SpellChecker` Stale Async `pt_BR` Discard | `22.1 MB` (`22,612 kB`) retained | `4 kB` retained | **`4 kB` retained (`-22.1 MB` returned)** | `-99.98%` stale retention |
+| Open FDs / Threads / QObjects (`MainWindow` / `Editor`) | `20` / `10` / `427` / `24` (`0` drift) | `20` / `10` / `427` / `24` | **`20` / `10` / `428` / `25`** (`0` drift) | `+1` child `QTimer` (`m_normalizedCacheTimer`) |
+
+### 8.2 CPU Hotspots (`perf record -F 999 -g --call-graph fp` on `test_qa_soak`, `profile` Preset)
+
+| Symbol / Subsystem | Thread | M5.3 Baseline (`perf`) | **Post-M5.4b (`perf`, `2,909` samples, `0` lost)** | Assessment |
+| :--- | :--- | ---: | ---: | :--- |
+| `ste::ImagePipeline::needsWhiteBackground()` | `Thread (pooled)` | `1.74%` self / `1.74%` incl. | **`< 0.05%` (`0` samples on P-core & E-core)** | **Eliminated** via 32-bit alpha fast-path + integer Rec. 709 scanlines |
+| `ste::NoteDocument::placeholderForSize()` | `Main Thread` | `1.14%` incl. | **`< 0.05%` (`0` samples on P-core & E-core)** | **Eliminated** via direct `Format_Mono` bit-border writes |
+| `ste::NoteEditor::loadLogicalHtml()` | `Main Thread` | `2.54%` incl. (`setAppliedZoomPercent` `2.38%`) | **`1.62%` E-core / `2.02%` P-core** (`setAppliedZoomPercent` `< 0.05%`) | **`-20%` to `-36%`**; redundant `setDefaultFont()` re-layout removed |
+| `ste::NoteDocument::applyDefaultLineSpacingToRange()` | `Main Thread` | `1.96%` incl. | **`0.90%` E-core / `0.56%` P-core** | **`-54%` to `-71%`** via `beginEditBlock()`/`endEditBlock()` batching |
+
+### 8.3 Automated Microbenchmarks (`tests/bench_performance`, `profile` Preset, Median Latency)
+
+| Benchmark (`10,050` Encrypted Nodes, Warm Page Cache) | M5.3 Baseline (Unbounded `glibc`) | Post-M5.4a (`M_ARENA_MAX=2`, `256 KiB`) | **Post-M5.4b (Finalized M5.4)** | Delta (Post-M5.4b vs. M5.3) | `Private_Dirty` (M5.3 -> Post-M5.4b) |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| `vault_sqlcipher_kdf_open` (`n=5`) | `86.08 ms` | `86.05 ms` | **`85.59 ms`** | `-0.49 ms` (`-0.6%`) | `4,472 -> 4,996 kB` |
+| `repo_loadAllActiveNodes` (`10,050` nodes, `n=10`) | `2.28 ms` | `2.44 ms` | **`2.26 ms`** | `-0.02 ms` (`-0.9%`) | **`7,880 -> 6,060 kB` (`-1,820 kB`)** |
+| `model_NodeTreeModel_reset` (`10,050` nodes, `n=10`) | `0.53 ms` | `0.56 ms` | **`0.55 ms`** | `+0.02 ms` (noise) | **`7,892 -> 7,384 kB` (`-508 kB`)** |
+| `fts5_rare_quasarflux99` (`5` hits, `n=25`) | `0.04 ms` | `0.04 ms` | **`0.04 ms`** | `0.00 ms` (`0.0%`) | `7,892 -> 7,504 kB` |
+| `fts5_common_encrypted` (`3,350` hits, `n=25`) | `22.92 ms` | `23.09 ms` | **`22.66 ms`** | `-0.26 ms` (`-1.1%`) | `10,320 -> 10,120 kB` |
+| `fts5_accented_cafe_with` / `cafe_plain` (`201` hits) | `4.65` / `4.64 ms` | `4.69` / `4.70 ms` | **`4.65` / `4.62 ms`** | `0.0%` / `-0.4%` | `10,320 -> 10,120 kB` |
+| `fts5_accented_acao_with` / `acao_plain` (`201` hits) | `4.71` / `4.63 ms` | `4.73` / `4.74 ms` | **`4.66` / `4.64 ms`** | `-1.1%` / `+0.2%` | `10,320 -> 10,120 kB` |
+| `img_enc_480x320_near_lossless` (`n=10`) | `3.55 ms` | `4.42 ms` | **`4.26 ms`** | `+0.71 ms`* (`-3.6%` vs M5.4a) | `26,592 kB` (`-1.7 MB` vs unbounded) |
+| `img_dec_480x320_near_lossless` (`n=25`) | `0.10 ms` | `0.30 ms` | **`0.29 ms`** | `+0.19 ms`* (off-Main-Thread) | `26,592 kB` |
+| `img_enc_2560x1440_downscale_lossy` (`n=10`) | `110.37 ms` | `113.07 ms` | **`110.83 ms`** | `+0.46 ms` (**`-2.24 ms` vs M5.4a**) | `29,808 kB` (`-2.0 MB` vs unbounded) |
+| `img_dec_1280x720_lossy` (`n=25`) | `7.65 ms` | `8.28 ms` | **`8.01 ms`** | `+0.36 ms`* (`-0.27 ms` vs M5.4a) | `29,808 kB` (`-5.5 MB` vs unbounded) |
+| `img_enc_512x384_transparent_dark` (`n=10`) | `2.46 ms` | `3.84 ms` | **`3.59 ms`** | `+1.13 ms`* (**`-6.5%` vs M5.4a**) | `26,932 kB` (`-4.0 MB` vs unbounded) |
+| `img_dec_512x384_transparent_dark` (`n=25`) | `0.14 ms` | `0.25 ms` | **`0.25 ms`** | `+0.11 ms`* (off-Main-Thread) | `26,932 kB` |
+| `startup_mainwindow_wall` (offscreen, `n=7`) | `86.37 ms` | `78.66 ms` | **`82.89 ms`** | **`-3.48 ms` (`-4.0%`)** | `26,160 kB` (`-4.1 MB` vs unbounded) |
+| `startup_mainwindow_main` (offscreen, `n=7`) | `63.26 ms` | `58.93 ms` | **`62.02 ms`** | **`-1.24 ms` (`-2.0%`)** | `26,160 kB` |
+
+*\*Image encode/decode latency includes the accepted `M_MMAP_THRESHOLD=256 KiB` `mmap`/`munmap` trade-off documented in §7.2 (all `ImagePipeline` work runs asynchronously off the Main Thread in `QThreadPool`); `M5.4b` recovered `-2.24 ms` on 1440p downscale+encode and `-0.25 ms` (`-6.5%`) on transparent-dark encode on top of `M5.4a`.*
+
+### Verification Commands (`M5.4b`)
+```bash
+./scripts/profile_memory.sh test_qa_soak
+./scripts/profile_perf.sh --skip-strace
+ctest --preset debug --output-on-failure
+```

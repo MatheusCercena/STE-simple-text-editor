@@ -4,7 +4,6 @@
 
 #include <QColor>
 #include <QList>
-#include <QPainter>
 #include <QRegularExpression>
 #include <QSet>
 #include <QString>
@@ -17,12 +16,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <memory>
-
-#if defined(__GLIBC__)
-#include <malloc.h>
-#endif
 
 namespace ste {
 
@@ -32,7 +28,7 @@ constexpr QLatin1StringView kInternalScheme("db");
 constexpr QLatin1StringView kImageHost("img");
 constexpr QLatin1StringView kPendingUnderscorePrefix("pending_");
 constexpr QLatin1StringView kPendingSlashPrefix("pending/");
-constexpr qsizetype kPlaceholderCacheLimitBytes = 2LL * 1024LL * 1024LL;
+constexpr qsizetype kPlaceholderCacheLimitBytes = 512LL * 1024LL;
 constexpr int kFallbackPlaceholderSizePx = 64;
 
 bool isExactPositiveDigits(QStringView view) {
@@ -118,8 +114,6 @@ void NoteDocument::setImageCacheLimitBytes(std::size_t bytes) {
 }
 
 void NoteDocument::clearImageCache() {
-    const bool hadImages = !m_decodedImages.isEmpty() || !m_pendingImages.isEmpty() ||
-                           !m_attachedResourceIds.isEmpty() || !m_attachedPendingTokens.isEmpty();
     m_decodedImages.clear();
     m_placeholderCache.clear();
     m_pendingImages.clear();
@@ -128,15 +122,16 @@ void NoteDocument::clearImageCache() {
         addResource(QTextDocument::ImageResource, pendingUrlForToken(token), QVariant{});
     }
     m_attachedPendingTokens.clear();
-#if defined(__GLIBC__)
-    if (hadImages) {
-        malloc_trim(0);
-    }
-#endif
 }
 
 void NoteDocument::registerDecodedImage(ImageId id, const QImage& image) {
     if (id <= 0 || image.isNull()) {
+        return;
+    }
+
+    if (const QImage* existing = m_decodedImages.object(id);
+        existing != nullptr && existing->cacheKey() == image.cacheKey() &&
+        m_attachedResourceIds.contains(id)) {
         return;
     }
 
@@ -176,9 +171,6 @@ bool NoteDocument::retainOnlyDecodedImages(const QSet<ImageId>& keepIds) {
     }
     if (removedAny) {
         syncAttachedResources();
-#if defined(__GLIBC__)
-        malloc_trim(0);
-#endif
     }
     return removedAny;
 }
@@ -301,12 +293,15 @@ void NoteDocument::applyDefaultLineSpacing() {
     setUndoRedoEnabled(false);
 
     const QTextBlockFormat lineSpacing = defaultLineSpacingFormat();
+    QTextCursor editCursor(this);
+    editCursor.beginEditBlock();
     for (QTextBlock block = begin(); block.isValid(); block = block.next()) {
         if (!hasDefaultLineSpacing(block.blockFormat())) {
-            QTextCursor cursor(block);
-            cursor.mergeBlockFormat(lineSpacing);
+            editCursor.setPosition(block.position());
+            editCursor.mergeBlockFormat(lineSpacing);
         }
     }
+    editCursor.endEditBlock();
 
     setUndoRedoEnabled(wasUndoEnabled);
     setModified(wasModified);
@@ -419,15 +414,18 @@ void NoteDocument::applyDefaultLineSpacingToRange(int position, int charsAdded) 
     const QTextBlockFormat lineSpacing = defaultLineSpacingFormat();
     if (noHistoryYet) {
         setUndoRedoEnabled(false);
+        QTextCursor editCursor(this);
+        editCursor.beginEditBlock();
         for (QTextBlock block = firstBlock; block.isValid(); block = block.next()) {
             if (!hasDefaultLineSpacing(block.blockFormat())) {
-                QTextCursor cursor(block);
-                cursor.mergeBlockFormat(lineSpacing);
+                editCursor.setPosition(block.position());
+                editCursor.mergeBlockFormat(lineSpacing);
             }
             if (block == lastBlock) {
                 break;
             }
         }
+        editCursor.endEditBlock();
         setUndoRedoEnabled(wasUndoEnabled);
         setModified(wasModified);
     } else {
@@ -490,16 +488,42 @@ QImage NoteDocument::placeholderForSize(const QSize& size) const {
     }
 
     // 1-bit monochrome indexed image (32x smaller than ARGB32) with dark-theme fill + subtle frame.
+    // Draw the 1px border directly on Format_Mono scanlines (MSB-first) to avoid QPainter
+    // allocating a transient full-resolution ARGB32_Premultiplied shadow buffer (~3.6 MB for 720p).
     QImage placeholder(size, QImage::Format_Mono);
     placeholder.setColorCount(2);
     placeholder.setColor(0, qRgb(0x12, 0x12, 0x12));
     placeholder.setColor(1, qRgb(0x2A, 0x2A, 0x2A));
     placeholder.fill(0);
 
-    if (size.width() >= 2 && size.height() >= 2) {
-        QPainter painter(&placeholder);
-        painter.setPen(QColor(0x2A, 0x2A, 0x2A));
-        painter.drawRect(0, 0, size.width() - 1, size.height() - 1);
+    const int width = size.width();
+    const int height = size.height();
+    if (width >= 2 && height >= 2) {
+        const int fullBytes = width >> 3;
+        const int remBits = width & 7;
+        const auto trailingMask =
+            (remBits > 0) ? static_cast<std::uint8_t>(0xFFU << (8 - remBits)) : std::uint8_t{0};
+
+        auto fillSolidRow = [&](int y) {
+            std::uint8_t* row = placeholder.scanLine(y);
+            if (fullBytes > 0) {
+                std::memset(row, 0xFF, static_cast<std::size_t>(fullBytes));
+            }
+            if (remBits > 0) {
+                row[fullBytes] = trailingMask;
+            }
+        };
+
+        fillSolidRow(0);
+        fillSolidRow(height - 1);
+
+        const int rightByte = (width - 1) >> 3;
+        const auto rightBitMask = static_cast<std::uint8_t>(0x80U >> ((width - 1) & 7));
+        for (int y = 1; y < height - 1; ++y) {
+            std::uint8_t* row = placeholder.scanLine(y);
+            row[0] |= std::uint8_t{0x80U};
+            row[rightByte] |= rightBitMask;
+        }
     }
 
     const qsizetype cost =

@@ -106,6 +106,52 @@ private slots:
 
         const QImage darkTransparent = makeTransparentDiagram(64, 64, QColor(20, 20, 20, 255));
         QVERIFY(ste::ImagePipeline::needsWhiteBackground(darkTransparent));
+
+        // Verify parity across all fast-path 32-bit alpha formats and Indexed8 fallback.
+        const QImage::Format alphaFormats[] = {
+            QImage::Format_RGBA8888,
+            QImage::Format_RGBA8888_Premultiplied,
+            QImage::Format_ARGB32,
+            QImage::Format_ARGB32_Premultiplied,
+        };
+        for (const QImage::Format fmt : alphaFormats) {
+            QVERIFY(ste::ImagePipeline::needsWhiteBackground(darkTransparent.convertToFormat(fmt)));
+            QVERIFY(
+                !ste::ImagePipeline::needsWhiteBackground(lightTransparent.convertToFormat(fmt)));
+            QVERIFY(!ste::ImagePipeline::needsWhiteBackground(opaqueDark.convertToFormat(fmt)));
+            QVERIFY(
+                !ste::ImagePipeline::needsWhiteBackground(fullyTransparent.convertToFormat(fmt)));
+        }
+
+        // Semi-transparent alpha threshold boundary (a == 15 ignored, a == 16 counted).
+        const QImage belowAlphaThreshold = makeTransparentDiagram(32, 32, QColor(10, 10, 10, 15));
+        QVERIFY(!ste::ImagePipeline::needsWhiteBackground(belowAlphaThreshold));
+        const QImage atAlphaThreshold = makeTransparentDiagram(32, 32, QColor(10, 10, 10, 16));
+        QVERIFY(ste::ImagePipeline::needsWhiteBackground(atAlphaThreshold));
+        QVERIFY(ste::ImagePipeline::needsWhiteBackground(
+            atAlphaThreshold.convertToFormat(QImage::Format_ARGB32_Premultiplied)));
+        QVERIFY(ste::ImagePipeline::needsWhiteBackground(
+            atAlphaThreshold.convertToFormat(QImage::Format_RGBA8888_Premultiplied)));
+
+        // Luminance threshold boundary (99 < 100 -> true; 101 >= 100 -> false).
+        const QImage darkBoundary = makeTransparentDiagram(32, 32, QColor(99, 99, 99, 200));
+        const QImage lightBoundary = makeTransparentDiagram(32, 32, QColor(101, 101, 101, 200));
+        QVERIFY(ste::ImagePipeline::needsWhiteBackground(darkBoundary));
+        QVERIFY(!ste::ImagePipeline::needsWhiteBackground(lightBoundary));
+
+        // Indexed8 fallback with transparent color-table entry.
+        QImage indexedDark(32, 32, QImage::Format_Indexed8);
+        indexedDark.setColorCount(2);
+        indexedDark.setColor(0, qRgba(0, 0, 0, 0));
+        indexedDark.setColor(1, qRgba(20, 20, 20, 255));
+        indexedDark.fill(0);
+        for (int y = 8; y < 24; ++y) {
+            std::uint8_t* row = indexedDark.scanLine(y);
+            for (int x = 8; x < 24; ++x) {
+                row[x] = 1;
+            }
+        }
+        QVERIFY(ste::ImagePipeline::needsWhiteBackground(indexedDark));
     }
 
     void darkTransparentImageEncodesWithWhiteBackground() {

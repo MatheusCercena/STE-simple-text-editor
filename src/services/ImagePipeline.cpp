@@ -8,6 +8,7 @@
 #include <webp/encode.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -17,9 +18,60 @@ namespace ste {
 
 namespace {
 
-constexpr int kOpaqueAlpha = 255;
 constexpr int kVisibleAlphaThreshold = 16;
-constexpr double kDarkLuminanceThreshold = 100.0;
+constexpr std::uint64_t kRec709RedWeight = 2126ULL;
+constexpr std::uint64_t kRec709GreenWeight = 7152ULL;
+constexpr std::uint64_t kRec709BlueWeight = 722ULL;
+constexpr std::uint64_t kDarkLuminanceThresholdScaled = 100ULL * 10000ULL;
+
+constexpr std::uint32_t kArgb32AlphaMask = 0xFF000000U;
+constexpr std::uint32_t kRgba8888AlphaMask =
+    (std::endian::native == std::endian::little) ? 0xFF000000U : 0x000000FFU;
+
+bool hasAnyTransparentPixel32(const QImage& image, std::uint32_t alphaMask) {
+    const int width = image.width();
+    const int height = image.height();
+    for (int y = 0; y < height; ++y) {
+        const auto* row = reinterpret_cast<const std::uint32_t*>(image.constScanLine(y));
+        std::uint32_t alphaAnd = alphaMask;
+        for (int x = 0; x < width; ++x) {
+            alphaAnd &= row[x];
+        }
+        if ((alphaAnd & alphaMask) != alphaMask) {
+            return true;
+        }
+    }
+    return false;
+}
+
+template <typename ReadPixelFn>
+bool isDarkMeanLuminance(const QImage& image, ReadPixelFn&& readPixel) {
+    const int width = image.width();
+    const int height = image.height();
+
+    std::uint64_t weightedLum10kSum = 0;
+    std::uint64_t alphaSum = 0;
+
+    for (int y = 0; y < height; ++y) {
+        const std::uint8_t* row = image.constScanLine(y);
+        for (int x = 0; x < width; ++x) {
+            std::uint8_t r = 0;
+            std::uint8_t g = 0;
+            std::uint8_t b = 0;
+            std::uint8_t a = 0;
+            readPixel(row, x, r, g, b, a);
+
+            if (a >= kVisibleAlphaThreshold) {
+                const std::uint64_t lum10k =
+                    (kRec709RedWeight * r) + (kRec709GreenWeight * g) + (kRec709BlueWeight * b);
+                weightedLum10kSum += lum10k * a;
+                alphaSum += a;
+            }
+        }
+    }
+
+    return alphaSum > 0 && weightedLum10kSum < (kDarkLuminanceThresholdScaled * alphaSum);
+}
 
 struct ScopedWebPPicture {
     WebPPicture pic{};
@@ -77,62 +129,99 @@ bool ImagePipeline::needsWhiteBackground(const QImage& rgbaImage) {
         return false;
     }
 
-    const QImage rgba = (rgbaImage.format() == QImage::Format_RGBA8888)
-                            ? rgbaImage
-                            : rgbaImage.convertToFormat(QImage::Format_RGBA8888);
-    if (rgba.isNull()) {
-        return false;
-    }
-
-    std::size_t transparentPixels = 0;
-    double weightedLuminanceSum = 0.0;
-    double weightSum = 0.0;
-
-    const int width = rgba.width();
-    const int height = rgba.height();
-    for (int y = 0; y < height; ++y) {
-        const std::uint8_t* row = rgba.constScanLine(y);
-        for (int x = 0; x < width; ++x) {
-            const int offset = x * 4;
-            const std::uint8_t r = row[offset];
-            const std::uint8_t g = row[offset + 1];
-            const std::uint8_t b = row[offset + 2];
-            const std::uint8_t a = row[offset + 3];
-
-            if (a < kOpaqueAlpha) {
-                ++transparentPixels;
-            }
-
-            if (a >= kVisibleAlphaThreshold) {
-                const double weight = static_cast<double>(a) / 255.0;
-                const double luminance = (0.2126 * static_cast<double>(r)) +
-                                         (0.7152 * static_cast<double>(g)) +
-                                         (0.0722 * static_cast<double>(b));
-                weightedLuminanceSum += luminance * weight;
-                weightSum += weight;
-            }
+    switch (rgbaImage.format()) {
+    case QImage::Format_RGBA8888:
+        if (!hasAnyTransparentPixel32(rgbaImage, kRgba8888AlphaMask)) {
+            return false;
         }
-    }
+        return isDarkMeanLuminance(rgbaImage,
+                                   [](const std::uint8_t* row, int x, std::uint8_t& r,
+                                      std::uint8_t& g, std::uint8_t& b, std::uint8_t& a) {
+                                       const int offset = x * 4;
+                                       r = row[offset];
+                                       g = row[offset + 1];
+                                       b = row[offset + 2];
+                                       a = row[offset + 3];
+                                   });
 
-    if (transparentPixels == 0 || weightSum <= 0.0) {
-        return false;
-    }
+    case QImage::Format_RGBA8888_Premultiplied:
+        if (!hasAnyTransparentPixel32(rgbaImage, kRgba8888AlphaMask)) {
+            return false;
+        }
+        return isDarkMeanLuminance(rgbaImage, [](const std::uint8_t* row, int x, std::uint8_t& r,
+                                                 std::uint8_t& g, std::uint8_t& b,
+                                                 std::uint8_t& a) {
+            const int offset = x * 4;
+            a = row[offset + 3];
+            if (a < kVisibleAlphaThreshold) {
+                return;
+            }
+            if (a == 255) {
+                r = row[offset];
+                g = row[offset + 1];
+                b = row[offset + 2];
+            } else {
+                const QRgb straight =
+                    qUnpremultiply(qRgba(row[offset], row[offset + 1], row[offset + 2], a));
+                r = static_cast<std::uint8_t>(qRed(straight));
+                g = static_cast<std::uint8_t>(qGreen(straight));
+                b = static_cast<std::uint8_t>(qBlue(straight));
+            }
+        });
 
-    const double meanLuminance = weightedLuminanceSum / weightSum;
-    return meanLuminance < kDarkLuminanceThreshold;
+    case QImage::Format_ARGB32:
+        if (!hasAnyTransparentPixel32(rgbaImage, kArgb32AlphaMask)) {
+            return false;
+        }
+        return isDarkMeanLuminance(rgbaImage,
+                                   [](const std::uint8_t* row, int x, std::uint8_t& r,
+                                      std::uint8_t& g, std::uint8_t& b, std::uint8_t& a) {
+                                       const QRgb px = reinterpret_cast<const QRgb*>(row)[x];
+                                       a = static_cast<std::uint8_t>(qAlpha(px));
+                                       if (a < kVisibleAlphaThreshold) {
+                                           return;
+                                       }
+                                       r = static_cast<std::uint8_t>(qRed(px));
+                                       g = static_cast<std::uint8_t>(qGreen(px));
+                                       b = static_cast<std::uint8_t>(qBlue(px));
+                                   });
+
+    case QImage::Format_ARGB32_Premultiplied:
+        if (!hasAnyTransparentPixel32(rgbaImage, kArgb32AlphaMask)) {
+            return false;
+        }
+        return isDarkMeanLuminance(rgbaImage,
+                                   [](const std::uint8_t* row, int x, std::uint8_t& r,
+                                      std::uint8_t& g, std::uint8_t& b, std::uint8_t& a) {
+                                       const QRgb px = reinterpret_cast<const QRgb*>(row)[x];
+                                       a = static_cast<std::uint8_t>(qAlpha(px));
+                                       if (a < kVisibleAlphaThreshold) {
+                                           return;
+                                       }
+                                       const QRgb straight = (a == 255) ? px : qUnpremultiply(px);
+                                       r = static_cast<std::uint8_t>(qRed(straight));
+                                       g = static_cast<std::uint8_t>(qGreen(straight));
+                                       b = static_cast<std::uint8_t>(qBlue(straight));
+                                   });
+
+    default: {
+        const QImage rgba = rgbaImage.convertToFormat(QImage::Format_RGBA8888);
+        if (rgba.isNull()) {
+            return false;
+        }
+        return needsWhiteBackground(rgba);
+    }
+    }
 }
 
 QImage ImagePipeline::applyWhiteBackgroundIfNeeded(const QImage& image) {
     if (image.isNull() || !image.hasAlphaChannel()) {
         return image;
     }
-    const QImage rgba = (image.format() == QImage::Format_RGBA8888)
-                            ? image
-                            : image.convertToFormat(QImage::Format_RGBA8888);
-    if (!needsWhiteBackground(rgba)) {
+    if (!needsWhiteBackground(image)) {
         return image;
     }
-    return compositeOnWhite(rgba);
+    return compositeOnWhite(image);
 }
 
 Result<EncodedImage> ImagePipeline::processAndEncode(const QImage& input) {
@@ -149,6 +238,8 @@ Result<EncodedImage> ImagePipeline::processAndEncode(const QImage& input, const 
         working = working.scaledToWidth(opts.maxWidth, Qt::SmoothTransformation);
     }
 
+    working = applyWhiteBackgroundIfNeeded(working);
+
     if (working.format() != QImage::Format_RGBA8888) {
         working = working.convertToFormat(QImage::Format_RGBA8888);
     }
@@ -156,8 +247,6 @@ Result<EncodedImage> ImagePipeline::processAndEncode(const QImage& input, const 
     if (working.isNull() || working.width() <= 0 || working.height() <= 0) {
         return {std::nullopt, QStringLiteral("Failed to normalize image to RGBA8888")};
     }
-
-    working = applyWhiteBackgroundIfNeeded(working);
 
     const qsizetype stride = working.bytesPerLine();
     if (stride <= 0 || stride > std::numeric_limits<int>::max()) {

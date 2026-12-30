@@ -94,8 +94,37 @@ private slots:
         QVERIFY(!placeholder.isNull());
         QCOMPARE(placeholder.size(), QSize(320, 180));
         QCOMPARE(placeholder.format(), QImage::Format_Mono);
+        QCOMPARE(placeholder.pixelColor(0, 0), QColor(0x2A, 0x2A, 0x2A));
+        QCOMPARE(placeholder.pixelColor(319, 179), QColor(0x2A, 0x2A, 0x2A));
+        QCOMPARE(placeholder.pixelColor(0, 90), QColor(0x2A, 0x2A, 0x2A));
+        QCOMPARE(placeholder.pixelColor(319, 90), QColor(0x2A, 0x2A, 0x2A));
+        QCOMPARE(placeholder.pixelColor(1, 1), QColor(0x12, 0x12, 0x12));
+        QCOMPARE(placeholder.pixelColor(160, 90), QColor(0x12, 0x12, 0x12));
         QCOMPARE(reqSpy.count(), 1);
         QCOMPARE(reqSpy.at(0).at(0).value<ImageId>(), ImageId{101});
+
+        // Verify non-byte-aligned dimensions and 720p lightweight mono placeholder footprint.
+        TestableNoteDocument docOdd;
+        docOdd.setHtml(
+            QStringLiteral("<p><img src=\"db://img/102\" width=\"13\" height=\"7\">"
+                           "<img src=\"db://img/103\" width=\"1280\" height=\"720\"></p>"));
+        const QImage oddPlaceholder = qvariant_cast<QImage>(docOdd.loadResource(
+            QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/102"))));
+        QCOMPARE(oddPlaceholder.size(), QSize(13, 7));
+        QCOMPARE(oddPlaceholder.format(), QImage::Format_Mono);
+        QCOMPARE(oddPlaceholder.pixelColor(0, 0), QColor(0x2A, 0x2A, 0x2A));
+        QCOMPARE(oddPlaceholder.pixelColor(12, 0), QColor(0x2A, 0x2A, 0x2A));
+        QCOMPARE(oddPlaceholder.pixelColor(12, 3), QColor(0x2A, 0x2A, 0x2A));
+        QCOMPARE(oddPlaceholder.pixelColor(0, 6), QColor(0x2A, 0x2A, 0x2A));
+        QCOMPARE(oddPlaceholder.pixelColor(12, 6), QColor(0x2A, 0x2A, 0x2A));
+        QCOMPARE(oddPlaceholder.pixelColor(1, 1), QColor(0x12, 0x12, 0x12));
+        QCOMPARE(oddPlaceholder.pixelColor(11, 5), QColor(0x12, 0x12, 0x12));
+
+        const QImage hdPlaceholder = qvariant_cast<QImage>(docOdd.loadResource(
+            QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/103"))));
+        QCOMPARE(hdPlaceholder.size(), QSize(1280, 720));
+        QCOMPARE(hdPlaceholder.format(), QImage::Format_Mono);
+        QVERIFY(hdPlaceholder.sizeInBytes() <= 128 * 1024);
 
         // Once decoded and registered, loadResource() returns the decoded image.
         const QImage decoded = makeSolidImage(320, 180, QColor(0x22, 0x88, 0xCC));

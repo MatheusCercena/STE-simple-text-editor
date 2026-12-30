@@ -42,7 +42,8 @@ namespace ste {
 namespace {
 
 constexpr int kMaxInlineImageWidthPx = 1280;
-constexpr int kClipboardImageCacheTtlMs = 3000;
+constexpr int kClipboardImageCacheTtlMs = 500;
+constexpr qsizetype kMaxTransientImageCacheBytes = 4LL * 1024LL * 1024LL;
 const QColor kSearchInactiveBg(0x5A, 0x45, 0x00);
 const QColor kSearchInactiveFg(Qt::white);
 const QColor kSearchActiveBg(0xD9, 0x77, 0x06);
@@ -195,6 +196,11 @@ NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
     m_clipboardCacheTimer->setInterval(kClipboardImageCacheTtlMs);
     connect(m_clipboardCacheTimer, &QTimer::timeout, this, &NoteEditor::clearClipboardImageCache);
 
+    m_normalizedCacheTimer = new QTimer(this);
+    m_normalizedCacheTimer->setSingleShot(true);
+    m_normalizedCacheTimer->setInterval(0);
+    connect(m_normalizedCacheTimer, &QTimer::timeout, this, &NoteEditor::clearNormalizedImageCache);
+
     if (QClipboard* clipboard = QApplication::clipboard(); clipboard != nullptr) {
         connect(clipboard, &QClipboard::dataChanged, this, &NoteEditor::clearClipboardImageCache);
     }
@@ -225,6 +231,7 @@ void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
     if (m_noteDocument != nullptr && m_noteDocument != target) {
         m_noteDocument->clearImageCache();
     }
+    clearClipboardImageCache();
     clearImageSelection();
     clearSearchHighlights();
     m_requestedImageIds.clear();
@@ -364,15 +371,20 @@ int NoteEditor::insertInlineImage(const QImage& image) {
                (srcKey == m_lastNormalizedSourceKey ||
                 srcKey == m_lastNormalizedImage.cacheKey())) {
         normalizedImage = m_lastNormalizedImage;
-        if (m_clipboardCacheTimer != nullptr) {
-            m_clipboardCacheTimer->start();
+        if (m_normalizedCacheTimer != nullptr) {
+            m_normalizedCacheTimer->start();
         }
     } else {
         normalizedImage = normalizeInlineImage(image);
-        m_lastNormalizedSourceKey = srcKey;
-        m_lastNormalizedImage = normalizedImage;
-        if (m_clipboardCacheTimer != nullptr) {
-            m_clipboardCacheTimer->start();
+        if (!normalizedImage.isNull() &&
+            normalizedImage.sizeInBytes() <= kMaxTransientImageCacheBytes) {
+            m_lastNormalizedSourceKey = srcKey;
+            m_lastNormalizedImage = normalizedImage;
+            if (m_normalizedCacheTimer != nullptr) {
+                m_normalizedCacheTimer->start();
+            }
+        } else {
+            clearNormalizedImageCache();
         }
     }
     const QSize displaySize = computeInlineDisplaySize(normalizedImage.size());
@@ -402,12 +414,28 @@ bool NoteEditor::resolvePendingImage(int tempToken, ImageId finalId, int width, 
     const bool resolved =
         resolvePendingImageInDocument(m_noteDocument, tempToken, finalId, width, height);
     if (resolved) {
+        if (m_noteDocument != nullptr && m_noteDocument->pendingImageCount() == 0) {
+            clearClipboardImageCache();
+        }
         triggerVisibleImagesLoad();
         if (viewport() != nullptr) {
             viewport()->update();
         }
     }
     return resolved;
+}
+
+std::size_t NoteEditor::transientImageCacheBytes() const noexcept {
+    std::size_t bytes = 0;
+    if (!m_cachedClipboardImage.isNull()) {
+        bytes += static_cast<std::size_t>(m_cachedClipboardImage.sizeInBytes());
+    }
+    if (!m_lastNormalizedImage.isNull() &&
+        (m_cachedClipboardImage.isNull() ||
+         m_lastNormalizedImage.cacheKey() != m_cachedClipboardImage.cacheKey())) {
+        bytes += static_cast<std::size_t>(m_lastNormalizedImage.sizeInBytes());
+    }
+    return bytes;
 }
 
 bool NoteEditor::resolvePendingImageInDocument(NoteDocument* doc, int tempToken, ImageId finalId,
@@ -464,11 +492,13 @@ bool NoteEditor::resolvePendingImageInDocument(NoteDocument* doc, int tempToken,
         const bool wasUndoEnabled = doc->isUndoRedoEnabled();
         doc->setUndoRedoEnabled(false);
         QTextCursor editCursor(doc);
+        editCursor.beginEditBlock();
         for (const PendingSpan& span : spans) {
             editCursor.setPosition(span.start);
             editCursor.setPosition(span.start + span.length, QTextCursor::KeepAnchor);
             editCursor.setCharFormat(span.format);
         }
+        editCursor.endEditBlock();
         doc->setUndoRedoEnabled(wasUndoEnabled);
     } else {
         QTextCursor editCursor(doc);
@@ -645,11 +675,18 @@ void NoteEditor::insertFromMimeData(const QMimeData* source) {
         }
         if (!image.isNull()) {
             if (isClipboardSource) {
-                m_cachedClipboardImage = normalizeInlineImage(image);
-                if (m_clipboardCacheTimer != nullptr) {
-                    m_clipboardCacheTimer->start();
+                const QImage normalized = normalizeInlineImage(image);
+                if (!normalized.isNull() &&
+                    normalized.sizeInBytes() <= kMaxTransientImageCacheBytes) {
+                    m_cachedClipboardImage = normalized;
+                    if (m_clipboardCacheTimer != nullptr) {
+                        m_clipboardCacheTimer->start();
+                    }
+                    insertInlineImage(m_cachedClipboardImage);
+                } else {
+                    clearClipboardImageCache();
+                    insertInlineImage(normalized);
                 }
-                insertInlineImage(m_cachedClipboardImage);
             } else {
                 insertInlineImage(image);
             }
@@ -667,11 +704,18 @@ void NoteEditor::insertFromMimeData(const QMimeData* source) {
             const QImage image = loadLocalImageFile(url.toLocalFile());
             if (!image.isNull()) {
                 if (isClipboardSource && urls.size() == 1) {
-                    m_cachedClipboardImage = normalizeInlineImage(image);
-                    if (m_clipboardCacheTimer != nullptr) {
-                        m_clipboardCacheTimer->start();
+                    const QImage normalized = normalizeInlineImage(image);
+                    if (!normalized.isNull() &&
+                        normalized.sizeInBytes() <= kMaxTransientImageCacheBytes) {
+                        m_cachedClipboardImage = normalized;
+                        if (m_clipboardCacheTimer != nullptr) {
+                            m_clipboardCacheTimer->start();
+                        }
+                        insertInlineImage(m_cachedClipboardImage);
+                    } else {
+                        clearClipboardImageCache();
+                        insertInlineImage(normalized);
                     }
-                    insertInlineImage(m_cachedClipboardImage);
                 } else {
                     insertInlineImage(image);
                 }
@@ -759,10 +803,17 @@ void NoteEditor::emitFormatStateChanged() {
 
 void NoteEditor::clearClipboardImageCache() {
     m_cachedClipboardImage = QImage{};
-    m_lastNormalizedSourceKey = 0;
-    m_lastNormalizedImage = QImage{};
     if (m_clipboardCacheTimer != nullptr) {
         m_clipboardCacheTimer->stop();
+    }
+    clearNormalizedImageCache();
+}
+
+void NoteEditor::clearNormalizedImageCache() {
+    m_lastNormalizedSourceKey = 0;
+    m_lastNormalizedImage = QImage{};
+    if (m_normalizedCacheTimer != nullptr) {
+        m_normalizedCacheTimer->stop();
     }
 }
 

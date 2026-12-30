@@ -28,9 +28,9 @@ void NoteEditor::loadLogicalHtml(const QString& html) {
         return;
     }
     const QScopedValueRollback<bool> guard(m_internalFormatUpdate, true);
+    applyScaledFont();
     setHtml(html);
     m_noteDocument->setAppliedZoomPercent(kDefaultZoomPercent);
-    applyScaledFont();
     if (m_zoomPercent != kDefaultZoomPercent) {
         rescaleDocumentFontSizes(kDefaultZoomPercent, m_zoomPercent);
     }
@@ -153,8 +153,10 @@ void NoteEditor::applyScaledFont() {
     const qreal scaledPointSize = m_baseFontPointSize * (static_cast<qreal>(m_zoomPercent) / 100.0);
     font.setPointSizeF(scaledPointSize);
 
-    setFont(font);
-    if (m_noteDocument != nullptr) {
+    if (this->font() != font) {
+        setFont(font);
+    }
+    if (m_noteDocument != nullptr && m_noteDocument->defaultFont() != font) {
         const bool wasModified = m_noteDocument->isModified();
         m_noteDocument->setDefaultFont(font);
         m_noteDocument->setModified(wasModified);
@@ -210,6 +212,7 @@ void NoteEditor::rescaleDocumentFontSizes(int fromZoomPercent, int toZoomPercent
         if (noHistoryYet) {
             m_noteDocument->setUndoRedoEnabled(false);
             QTextCursor editCursor(m_noteDocument);
+            editCursor.beginEditBlock();
             for (const ScaleSpan& span : spans) {
                 editCursor.setPosition(span.start);
                 editCursor.setPosition(span.start + span.length, QTextCursor::KeepAnchor);
@@ -218,6 +221,7 @@ void NoteEditor::rescaleDocumentFontSizes(int fromZoomPercent, int toZoomPercent
                 fmt.setProperty(kBasePointSizeProperty, span.baseSize);
                 editCursor.mergeCharFormat(fmt);
             }
+            editCursor.endEditBlock();
             m_noteDocument->setUndoRedoEnabled(wasUndoEnabled);
         } else {
             QTextCursor editCursor(m_noteDocument);

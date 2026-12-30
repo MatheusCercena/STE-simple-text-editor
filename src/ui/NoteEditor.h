@@ -120,6 +120,7 @@ public:
     static bool resolvePendingImageInDocument(NoteDocument* doc, int tempToken, ImageId finalId,
                                               int width, int height,
                                               bool retainDecodedInCache = true);
+    std::size_t transientImageCacheBytes() const noexcept;
 
     void jumpToBlock(int blockNumber);
     void triggerVisibleImagesLoad();
@@ -193,6 +194,7 @@ private:
     void emitFormatStateChanged();
     void triggerInsertImageFromFile();
     void clearClipboardImageCache();
+    void clearNormalizedImageCache();
     std::optional<InlineImageHit> hitTestInlineImage(const QPointF& viewportPos) const;
     std::optional<InlineImageHit> inlineImageAtPosition(int docPosition) const;
     ResizeHandle hitTestResizeHandle(const QRectF& imageRect, const QPointF& viewportPos) const;
@@ -228,6 +230,7 @@ private:
     qint64 m_lastNormalizedSourceKey = 0;
     QImage m_lastNormalizedImage;
     QTimer* m_clipboardCacheTimer = nullptr;
+    QTimer* m_normalizedCacheTimer = nullptr;
     QSet<ImageId> m_requestedImageIds;
     int m_selectedImagePosition = -1;
     ResizeHandle m_activeResizeHandle = ResizeHandle::None;

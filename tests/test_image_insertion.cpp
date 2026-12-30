@@ -55,6 +55,7 @@ private slots:
     void testContextMenuInsertImage();
     void testAsyncPipelineAndDeduplicationEndToEnd();
     void testRapidBurstCoalescing();
+    void testTransientImageCacheBoundedAndReleased();
 };
 
 void TestImageInsertion::testExtractImageIds() {
@@ -387,6 +388,8 @@ void TestImageInsertion::testRapidBurstCoalescing() {
     QTRY_COMPARE_WITH_TIMEOUT(imageReadySpy.count(), kBurstCount, 5000);
     // All 20 identical in-flight pastes must coalesce into a single encode + store request.
     QCOMPARE(storeRequestSpy.count(), 1);
+    // Once the burst resolves, NoteEditor must release transient clipboard/normalized bitmaps.
+    QCOMPARE(window.noteEditor()->transientImageCacheBytes(), std::size_t{0});
 
     const QString finalHtml = window.noteEditor()->toLogicalHtml();
     QVERIFY(!finalHtml.contains(QStringLiteral("db://img/pending_")));
@@ -419,6 +422,36 @@ void TestImageInsertion::testRapidBurstCoalescing() {
         Qt::BlockingQueuedConnection);
     workerThread.quit();
     workerThread.wait();
+}
+
+void TestImageInsertion::testTransientImageCacheBoundedAndReleased() {
+    ste::NoteEditor editor;
+
+    // 1. Inserting a 1920x1080 image downscales to 1280x720 (~3.69 MB) for synchronous burst
+    //    reuse, and releases m_lastNormalizedImage on the next event-loop tick once settled.
+    const QImage fullHd = makeTestImage(1920, 1080, QColor(Qt::white), QColor(Qt::darkGreen));
+    const int token1 = editor.insertInlineImage(fullHd);
+    QVERIFY(token1 > 0);
+    QVERIFY(editor.transientImageCacheBytes() > 0);
+    QVERIFY(editor.transientImageCacheBytes() <= 4ULL * 1024ULL * 1024ULL);
+
+    QCoreApplication::processEvents();
+    QCOMPARE(editor.transientImageCacheBytes(), std::size_t{0});
+
+    // 2. Switching active NoteDocument clears any transient cached bitmap immediately.
+    const int token2 = editor.insertInlineImage(fullHd);
+    QVERIFY(token2 > token1);
+    QVERIFY(editor.transientImageCacheBytes() > 0);
+    ste::NoteDocument otherDoc;
+    editor.setActiveNoteDocument(&otherDoc);
+    QCOMPARE(editor.transientImageCacheBytes(), std::size_t{0});
+
+    // 3. Oversized tall bitmap (> 4 MiB even at <= 1280px width) is never retained in the
+    //    transient cache.
+    const QImage oversizedTall = makeTestImage(1280, 1600, QColor(Qt::white), QColor(Qt::blue));
+    const int token3 = editor.insertInlineImage(oversizedTall);
+    QVERIFY(token3 > token2);
+    QCOMPARE(editor.transientImageCacheBytes(), std::size_t{0});
 }
 
 QTEST_MAIN(TestImageInsertion)
