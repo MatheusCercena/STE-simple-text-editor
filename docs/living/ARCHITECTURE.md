@@ -69,10 +69,10 @@ The application operates with exactly **3 execution domains**:
 ## 4. Critical Execution Flows
 
 ### 4.1 Database Opening and Lifecycle
-1. `AppPaths` detects `portable.flag` next to the executable (local INI + backups + dictionaries) or falls back to XDG standards.
-2. `SingleInstanceLock` acquires a `QLockFile` bound to the canonical `.db` file path.
-3. `PasswordDialog` reads the passphrase directly into a `SecureBuffer` (RAII + best-effort `mlock`).
-4. `DatabaseWorker` opens SQLCipher, applies `sqlite3_key` (wiping `SecureBuffer` immediately afterward), executes mandatory PRAGMAs, runs `PRAGMA quick_check`, purges expired trash items (> X days), and returns only tree metadata (`nodes`) to populate `NodeTreeModel`.
+1. On startup (outside `--demo`), `MainWindow::initializeStartupVault()` checks the persisted last-used `.db` path. If present on disk, it reopens that vault automatically; otherwise it runs the new-vault wizard (encryption choice -> default `~/.local/share/<app-name>` or custom folder -> seeds `"My first note"` welcome content). `AppPaths` (M5.1) will unify `portable.flag` local INI vs. XDG paths.
+2. `SingleInstanceLock` acquires a `QLockFile` bound to the canonical `.db` file path before opening or prompting for a password.
+3. For encrypted `.db` files, `PasswordDialog` reads the passphrase directly into a `SecureBuffer` (RAII + best-effort `mlock`), retrying with an `"Incorrect password"` message if unlocking fails; unencrypted `.db` files open directly via `SqliteConnection::openUnencrypted()`.
+4. `DatabaseWorker` opens SQLCipher/SQLite, applies `sqlite3_key` when encrypted (wiping `SecureBuffer` immediately afterward), executes mandatory PRAGMAs, runs `PRAGMA quick_check`, purges expired trash items (> X days), seeds the welcome note when creating a new vault, and returns only tree metadata (`nodes`) to populate `NodeTreeModel`.
 
 ### 4.2 Asynchronous Image Insertion and Lazy Loading
 * **Insertion:** when pasting/dropping/selecting an image, `NoteEditor` generates a `tempId`, immediately renders the `QImage` from RAM with `width`/`height` in `<img src="db://img/..." width="W" height="H">`, and dispatches a copy to `ImagePipeline` on the `QThreadPool`. After downscaling (max 1280px, no upscaling), applying the white-background heuristic (if alpha + predominantly dark content), WebP compression, and SHA-256 hashing, the BLOB goes to `DatabaseWorker`, which stores/deduplicates it and returns the final `ImageId` for silent replacement in the document.

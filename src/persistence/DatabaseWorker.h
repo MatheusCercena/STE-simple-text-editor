@@ -26,10 +26,11 @@ public:
 
 public slots:
     void openDatabase(const QString& path, std::shared_ptr<SecureBuffer> passphrase,
-                      int trashRetentionDays);
+                      int trashRetentionDays, bool seedWelcomeIfEmpty = false);
     void closeDatabase(bool createBackup, int maxBackups, const QString& backupDir);
     void createBackup(const QString& backupDir, const QString& baseName, int maxBackups);
     void exportDatabase(const QString& outputPath);
+    void saveDatabaseAs(const QString& outputPath, std::shared_ptr<SecureBuffer> targetPassphrase);
     void fetchNodeContent(NodeId id);
     void saveNodeContent(NodeId id, const QString& html, const QString& plainText,
                          const std::vector<ImageId>& imageIds);

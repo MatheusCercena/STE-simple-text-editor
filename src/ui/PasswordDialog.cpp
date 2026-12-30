@@ -37,6 +37,10 @@ QString PasswordDialog::errorText() const {
     return m_errorLabel ? m_errorLabel->text() : QString{};
 }
 
+void PasswordDialog::setErrorMessage(const QString& message) {
+    showError(message);
+}
+
 std::shared_ptr<SecureBuffer> PasswordDialog::takePassphrase() {
     return std::move(m_passphrase);
 }
@@ -65,6 +69,7 @@ void PasswordDialog::setupUi() {
     m_passwordEdit->setObjectName(QStringLiteral("passwordEdit"));
     m_passwordEdit->setEchoMode(QLineEdit::Password);
     m_passwordEdit->setPlaceholderText(QStringLiteral("Password"));
+    m_passwordEdit->setMinimumHeight(36);
     formLayout->addRow(QStringLiteral("Password:"), m_passwordEdit);
 
     if (m_mode == Mode::Create) {
@@ -72,6 +77,7 @@ void PasswordDialog::setupUi() {
         m_confirmEdit->setObjectName(QStringLiteral("confirmEdit"));
         m_confirmEdit->setEchoMode(QLineEdit::Password);
         m_confirmEdit->setPlaceholderText(QStringLiteral("Confirm password"));
+        m_confirmEdit->setMinimumHeight(36);
         formLayout->addRow(QStringLiteral("Confirm:"), m_confirmEdit);
     }
 
@@ -104,7 +110,7 @@ void PasswordDialog::applyDarkStyle() {
         "QLabel { color: #E0E0E0; }"
         "QLabel#errorLabel { color: #FF5555; }"
         "QLineEdit { background-color: #121212; color: #FFFFFF; border: 1px solid #333333; "
-        "padding: 6px; border-radius: 3px; }"
+        "padding: 6px 8px; min-height: 22px; border-radius: 3px; }"
         "QLineEdit:focus { border: 1px solid #666666; }"
         "QPushButton { background-color: #1A1A1A; color: #FFFFFF; border: 1px solid #333333; "
         "padding: 6px 14px; border-radius: 3px; }"

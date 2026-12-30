@@ -61,6 +61,7 @@ private slots:
     void pdfExporterInvalidPathLeavesNoTmpFile();
     void databaseExporterRejectsSelfOverwriteAndCopiesAtomically();
     void databaseWorkerCheckpointsWalAndExportsEncryptedDb();
+    void databaseWorkerSaveDatabaseAsEncryptedAndUnencrypted();
     void mainWindowWiresPdfAndDatabaseExportActions();
 };
 
@@ -310,6 +311,137 @@ void TestExporters::databaseWorkerCheckpointsWalAndExportsEncryptedDb() {
         wrongPass.assign("wrong-passphrase");
         const auto openRes = badConn.open(exportPath, wrongPass);
         QVERIFY(!openRes.ok());
+    }
+}
+
+void TestExporters::databaseWorkerSaveDatabaseAsEncryptedAndUnencrypted() {
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    const QString encSrcPath = tmpDir.filePath(QStringLiteral("enc-src.db"));
+    const QString plainOutPath = tmpDir.filePath(QStringLiteral("plain-out.db"));
+    const QString reencOutPath = tmpDir.filePath(QStringLiteral("reenc-out.db"));
+    const QString encFromPlainPath = tmpDir.filePath(QStringLiteral("enc-from-plain.db"));
+
+    QThread workerThread;
+    auto* worker = new ste::DatabaseWorker();
+    worker->moveToThread(&workerThread);
+    QObject::connect(&workerThread, &QThread::finished, worker, &QObject::deleteLater);
+    workerThread.start();
+
+    QSignalSpy openedSpy(worker, &ste::DatabaseWorker::databaseOpened);
+    QSignalSpy treeSpy(worker, &ste::DatabaseWorker::treeNodesUpdated);
+    QSignalSpy savedSpy(worker, &ste::DatabaseWorker::nodeSaved);
+    QSignalSpy exportedSpy(worker, &ste::DatabaseWorker::databaseExported);
+
+    // 1. Open encrypted source DB and create a note.
+    auto srcPass = makePassphrase("orig-pass-1");
+    QMetaObject::invokeMethod(
+        worker, [worker, encSrcPath, srcPass]() { worker->openDatabase(encSrcPath, srcPass, 30); },
+        Qt::QueuedConnection);
+    QVERIFY(openedSpy.wait(5000));
+    QCOMPARE(openedSpy.at(0).at(0).toBool(), true);
+
+    QMetaObject::invokeMethod(
+        worker, [worker]() { worker->createNode(std::nullopt, 0, QStringLiteral("Quantum Note")); },
+        Qt::QueuedConnection);
+    QVERIFY(treeSpy.wait(5000));
+    const ste::NodeId nodeId = treeSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>()[0].id;
+
+    QMetaObject::invokeMethod(
+        worker,
+        [worker, nodeId]() {
+            worker->saveNodeContent(nodeId, QStringLiteral("<p>Superposition content</p>"),
+                                    QStringLiteral("Superposition content"), {});
+        },
+        Qt::QueuedConnection);
+    QVERIFY(savedSpy.wait(5000));
+
+    // 2. Save As WITHOUT password from encrypted DB.
+    QMetaObject::invokeMethod(
+        worker, [worker, plainOutPath]() { worker->saveDatabaseAs(plainOutPath, nullptr); },
+        Qt::QueuedConnection);
+    QVERIFY(exportedSpy.wait(5000));
+    QCOMPARE(exportedSpy.at(0).at(0).toBool(), true);
+    QVERIFY(!ste::SqliteConnection::isEncryptedDatabaseFile(plainOutPath));
+
+    // 3. Save As WITH new password from encrypted DB.
+    exportedSpy.clear();
+    auto newPass = makePassphrase("brand-new-pass");
+    QMetaObject::invokeMethod(
+        worker,
+        [worker, reencOutPath, newPass]() { worker->saveDatabaseAs(reencOutPath, newPass); },
+        Qt::QueuedConnection);
+    QVERIFY(exportedSpy.wait(5000));
+    QCOMPARE(exportedSpy.at(0).at(0).toBool(), true);
+    QVERIFY(ste::SqliteConnection::isEncryptedDatabaseFile(reencOutPath));
+
+    // 4. Open plaintext copy, then Save As WITH password.
+    openedSpy.clear();
+    QMetaObject::invokeMethod(
+        worker, [worker, plainOutPath]() { worker->openDatabase(plainOutPath, nullptr, 30); },
+        Qt::QueuedConnection);
+    QVERIFY(openedSpy.wait(5000));
+    QCOMPARE(openedSpy.at(0).at(0).toBool(), true);
+
+    exportedSpy.clear();
+    auto plainToEncPass = makePassphrase("plain-to-enc");
+    QMetaObject::invokeMethod(
+        worker,
+        [worker, encFromPlainPath, plainToEncPass]() {
+            worker->saveDatabaseAs(encFromPlainPath, plainToEncPass);
+        },
+        Qt::QueuedConnection);
+    QVERIFY(exportedSpy.wait(5000));
+    QCOMPARE(exportedSpy.at(0).at(0).toBool(), true);
+    QVERIFY(ste::SqliteConnection::isEncryptedDatabaseFile(encFromPlainPath));
+
+    QMetaObject::invokeMethod(
+        worker, [worker]() { worker->closeDatabase(false, 0, QString{}); },
+        Qt::BlockingQueuedConnection);
+    workerThread.quit();
+    QVERIFY(workerThread.wait(5000));
+
+    // Verify plaintext export has intact content and working FTS5.
+    {
+        ste::SqliteConnection conn;
+        QVERIFY(conn.openUnencrypted(plainOutPath).ok());
+        ste::DatabaseRepository repo(conn);
+        const auto content = repo.loadNodeContent(nodeId);
+        QVERIFY(content.ok());
+        QCOMPARE(content.value->plainText, QStringLiteral("Superposition content"));
+        const auto hits = repo.searchFts(QStringLiteral("Superposition"));
+        QVERIFY(hits.ok());
+        QCOMPARE(hits.value->size(), static_cast<std::size_t>(1));
+    }
+
+    // Verify re-encrypted export opens with new password and fails with old password.
+    {
+        ste::SqliteConnection bad;
+        ste::SecureBuffer oldKey;
+        oldKey.assign("orig-pass-1");
+        QVERIFY(!bad.open(reencOutPath, oldKey).ok());
+
+        ste::SqliteConnection good;
+        ste::SecureBuffer newKey;
+        newKey.assign("brand-new-pass");
+        QVERIFY(good.open(reencOutPath, newKey).ok());
+        ste::DatabaseRepository repo(good);
+        const auto hits = repo.searchFts(QStringLiteral("Superposition"));
+        QVERIFY(hits.ok());
+        QCOMPARE(hits.value->size(), static_cast<std::size_t>(1));
+    }
+
+    // Verify plaintext-to-encrypted export is encrypted and intact.
+    {
+        ste::SqliteConnection good;
+        ste::SecureBuffer key;
+        key.assign("plain-to-enc");
+        QVERIFY(good.open(encFromPlainPath, key).ok());
+        ste::DatabaseRepository repo(good);
+        const auto content = repo.loadNodeContent(nodeId);
+        QVERIFY(content.ok());
+        QCOMPARE(content.value->plainText, QStringLiteral("Superposition content"));
     }
 }
 

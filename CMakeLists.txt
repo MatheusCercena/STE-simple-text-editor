@@ -106,6 +106,8 @@ set(STE_APP_SOURCES
         src/app/SessionController.cpp
         src/app/SingleInstanceLock.h
         src/app/SingleInstanceLock.cpp
+        src/app/WelcomeContent.h
+        src/app/WelcomeContent.cpp
 )
 
 set(STE_UI_SOURCES

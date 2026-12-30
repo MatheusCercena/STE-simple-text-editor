@@ -121,6 +121,7 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) 
     m_treeView->setSelectionMode(QAbstractItemView::SingleSelection);
     m_treeView->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_treeView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_treeView->setExpandsOnDoubleClick(false);
     m_treeView->setUniformRowHeights(true);
     m_treeView->setAnimated(false);
     m_treeView->setMouseTracking(true);
@@ -187,6 +188,7 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) 
 
     connect(m_treeView, &QWidget::customContextMenuRequested, this,
             &SidebarWidget::showContextMenu);
+    connect(m_treeView, &QTreeView::doubleClicked, this, &SidebarWidget::onTreeNodeDoubleClicked);
     connect(m_renameShortcut, &QShortcut::activated, this,
             &SidebarWidget::triggerRenameCurrentNode);
     connect(m_nodeTreeModel, &NodeTreeModel::nodeMoveRequested, this,
@@ -504,6 +506,21 @@ void SidebarWidget::triggerRenameCurrentNode() {
     if (current.isValid()) {
         m_treeView->edit(current);
     }
+}
+
+void SidebarWidget::onTreeNodeDoubleClicked(const QModelIndex& index) {
+    if (!index.isValid()) {
+        return;
+    }
+
+    const bool hasChildren = m_nodeTreeModel->rowCount(index) > 0;
+    if (hasChildren && !m_treeView->isExpanded(index)) {
+        m_treeView->expand(index);
+        return;
+    }
+
+    m_treeView->setCurrentIndex(index);
+    m_treeView->edit(index);
 }
 
 bool SidebarWidget::confirmAction(const QString& title, const QString& message,

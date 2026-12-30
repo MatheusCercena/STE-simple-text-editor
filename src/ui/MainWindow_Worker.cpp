@@ -48,6 +48,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
     m_pendingOpenDbPath.reset();
     m_activeDbPath.clear();
     m_hasOpenDatabase = false;
+    m_activeDbEncrypted = false;
+    m_pendingOpenIsEncrypted = false;
+    m_pendingOpenAllowPasswordRetry = false;
     if (hadWorker) {
         clearEditorContent();
     }

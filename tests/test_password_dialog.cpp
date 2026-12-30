@@ -24,6 +24,11 @@ void TestPasswordDialog::openModeMasksInputAndAcceptsNonEmpty() {
     QVERIFY(passwordEdit != nullptr);
     QVERIFY(confirmEdit == nullptr);
     QCOMPARE(passwordEdit->echoMode(), QLineEdit::Password);
+    QVERIFY(passwordEdit->minimumHeight() >= 34);
+
+    // Custom error message (e.g. incorrect password retry) is shown visibly.
+    dialog.setErrorMessage(QStringLiteral("Incorrect password. Please try again."));
+    QCOMPARE(dialog.errorText(), QStringLiteral("Incorrect password. Please try again."));
 
     // Empty password rejected.
     dialog.accept();
@@ -54,6 +59,8 @@ void TestPasswordDialog::createModeMasksInputsAndValidatesBoundsAndMatch() {
     QVERIFY(confirmEdit != nullptr);
     QCOMPARE(passwordEdit->echoMode(), QLineEdit::Password);
     QCOMPARE(confirmEdit->echoMode(), QLineEdit::Password);
+    QVERIFY(passwordEdit->minimumHeight() >= 34);
+    QVERIFY(confirmEdit->minimumHeight() >= 34);
 
     // Too short (< 4 characters).
     passwordEdit->setText(QStringLiteral("abc"));

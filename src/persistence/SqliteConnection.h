@@ -20,8 +20,11 @@ public:
     SqliteConnection& operator=(const SqliteConnection&) = delete;
 
     Result<bool> open(const QString& dbPath, SecureBuffer& passphrase);
+    Result<bool> openUnencrypted(const QString& dbPath);
     void close() noexcept;
     bool isOpen() const noexcept;
+    bool isEncrypted() const noexcept;
+    static bool isEncryptedDatabaseFile(const QString& dbPath);
     Result<bool> rekey(SecureBuffer& newPassphrase);
     Result<bool> runQuickCheck();
     Result<bool> runIntegrityCheck();
@@ -30,10 +33,12 @@ public:
     sqlite3* raw() const noexcept;
 
 private:
+    Result<bool> validateOpenAndApplyPragmas();
     Result<bool> execSimple(const char* sql);
     Result<bool> runPragmaCheck(const char* pragmaSql, const char* checkName);
 
     sqlite3* m_db = nullptr;
+    bool m_isEncrypted = false;
 };
 
 } // namespace ste

@@ -64,6 +64,7 @@ private slots:
     void contextMenuActionStatesAndSignals();
     void emptySidebarContextMenuAddsRootNode();
     void f2TriggersInlineRename();
+    void doubleClickExpandsCollapsedAndRenamesExpandedOrLeaf();
     void deleteConfirmationsSingleAndDouble();
     void preservesExpandedBranchesAcrossMutations();
     void endToEndWorkerPersistenceAndTrashRoundTrip();
@@ -315,6 +316,64 @@ void TestSidebarTree::f2TriggersInlineRename() {
     QCOMPARE(renameSpy.count(), 1);
     QCOMPARE(renameSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{1});
     QCOMPARE(renameSpy.at(0).at(1).toString(), QStringLiteral("Renamed via F2"));
+}
+
+void TestSidebarTree::doubleClickExpandsCollapsedAndRenamesExpandedOrLeaf() {
+    ste::MainWindow window;
+    window.nodeTreeModel()->resetFromMetadata({
+        makeNode(1, std::nullopt, 0, QStringLiteral("Parent")),
+        makeNode(2, 1, 0, QStringLiteral("Child")),
+        makeNode(3, std::nullopt, 1, QStringLiteral("Leaf")),
+    });
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    QTreeView* treeView = window.sidebarTreeView();
+    const QModelIndex parentIdx = window.nodeTreeModel()->indexForNodeId(1);
+    const QModelIndex leafIdx = window.nodeTreeModel()->indexForNodeId(3);
+    QVERIFY(!treeView->isExpanded(parentIdx));
+
+    QSignalSpy renameSpy(&window, &ste::MainWindow::renameNodeRequested);
+
+    // 1. First double-click on collapsed parent expands it without starting rename.
+    const QPoint parentCenter = treeView->visualRect(parentIdx).center();
+    QVERIFY(!parentCenter.isNull());
+    QTest::mouseClick(treeView->viewport(), Qt::LeftButton, Qt::NoModifier, parentCenter);
+    QTest::mouseDClick(treeView->viewport(), Qt::LeftButton, Qt::NoModifier, parentCenter);
+    QApplication::processEvents();
+    QVERIFY(treeView->isExpanded(parentIdx));
+    QCOMPARE(treeView->findChild<QLineEdit*>(), nullptr);
+
+    // 2. Second double-click on already-expanded parent activates inline rename (stays expanded).
+    QTest::mouseClick(treeView->viewport(), Qt::LeftButton, Qt::NoModifier, parentCenter);
+    QTest::mouseDClick(treeView->viewport(), Qt::LeftButton, Qt::NoModifier, parentCenter);
+    QApplication::processEvents();
+    QVERIFY(treeView->isExpanded(parentIdx));
+    auto* parentEditor = treeView->findChild<QLineEdit*>();
+    QVERIFY(parentEditor != nullptr);
+    parentEditor->setText(QStringLiteral("Parent Renamed"));
+    QTest::keyClick(parentEditor, Qt::Key_Return);
+    QApplication::processEvents();
+
+    QCOMPARE(renameSpy.count(), 1);
+    QCOMPARE(renameSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{1});
+    QCOMPARE(renameSpy.at(0).at(1).toString(), QStringLiteral("Parent Renamed"));
+
+    // 3. Double-click on leaf node activates inline rename immediately.
+    const QPoint leafCenter = treeView->visualRect(leafIdx).center();
+    QVERIFY(!leafCenter.isNull());
+    QTest::mouseClick(treeView->viewport(), Qt::LeftButton, Qt::NoModifier, leafCenter);
+    QTest::mouseDClick(treeView->viewport(), Qt::LeftButton, Qt::NoModifier, leafCenter);
+    QApplication::processEvents();
+    auto* leafEditor = treeView->findChild<QLineEdit*>();
+    QVERIFY(leafEditor != nullptr);
+    leafEditor->setText(QStringLiteral("Leaf Renamed"));
+    QTest::keyClick(leafEditor, Qt::Key_Return);
+    QApplication::processEvents();
+
+    QCOMPARE(renameSpy.count(), 2);
+    QCOMPARE(renameSpy.at(1).at(0).value<ste::NodeId>(), ste::NodeId{3});
+    QCOMPARE(renameSpy.at(1).at(1).toString(), QStringLiteral("Leaf Renamed"));
 }
 
 void TestSidebarTree::deleteConfirmationsSingleAndDouble() {

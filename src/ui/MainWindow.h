@@ -50,6 +50,18 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
+    enum class EncryptionChoice {
+        Cancel,
+        WithPassword,
+        WithoutPassword,
+    };
+
+    enum class VaultLocationChoice {
+        Cancel,
+        DefaultFolder,
+        CustomFolder,
+    };
+
     using ConfirmationCallback =
         std::function<bool(const QString& title, const QString& message, bool isDestructive)>;
     using ColorPickerCallback =
@@ -58,8 +70,12 @@ public:
     using SaveFileCallback = std::function<QString(
         const QString& title, const QString& defaultFileName, const QString& filter)>;
     using OpenFileCallback = std::function<QString(const QString& title, const QString& filter)>;
-    using PasswordCallback = std::function<std::shared_ptr<SecureBuffer>(PasswordDialog::Mode mode,
-                                                                         const QString& dbPath)>;
+    using PasswordCallback = std::function<std::shared_ptr<SecureBuffer>(
+        PasswordDialog::Mode mode, const QString& dbPath, const QString& errorMessage)>;
+    using EncryptionChoiceCallback =
+        std::function<EncryptionChoice(const QString& title, const QString& message)>;
+    using VaultLocationChoiceCallback =
+        std::function<VaultLocationChoice(const QString& defaultDir, const QString& message)>;
 
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
@@ -78,6 +94,8 @@ public:
     bool isToolbarPinned() const noexcept;
     bool isSidebarVisible() const noexcept;
     QString activeDatabasePath() const;
+    bool isActiveDatabaseEncrypted() const noexcept;
+    static QString defaultVaultDirectory();
 
     void bindDatabaseWorker(DatabaseWorker* worker);
     void setConfirmationCallback(ConfirmationCallback callback);
@@ -86,10 +104,15 @@ public:
     void setSaveFileCallback(SaveFileCallback callback);
     void setOpenFileCallback(OpenFileCallback callback);
     void setPasswordCallback(PasswordCallback callback);
+    void setEncryptionChoiceCallback(EncryptionChoiceCallback callback);
+    void setVaultLocationChoiceCallback(VaultLocationChoiceCallback callback);
+    void setPersistLastDatabasePath(bool enabled);
+    void setDefaultVaultDirectoryOverride(const QString& dirPath);
     void setSpellMinimizeUnloadDelayMs(int ms);
     std::unique_ptr<QMenu> createSidebarContextMenu(const QModelIndex& index);
 
 public slots:
+    void initializeStartupVault();
     void setToolbarPinned(bool pinned);
     void setSidebarVisible(bool visible);
     void expandAllNodes();
@@ -134,8 +157,17 @@ private:
     void notifyMissingSpellDictionary();
     void wireToolbarToEditor();
     void wireSessionController();
-    std::shared_ptr<SecureBuffer> requestPassword(PasswordDialog::Mode mode, const QString& dbPath);
+    std::shared_ptr<SecureBuffer> requestPassword(PasswordDialog::Mode mode, const QString& dbPath,
+                                                  const QString& errorMessage = QString{});
+    EncryptionChoice promptEncryptionChoice(const QString& title, const QString& message);
+    VaultLocationChoice promptVaultLocationChoice(const QString& defaultDir,
+                                                  const QString& message);
+    QString effectiveDefaultVaultDirectory() const;
+    QString readLastDatabasePath() const;
+    void saveLastDatabasePath(const QString& dbPath) const;
     void closeCurrentVault();
+    void runNewVaultWizard(bool isInitialSetup);
+    void openExistingVault(const QString& targetPath);
     void handleNewFileRequested();
     void handleOpenFileRequested();
     void handleSaveAsRequested();
@@ -150,7 +182,6 @@ private:
     void updateRevealButtonGeometry();
     void updateSidebarToggleGeometry();
     void updateSidebarToggleIcon();
-    void updateSidebarToggleHover(const QPoint& globalPos);
     void updateSidebarAutoHide(int windowWidth);
     void handleWorkerOperationFailed(const QString& operation, const QString& error);
     void handleImageActionRequest(ImageActionKind kind, int docPosition, ImageId imageId);
@@ -206,12 +237,19 @@ private:
     SaveFileCallback m_saveFileCallback;
     OpenFileCallback m_openFileCallback;
     PasswordCallback m_passwordCallback;
+    EncryptionChoiceCallback m_encryptionChoiceCallback;
+    VaultLocationChoiceCallback m_vaultLocationChoiceCallback;
     QMetaObject::Connection m_exportResultConnection;
     std::unique_ptr<SingleInstanceLock> m_vaultLock;
     std::unique_ptr<SingleInstanceLock> m_pendingVaultLock;
     QString m_activeDbPath;
+    QString m_defaultVaultDirOverride;
     std::optional<QString> m_pendingOpenDbPath;
     bool m_hasOpenDatabase = false;
+    bool m_activeDbEncrypted = false;
+    bool m_pendingOpenIsEncrypted = false;
+    bool m_pendingOpenAllowPasswordRetry = false;
+    bool m_persistLastDatabasePath = false;
     int m_lastSidebarWidth = 260;
     bool m_toolbarPinned = true;
     bool m_sidebarVisible = true;

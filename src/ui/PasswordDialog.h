@@ -32,6 +32,7 @@ public:
 
     Mode mode() const noexcept;
     QString errorText() const;
+    void setErrorMessage(const QString& message);
     std::shared_ptr<SecureBuffer> takePassphrase();
 
 public slots:

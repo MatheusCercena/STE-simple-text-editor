@@ -76,6 +76,8 @@ int main(int argc, char* argv[]) {
 #endif
 
     QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("simple-text-editor"));
+    QCoreApplication::setApplicationName(QStringLiteral("simple-text-editor"));
 
     // Disable all Qt UI transition effects globally (NFR-04, ADR 0005).
     QApplication::setEffectEnabled(Qt::UI_AnimateMenu, false);
@@ -129,6 +131,10 @@ int main(int argc, char* argv[]) {
         QMetaObject::invokeMethod(
             &worker, [&worker, dbPath, openPass]() { worker.openDatabase(dbPath, openPass, 30); },
             Qt::QueuedConnection);
+    } else {
+        window.setPersistLastDatabasePath(true);
+        QMetaObject::invokeMethod(&window, &ste::MainWindow::initializeStartupVault,
+                                  Qt::QueuedConnection);
     }
 
     window.show();

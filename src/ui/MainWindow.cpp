@@ -12,14 +12,11 @@
 #include <QCloseEvent>
 #include <QColor>
 #include <QColorDialog>
-#include <QCursor>
 #include <QEvent>
 #include <QEventLoop>
-#include <QHoverEvent>
 #include <QIcon>
 #include <QKeySequence>
 #include <QMessageBox>
-#include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
 #include <QPen>
@@ -47,7 +44,8 @@ constexpr int kDefaultWindowHeight = 640;
 constexpr int kDefaultSidebarWidth = 260;
 constexpr int kRevealButtonSize = 24;
 constexpr int kRevealButtonMargin = 6;
-constexpr int kSidebarToggleWidth = 30;
+constexpr int kSidebarToggleSize = 24;
+constexpr int kSidebarToggleMargin = 4;
 constexpr int kSidebarAutoHideWidthPx = 400;
 constexpr int kCloseFlushTimeoutMs = 2000;
 
@@ -175,14 +173,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         "  border-color: #444444;"
         "}"
         "QToolButton#sidebarToggleButton {"
-        "  background-color: rgba(13, 13, 13, 128);"
-        "  color: rgba(255, 255, 255, 180);"
-        "  border: none;"
-        "  border-right: 1px solid rgba(42, 42, 42, 128);"
+        "  background-color: rgba(13, 13, 13, 210);"
+        "  color: #FFFFFF;"
+        "  border: 1px solid #2A2A2A;"
+        "  border-radius: 3px;"
         "}"
         "QToolButton#sidebarToggleButton:hover {"
-        "  background-color: rgba(31, 31, 31, 128);"
-        "  border-right-color: rgba(68, 68, 68, 128);"
+        "  background-color: #222222;"
+        "  border-color: #444444;"
         "}"
         "QMenu {"
         "  background-color: #0D0D0D;"
@@ -258,18 +256,22 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             [this]() { setToolbarPinned(true); });
     updateRevealButtonGeometry();
 
-    // Dynamic left-edge sidebar toggle button (30px wide, full sidebar height, 50% translucent,
-    // hover-only, zero animation).
+    // Square overlay sidebar toggle button positioned at the top-right of the sidebar
+    // when open, or the top-left of the editor when closed (zero animation).
     m_sidebarToggleButton = new QToolButton(this);
     m_sidebarToggleButton->setObjectName(QStringLiteral("sidebarToggleButton"));
     m_sidebarToggleButton->setAttribute(Qt::WA_StyledBackground, true);
-    m_sidebarToggleButton->setAutoFillBackground(false);
-    m_sidebarToggleButton->setIconSize(QSize(18, 18));
-    m_sidebarToggleButton->setFixedWidth(kSidebarToggleWidth);
-    m_sidebarToggleButton->setVisible(false);
+    m_sidebarToggleButton->setIconSize(QSize(14, 14));
+    m_sidebarToggleButton->setFixedSize(kSidebarToggleSize, kSidebarToggleSize);
+    m_sidebarToggleButton->setVisible(true);
     updateSidebarToggleIcon();
     connect(m_sidebarToggleButton, &QToolButton::clicked, this,
             [this]() { setSidebarVisible(!m_sidebarVisible); });
+    connect(m_splitter, &QSplitter::splitterMoved, this,
+            [this](int, int) { updateSidebarToggleGeometry(); });
+    m_splitter->installEventFilter(this);
+    m_sidebarWidget->installEventFilter(this);
+    m_noteEditor->installEventFilter(this);
     updateSidebarToggleGeometry();
 
     // Lock minimum window width based on the toolbar's market-standard minimum usable button size.
@@ -290,20 +292,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         }
     });
 
-    // Track hover across all child widgets in this window so the edge toggle reacts reliably.
-    if (QCoreApplication::instance() != nullptr) {
-        QCoreApplication::instance()->installEventFilter(this);
-    }
-
     wireToolbarToEditor();
     wireSessionController();
     m_mainToolbar->syncFormatState(m_noteEditor->currentFormatState());
 }
 
 MainWindow::~MainWindow() {
-    if (QCoreApplication::instance() != nullptr) {
-        QCoreApplication::instance()->removeEventFilter(this);
-    }
     clearCachedDocuments();
 }
 
@@ -447,38 +441,10 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         return QMainWindow::eventFilter(watched, event);
     }
 
-    if (watched == m_splitter &&
-        (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
+    if ((watched == m_splitter || watched == m_sidebarWidget || watched == m_noteEditor) &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Move ||
+         event->type() == QEvent::Show || event->type() == QEvent::Hide)) {
         updateSidebarToggleGeometry();
-        return QMainWindow::eventFilter(watched, event);
-    }
-
-    if (event->type() == QEvent::WindowDeactivate && watched == this) {
-        if (m_sidebarToggleButton != nullptr && m_sidebarToggleButton->isVisible()) {
-            m_sidebarToggleButton->setVisible(false);
-        }
-        return QMainWindow::eventFilter(watched, event);
-    }
-
-    const QEvent::Type t = event->type();
-    if (t == QEvent::MouseMove || t == QEvent::HoverMove || t == QEvent::Enter) {
-        auto* widget = qobject_cast<QWidget*>(watched);
-        if (widget != nullptr && widget->window() == this) {
-            QPoint globalPos;
-            if (t == QEvent::MouseMove) {
-                globalPos = static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
-            } else if (t == QEvent::HoverMove) {
-                globalPos =
-                    widget->mapToGlobal(static_cast<QHoverEvent*>(event)->position().toPoint());
-            } else {
-                globalPos = QCursor::pos();
-            }
-            updateSidebarToggleHover(globalPos);
-        }
-    } else if (t == QEvent::Leave && watched == this) {
-        if (m_sidebarToggleButton != nullptr && m_sidebarToggleButton->isVisible()) {
-            m_sidebarToggleButton->setVisible(false);
-        }
     }
 
     return QMainWindow::eventFilter(watched, event);
@@ -566,15 +532,26 @@ void MainWindow::updateSidebarToggleGeometry() {
     if (m_sidebarToggleButton == nullptr || m_splitter == nullptr) {
         return;
     }
-    const int topY = m_splitter->y();
-    const int barHeight = std::max(0, m_splitter->height());
-    const QRect targetRect(0, topY, kSidebarToggleWidth, barHeight);
+
+    int x = kSidebarToggleMargin;
+    int y = m_splitter->y() + kSidebarToggleMargin;
+
+    if (m_sidebarVisible && m_sidebarWidget != nullptr && m_sidebarWidget->width() > 0) {
+        const QPoint sidebarTopRight =
+            m_sidebarWidget->mapTo(this, QPoint(m_sidebarWidget->width(), 0));
+        x = std::max(0, sidebarTopRight.x() - kSidebarToggleSize - kSidebarToggleMargin);
+        y = sidebarTopRight.y() + kSidebarToggleMargin;
+    } else if (m_noteEditor != nullptr) {
+        const QPoint editorTopLeft = m_noteEditor->mapTo(this, QPoint(0, 0));
+        x = editorTopLeft.x() + kSidebarToggleMargin;
+        y = editorTopLeft.y() + kSidebarToggleMargin;
+    }
+
+    const QRect targetRect(x, y, kSidebarToggleSize, kSidebarToggleSize);
     if (m_sidebarToggleButton->geometry() != targetRect) {
         m_sidebarToggleButton->setGeometry(targetRect);
     }
-    if (m_sidebarToggleButton->isVisible()) {
-        m_sidebarToggleButton->raise();
-    }
+    m_sidebarToggleButton->raise();
 }
 
 void MainWindow::updateSidebarToggleIcon() {
@@ -586,26 +563,6 @@ void MainWindow::updateSidebarToggleIcon() {
         m_sidebarVisible ? QStringLiteral("Hide sidebar") : QStringLiteral("Show sidebar");
     m_sidebarToggleButton->setToolTip(tip);
     m_sidebarToggleButton->setAccessibleName(tip);
-}
-
-void MainWindow::updateSidebarToggleHover(const QPoint& globalPos) {
-    if (m_sidebarToggleButton == nullptr || m_splitter == nullptr) {
-        return;
-    }
-    const QPoint localPos = mapFromGlobal(globalPos);
-    const int topY = m_splitter->y();
-    const int bottomY = topY + m_splitter->height();
-    const bool inLeftEdge = (localPos.x() >= 0 && localPos.x() <= kSidebarToggleWidth &&
-                             localPos.y() >= topY && localPos.y() < bottomY);
-    if (inLeftEdge) {
-        updateSidebarToggleGeometry();
-        if (m_sidebarToggleButton->isHidden()) {
-            m_sidebarToggleButton->setVisible(true);
-            m_sidebarToggleButton->raise();
-        }
-    } else if (!m_sidebarToggleButton->isHidden()) {
-        m_sidebarToggleButton->setVisible(false);
-    }
 }
 
 void MainWindow::updateSidebarAutoHide(int windowWidth) {

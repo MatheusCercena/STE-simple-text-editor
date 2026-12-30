@@ -112,8 +112,8 @@ FR-22 - Image resizing and basic editing:
 FR-23 - 100% offline operation:
   The application must make zero network connections, telemetry calls, update checks, or remote resource/image loads.
 
-FR-24 - Password-encrypted database:
-  All notebook data is stored in a locally encrypted database protected by a password requested on open, with support for creating a password on new files and changing the password on existing files via the settings dialog.
+FR-24 - Optional password-encrypted database & onboarding:
+  Notebook data is stored locally in a SQLCipher/SQLite database. On initial launch (when no last-used database exists) and on New File, the application prompts whether to encrypt the database with a password (minimum 4 characters, up to 16) or keep it without a password (clearly noting it can be encrypted later via Settings -> Encrypt vault with password), then prompts whether to save in the default user data folder (~/.local/share/<app-name>) or a custom folder, seeding a welcome note ("My first note") demonstrating toolbar features. Subsequent launches automatically reopen the last-used database (prompting for the password with retry on wrong password if encrypted). Save As prompts whether to save the copy with or without a password, and Settings supports encrypting an unencrypted vault or changing an existing password.
 
 FR-25 - Auto-save every 1 minute:
   The application must automatically save pending changes every 1 minute (in addition to saving when switching nodes, minimizing, and closing).

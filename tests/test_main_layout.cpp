@@ -301,51 +301,41 @@ void TestMainLayout::sidebarToggleButtonHoverAndAutoHideBelow400() {
     QToolButton* toggleBtn = window.sidebarToggleButton();
     QVERIFY(toggleBtn != nullptr);
     QVERIFY(window.isSidebarVisible());
-    QVERIFY(!toggleBtn->isVisible());
-    QCOMPARE(toggleBtn->width(), 30);
+    // Square overlay button is always visible, positioned at the top-right of the sidebar.
+    QVERIFY(toggleBtn->isVisible());
+    QCOMPARE(toggleBtn->width(), 24);
+    QCOMPARE(toggleBtn->height(), 24);
+    QCOMPARE(toggleBtn->toolTip(), QStringLiteral("Hide sidebar"));
 
     auto* mainSplitter = qobject_cast<QSplitter*>(window.centralWidget());
     QVERIFY(mainSplitter != nullptr);
-    const int edgeY = mainSplitter->y() + 40;
+    const QPoint sidebarTopRight =
+        window.sidebarSplitter()->mapTo(&window, QPoint(window.sidebarSplitter()->width(), 0));
+    QCOMPARE(toggleBtn->x(), sidebarTopRight.x() - toggleBtn->width() - 4);
+    QCOMPARE(toggleBtn->y(), sidebarTopRight.y() + 4);
 
-    // Sidebar toggle button has 50% transparency styling.
-    QVERIFY(window.styleSheet().contains(QStringLiteral("rgba(13, 13, 13, 128)")));
-
-    // Hovering left edge (x <= 30) reveals the full-height toggle button immediately.
-    const QPointF edgeLocal(10.0, static_cast<qreal>(edgeY));
-    QMouseEvent moveIn(QEvent::MouseMove, edgeLocal, window.mapToGlobal(edgeLocal), Qt::NoButton,
-                       Qt::NoButton, Qt::NoModifier);
-    QApplication::sendEvent(&window, &moveIn);
-    QApplication::processEvents();
-    QVERIFY(toggleBtn->isVisible());
-    QCOMPARE(toggleBtn->x(), 0);
-    QCOMPARE(toggleBtn->width(), 30);
-    QCOMPARE(toggleBtn->height(), mainSplitter->height());
-    QCOMPARE(toggleBtn->toolTip(), QStringLiteral("Hide sidebar"));
-
-    // Clicking hides the sidebar and switches icon/tooltip to reveal mode.
+    // Clicking hides the sidebar, switches arrow/tooltip, and moves button to top-left of editor.
     toggleBtn->click();
     QApplication::processEvents();
     QVERIFY(!window.isSidebarVisible());
     QVERIFY(!window.sidebarSplitter()->isVisible());
+    QVERIFY(toggleBtn->isVisible());
     QCOMPARE(toggleBtn->toolTip(), QStringLiteral("Show sidebar"));
 
-    // Moving mouse away hides the toggle button immediately.
-    const QPointF awayLocal(200.0, static_cast<qreal>(edgeY));
-    QMouseEvent moveOut(QEvent::MouseMove, awayLocal, window.mapToGlobal(awayLocal), Qt::NoButton,
-                        Qt::NoButton, Qt::NoModifier);
-    QApplication::sendEvent(&window, &moveOut);
-    QApplication::processEvents();
-    QVERIFY(!toggleBtn->isVisible());
+    const QPoint editorTopLeft = window.noteEditor()->mapTo(&window, QPoint(0, 0));
+    QCOMPARE(toggleBtn->x(), editorTopLeft.x() + 4);
+    QCOMPARE(toggleBtn->y(), editorTopLeft.y() + 4);
 
-    // Hovering left edge again reveals it and clicking restores the sidebar.
-    QApplication::sendEvent(&window, &moveIn);
-    QApplication::processEvents();
-    QVERIFY(toggleBtn->isVisible());
+    // Clicking again restores the sidebar and repositions button to top-right of sidebar.
     toggleBtn->click();
     QApplication::processEvents();
     QVERIFY(window.isSidebarVisible());
     QVERIFY(window.sidebarSplitter()->isVisible());
+    QCOMPARE(toggleBtn->toolTip(), QStringLiteral("Hide sidebar"));
+    const QPoint restoredTopRight =
+        window.sidebarSplitter()->mapTo(&window, QPoint(window.sidebarSplitter()->width(), 0));
+    QCOMPARE(toggleBtn->x(), restoredTopRight.x() - toggleBtn->width() - 4);
+    QCOMPARE(toggleBtn->y(), restoredTopRight.y() + 4);
 
     // Auto-hide sidebar when forced below 400px window width.
     window.setMinimumWidth(0);
@@ -353,6 +343,7 @@ void TestMainLayout::sidebarToggleButtonHoverAndAutoHideBelow400() {
     QApplication::processEvents();
     QVERIFY(!window.isSidebarVisible());
     QVERIFY(!window.sidebarSplitter()->isVisible());
+    QVERIFY(toggleBtn->isVisible());
 }
 
 void TestMainLayout::layoutResizesCleanlyInNarrowWindow() {

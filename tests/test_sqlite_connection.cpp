@@ -60,6 +60,7 @@ private slots:
     void databaseOnDiskIsEncrypted();
     void reopenWithCorrectAndWrongPassphrase();
     void rekeyChangesPassphrase();
+    void openUnencryptedCreatesPlaintextDbAndDetectsEncryption();
     void integrityChecksCheckpointAndReleaseMemory();
 };
 
@@ -209,6 +210,52 @@ void SqliteConnectionTest::rekeyChangesPassphrase() {
         QVERIFY2(newRes.ok(), qPrintable(newRes.error));
         QCOMPARE(querySingleText(conn.raw(), "SELECT v FROM kv;"),
                  QStringLiteral("persisted-after-rekey"));
+    }
+}
+
+void SqliteConnectionTest::openUnencryptedCreatesPlaintextDbAndDetectsEncryption() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString plainPath = tempDir.filePath(QStringLiteral("plain.db"));
+    const QString encPath = tempDir.filePath(QStringLiteral("enc.db"));
+
+    {
+        ste::SqliteConnection conn;
+        const auto openRes = conn.openUnencrypted(plainPath);
+        QVERIFY2(openRes.ok(), qPrintable(openRes.error));
+        QVERIFY(conn.isOpen());
+        QVERIFY(!conn.isEncrypted());
+        QCOMPARE(querySingleInt(conn.raw(), "PRAGMA page_size;"), 4096);
+        QCOMPARE(querySingleText(conn.raw(), "PRAGMA journal_mode;").toLower(),
+                 QStringLiteral("wal"));
+        QVERIFY(execSql(conn.raw(), "CREATE TABLE notes (title TEXT);"));
+        QVERIFY(execSql(conn.raw(), "INSERT INTO notes (title) VALUES ('hello-plaintext');"));
+        QVERIFY(conn.checkpointTruncate().ok());
+        conn.close();
+    }
+
+    QVERIFY(!ste::SqliteConnection::isEncryptedDatabaseFile(plainPath));
+    {
+        QFile f(plainPath);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY(f.read(16).startsWith("SQLite format 3"));
+    }
+
+    {
+        ste::SqliteConnection conn;
+        auto key = makePassphrase("enc-pass-1234");
+        QVERIFY(conn.open(encPath, key).ok());
+        QVERIFY(conn.isEncrypted());
+        QVERIFY(execSql(conn.raw(), "CREATE TABLE notes (title TEXT);"));
+        QVERIFY(conn.checkpointTruncate().ok());
+        conn.close();
+    }
+
+    QVERIFY(ste::SqliteConnection::isEncryptedDatabaseFile(encPath));
+    {
+        ste::SqliteConnection conn;
+        QVERIFY(!conn.openUnencrypted(encPath).ok());
+        QVERIFY(!conn.isOpen());
     }
 }
 

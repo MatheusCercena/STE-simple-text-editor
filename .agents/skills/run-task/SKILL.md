@@ -37,7 +37,7 @@ cmake --preset debug
 cmake --build --preset debug
 ctest --preset debug --output-on-failure
 ```
-- If `CURRENT_TASK.md` specifies `Milestone end`, also run the `debug-asan` configure, build, and test presets if they exist before committing.
+- If `CURRENT_TASK.md` specifies `Milestone review`, also run the `debug-asan` configure, build, and test presets if they exist before committing.
 - Required: 0 errors, 0 warnings in project code, all tests passing, every acceptance criterion checked one by one.
 - **2-attempt rule:** if the same failure (configure, build, link, or test) survives 2 fix attempts, block.
 - Never weaken, skip, or delete a test or a warning flag to get a green result.
@@ -55,11 +55,17 @@ ctest --preset debug --output-on-failure
    - **None remain:** overwrite `CURRENT_TASK.md` with `# CURRENT_TASK — Active Task\n\nNo active task.` and overwrite `HANDOFF.md` with `Status: DONE`, `Last green commit` = the hash from step 4, and `Next Task: None (roadmap complete)`. Skip to step 7.
    - **At least one remains:** take the first unchecked item. To plan it, and only now, you may read: `ROADMAP.md`; headings of `ARCHITECTURE.md` and `DATA_MODEL.md` (`grep -n '^#'`) plus only the relevant sections; the relevant `SPEC.md` IDs; `git ls-files src tests scripts CMakeLists.txt CMakePresets.json docs/living/adr` (names only, no `.cpp` contents; read an ADR only if directly relevant to the task). Run a quick file-size check: `wc -l src/*/*.h src/*/*.cpp tests/*.cpp | sort -nr | head -n 15`. If any file violates the refactoring criterion in `docs/living/CONVENTIONS.md` (exceeds ~450–500 lines **and** combines multiple responsibilities with further edits expected in upcoming tasks), insert a dedicated `refactor` subtask into `ROADMAP.md` ahead of the next feature (e.g., extracting `SidebarWidget` or `SessionController`, splitting a `.cpp` by subdomain `ClassName_Subdomain.cpp`, or segmenting `CMakeLists.txt` source lists by layer) and plan that `refactor` subtask first.
 3. If the item needs more than 3 production components, split it in `ROADMAP.md` into `a`, `b`, ... items and plan only the first.
-4. Overwrite `CURRENT_TASK.md` using the template below. Classify `Allowed Reading` strictly into the 3 tiers (`Read full`, `Header only`, `Targeted search only`), preferring the real `.h` files in `src/` for already-implemented modules instead of re-reading Section 5 of `ARCHITECTURE.md`. If this planned item is the last unchecked item under its `## M<n>` heading, include `- **Milestone end:** \`<tag>\`` under Identification.
+4. Overwrite `CURRENT_TASK.md` using the template below. Classify `Allowed Reading` strictly into the 3 tiers (`Read full`, `Header only`, `Targeted search only`), preferring the real `.h` files in `src/` for already-implemented modules instead of re-reading Section 5 of `ARCHITECTURE.md`. If this planned item is a milestone review gate (`Mx.y` at the end of `## M<n>`), include `- **Milestone review:** \`<tag>\`` under Identification.
 5. Never invent a product decision (default value, limit, user-visible behavior) that the docs do not define. List it under Open Items in `HANDOFF.md`, set Status BLOCKED, and ask the user in the final report.
 6. Overwrite `HANDOFF.md` using the template below, with `Last green commit` = the hash from step 4.
 7. Commit the working docs together: `git add docs/working/ROADMAP.md docs/working/CURRENT_TASK.md docs/working/HANDOFF.md` and `git commit -m "chore(handoff): record <hash> as last green commit"`.
-8. **Milestone end** (no unchecked items left under the finished `## M<n>` heading): run the file-size audit (`wc -l src/*/*.h src/*/*.cpp tests/*.cpp | sort -nr | head -n 15`) and ensure any file meeting the `CONVENTIONS.md` refactoring criterion has a dedicated `refactor` task scheduled in `ROADMAP.md` before stacking features in the next milestone; if `debug-asan` was not already run in step 3, run the `debug-asan` configure, build, and test presets if they exist (a failure blocks the tag — report it and stop without tagging); otherwise create the annotated tag named in that heading (`git tag -a <tag> -m "<milestone>"`). Keep the current branch.
+8. **Milestone review gate (no automatic milestone tagging):**
+   - **NEVER** automatically create an annotated milestone tag (`vX.Y.Z...`) when finishing a feature task under `## M<n>`. Always make a normal step commit and ensure a dedicated final review subtask (`M<n>.<last>`) exists in `ROADMAP.md` before tagging.
+   - When executing the milestone review subtask (`Milestone review: <tag>`):
+     1. Run the file-size audit (`wc -l src/*/*.h src/*/*.cpp tests/*.cpp | sort -nr | head -n 15`) and schedule any needed `refactor` task in `ROADMAP.md` before the next milestone.
+     2. Run the `debug-asan` configure, build, and test presets if they exist (a failure blocks sign-off — report it and stop).
+     3. Unless the user has **already explicitly confirmed** in this turn (e.g. via text after `/run-task`) that the milestone tag `<tag>` may be created, **do NOT run `git tag`** — set `Status: BLOCKED` in `HANDOFF.md` with an open item asking the user to perform manual validation/adjustments and confirm creating `<tag>`, then stop.
+     4. Only after explicit user confirmation, create the annotated tag (`git tag -a <tag> -m "<milestone>"`), mark the review subtask done, and advance to the next milestone. Keep the current branch.
 
 Never `git push`.
 
@@ -78,7 +84,7 @@ Keep the changes uncommitted, do not advance `ROADMAP.md` or `CURRENT_TASK.md`, 
 ## Identification
 - **ID:** `<ID>`
 - **Title:** <title>
-- **Milestone end:** `<tag>` *(include only if this is the last unchecked item in its `## M<n>` section)*
+- **Milestone review:** `<tag>` *(include only if this is the milestone review gate item in its `## M<n>` section)*
 
 ## Allowed Reading (Strict)
 - **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, <files to edit or requiring full internal context>

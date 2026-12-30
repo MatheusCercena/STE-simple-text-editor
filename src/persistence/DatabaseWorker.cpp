@@ -1,5 +1,6 @@
 #include "persistence/DatabaseWorker.h"
 
+#include "app/WelcomeContent.h"
 #include "persistence/BackupService.h"
 #include "services/DatabaseExporter.h"
 #include "utils/SecureBuffer.h"
@@ -57,22 +58,22 @@ void DatabaseWorker::registerMetaTypes() {
 }
 
 void DatabaseWorker::openDatabase(const QString& path, std::shared_ptr<SecureBuffer> passphrase,
-                                  int trashRetentionDays) {
+                                  int trashRetentionDays, bool seedWelcomeIfEmpty) {
     PassphraseWiper wiper{passphrase};
 
     try {
-        if (!passphrase) {
-            emit databaseOpened(false, QStringLiteral("Passphrase buffer is null."), {});
-            return;
-        }
-
         if (m_connection.isOpen()) {
             m_connection.close();
             m_dbPath.clear();
         }
 
-        auto openRes = m_connection.open(path, *passphrase);
-        passphrase->clear();
+        Result<bool> openRes;
+        if (passphrase) {
+            openRes = m_connection.open(path, *passphrase);
+            passphrase->clear();
+        } else {
+            openRes = m_connection.openUnencrypted(path);
+        }
         if (!openRes.ok()) {
             emit databaseOpened(false, openRes.error, {});
             return;
@@ -108,6 +109,28 @@ void DatabaseWorker::openDatabase(const QString& path, std::shared_ptr<SecureBuf
             m_connection.close();
             emit databaseOpened(false, nodesRes.error, {});
             return;
+        }
+
+        if (seedWelcomeIfEmpty && nodesRes.value->empty()) {
+            auto created = m_repo.createNode(std::nullopt, 0, WelcomeContent::title());
+            if (!created.ok()) {
+                m_connection.close();
+                emit databaseOpened(false, created.error, {});
+                return;
+            }
+            auto saved = m_repo.saveNodeContent(*created.value, WelcomeContent::html(),
+                                                WelcomeContent::plainText());
+            if (!saved.ok()) {
+                m_connection.close();
+                emit databaseOpened(false, saved.error, {});
+                return;
+            }
+            nodesRes = m_repo.loadAllActiveNodes();
+            if (!nodesRes.ok()) {
+                m_connection.close();
+                emit databaseOpened(false, nodesRes.error, {});
+                return;
+            }
         }
 
         m_dbPath = path;
@@ -239,6 +262,35 @@ void DatabaseWorker::exportDatabase(const QString& outputPath) {
     } catch (...) {
         emit databaseExported(false, QString{},
                               QStringLiteral("Unknown error while exporting database."));
+    }
+}
+
+void DatabaseWorker::saveDatabaseAs(const QString& outputPath,
+                                    std::shared_ptr<SecureBuffer> targetPassphrase) {
+    PassphraseWiper wiper{targetPassphrase};
+
+    try {
+        if (!m_connection.isOpen() || m_dbPath.isEmpty()) {
+            emit databaseExported(false, QString{}, QStringLiteral("Database is not open."));
+            return;
+        }
+
+        const auto exportRes = DatabaseExporter::exportDatabaseWithPassphrase(
+            m_connection, m_dbPath, outputPath, targetPassphrase.get());
+        if (targetPassphrase) {
+            targetPassphrase->clear();
+        }
+        if (!exportRes.ok()) {
+            emit databaseExported(false, QString{}, exportRes.error);
+            return;
+        }
+
+        emit databaseExported(true, outputPath, QString{});
+    } catch (const std::exception& ex) {
+        emit databaseExported(false, QString{}, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit databaseExported(false, QString{},
+                              QStringLiteral("Unknown error while saving database copy."));
     }
 }
 

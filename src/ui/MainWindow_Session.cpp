@@ -1,6 +1,7 @@
 #include "app/SessionController.h"
 #include "models/NodeTreeModel.h"
 #include "persistence/DatabaseWorker.h"
+#include "persistence/SqliteConnection.h"
 #include "services/ImagePipeline.h"
 #include "services/PdfExporter.h"
 #include "ui/ImageCropDialog.h"
@@ -13,16 +14,22 @@
 #include "utils/SecureBuffer.h"
 
 #include <QByteArray>
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QImage>
 #include <QItemSelectionModel>
 #include <QLockFile>
+#include <QMessageBox>
 #include <QMetaObject>
 #include <QModelIndex>
 #include <QPointer>
+#include <QPushButton>
 #include <QScopedValueRollback>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QString>
 #include <QTextDocument>
 #include <QThreadPool>
@@ -370,6 +377,19 @@ QString MainWindow::activeDatabasePath() const {
     return m_activeDbPath;
 }
 
+bool MainWindow::isActiveDatabaseEncrypted() const noexcept {
+    return m_hasOpenDatabase && m_activeDbEncrypted;
+}
+
+QString MainWindow::defaultVaultDirectory() {
+    QString appName = QCoreApplication::applicationName().trimmed();
+    if (appName.isEmpty()) {
+        appName = QStringLiteral("simple-text-editor");
+    }
+    const QString dataRoot = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    return QDir(dataRoot).filePath(appName);
+}
+
 void MainWindow::setSaveFileCallback(SaveFileCallback callback) {
     m_saveFileCallback = std::move(callback);
 }
@@ -382,16 +402,133 @@ void MainWindow::setPasswordCallback(PasswordCallback callback) {
     m_passwordCallback = std::move(callback);
 }
 
+void MainWindow::setEncryptionChoiceCallback(EncryptionChoiceCallback callback) {
+    m_encryptionChoiceCallback = std::move(callback);
+}
+
+void MainWindow::setVaultLocationChoiceCallback(VaultLocationChoiceCallback callback) {
+    m_vaultLocationChoiceCallback = std::move(callback);
+}
+
+void MainWindow::setPersistLastDatabasePath(bool enabled) {
+    m_persistLastDatabasePath = enabled;
+}
+
+void MainWindow::setDefaultVaultDirectoryOverride(const QString& dirPath) {
+    m_defaultVaultDirOverride = dirPath;
+}
+
+QString MainWindow::effectiveDefaultVaultDirectory() const {
+    return !m_defaultVaultDirOverride.trimmed().isEmpty() ? m_defaultVaultDirOverride
+                                                          : defaultVaultDirectory();
+}
+
+QString MainWindow::readLastDatabasePath() const {
+    if (!m_persistLastDatabasePath) {
+        return QString{};
+    }
+    QSettings settings;
+    return settings.value(QStringLiteral("vault/lastDatabasePath")).toString().trimmed();
+}
+
+void MainWindow::saveLastDatabasePath(const QString& dbPath) const {
+    if (!m_persistLastDatabasePath || dbPath.trimmed().isEmpty()) {
+        return;
+    }
+    QSettings settings;
+    settings.setValue(QStringLiteral("vault/lastDatabasePath"), dbPath);
+}
+
 std::shared_ptr<SecureBuffer> MainWindow::requestPassword(PasswordDialog::Mode mode,
-                                                          const QString& dbPath) {
+                                                          const QString& dbPath,
+                                                          const QString& errorMessage) {
     if (m_passwordCallback) {
-        return m_passwordCallback(mode, dbPath);
+        return m_passwordCallback(mode, dbPath, errorMessage);
     }
     PasswordDialog dialog(mode, this);
+    if (!errorMessage.isEmpty()) {
+        dialog.setErrorMessage(errorMessage);
+    }
     if (dialog.exec() != QDialog::Accepted) {
         return nullptr;
     }
     return dialog.takePassphrase();
+}
+
+MainWindow::EncryptionChoice MainWindow::promptEncryptionChoice(const QString& title,
+                                                                const QString& message) {
+    if (m_encryptionChoiceCallback) {
+        return m_encryptionChoiceCallback(title, message);
+    }
+
+    QMessageBox box(this);
+    box.setWindowTitle(title);
+    box.setText(message);
+    box.setStyleSheet(QStringLiteral(
+        "QMessageBox { background-color: #000000; color: #FFFFFF; }"
+        "QLabel { color: #E0E0E0; }"
+        "QPushButton { background-color: #1A1A1A; color: #FFFFFF; border: 1px solid #333333; "
+        "padding: 6px 14px; border-radius: 3px; }"
+        "QPushButton:hover { background-color: #2A2A2A; }"));
+
+    QPushButton* encryptBtn = box.addButton(tr("Encrypt with Password"), QMessageBox::AcceptRole);
+    QPushButton* plainBtn = box.addButton(tr("Keep Without Password"), QMessageBox::ActionRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(encryptBtn);
+
+    box.exec();
+    if (box.clickedButton() == encryptBtn) {
+        return EncryptionChoice::WithPassword;
+    }
+    if (box.clickedButton() == plainBtn) {
+        return EncryptionChoice::WithoutPassword;
+    }
+    return EncryptionChoice::Cancel;
+}
+
+MainWindow::VaultLocationChoice MainWindow::promptVaultLocationChoice(const QString& defaultDir,
+                                                                      const QString& message) {
+    if (m_vaultLocationChoiceCallback) {
+        return m_vaultLocationChoiceCallback(defaultDir, message);
+    }
+
+    QMessageBox box(this);
+    box.setWindowTitle(tr("Choose Save Location"));
+    box.setText(message);
+    box.setStyleSheet(QStringLiteral(
+        "QMessageBox { background-color: #000000; color: #FFFFFF; }"
+        "QLabel { color: #E0E0E0; }"
+        "QPushButton { background-color: #1A1A1A; color: #FFFFFF; border: 1px solid #333333; "
+        "padding: 6px 14px; border-radius: 3px; }"
+        "QPushButton:hover { background-color: #2A2A2A; }"));
+
+    QPushButton* defaultBtn = box.addButton(tr("Use Default Folder"), QMessageBox::AcceptRole);
+    QPushButton* customBtn = box.addButton(tr("Choose Custom Folder..."), QMessageBox::ActionRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(defaultBtn);
+
+    box.exec();
+    if (box.clickedButton() == defaultBtn) {
+        return VaultLocationChoice::DefaultFolder;
+    }
+    if (box.clickedButton() == customBtn) {
+        return VaultLocationChoice::CustomFolder;
+    }
+    return VaultLocationChoice::Cancel;
+}
+
+void MainWindow::initializeStartupVault() {
+    if (!m_databaseWorker) {
+        return;
+    }
+
+    const QString lastPath = readLastDatabasePath();
+    if (!lastPath.isEmpty() && QFileInfo::exists(lastPath)) {
+        openExistingVault(lastPath);
+        return;
+    }
+
+    runNewVaultWizard(true);
 }
 
 void MainWindow::closeCurrentVault() {
@@ -421,9 +558,10 @@ void MainWindow::closeCurrentVault() {
     m_vaultLock.reset();
     m_activeDbPath.clear();
     m_hasOpenDatabase = false;
+    m_activeDbEncrypted = false;
 }
 
-void MainWindow::handleNewFileRequested() {
+void MainWindow::runNewVaultWizard(bool isInitialSetup) {
     if (!m_databaseWorker) {
         const QString error = QStringLiteral("Database worker is not available.");
         emit vaultOpened(false, QString{}, error);
@@ -431,23 +569,72 @@ void MainWindow::handleNewFileRequested() {
         return;
     }
 
-    const QString title = tr("Create New Notebook");
-    const QString defaultFileName = QStringLiteral("notebook.db");
-    const QString filter = tr("SQLCipher Database (*.db)");
-    QString targetPath = m_saveFileCallback
-                             ? m_saveFileCallback(title, defaultFileName, filter)
-                             : QFileDialog::getSaveFileName(this, title, defaultFileName, filter);
-    if (targetPath.trimmed().isEmpty()) {
+    const QString encTitle =
+        isInitialSetup ? tr("Welcome — Notebook Security") : tr("Create New Notebook");
+    const QString encMessage =
+        tr("Would you like to encrypt your notebook database with a password "
+           "(minimum 4 characters), or keep it without a password?\n\n"
+           "You can change this later anytime in Settings \u2192 Encrypt vault with password.");
+    const EncryptionChoice encChoice = promptEncryptionChoice(encTitle, encMessage);
+    if (encChoice == EncryptionChoice::Cancel) {
         return;
-    }
-    if (!targetPath.endsWith(QLatin1StringView(".db"), Qt::CaseInsensitive)) {
-        targetPath += QStringLiteral(".db");
     }
 
-    std::shared_ptr<SecureBuffer> passphrase =
-        requestPassword(PasswordDialog::Mode::Create, targetPath);
-    if (!passphrase || passphrase->view().empty()) {
+    std::shared_ptr<SecureBuffer> passphrase;
+    if (encChoice == EncryptionChoice::WithPassword) {
+        passphrase = requestPassword(PasswordDialog::Mode::Create, QString{}, QString{});
+        if (!passphrase || passphrase->view().empty()) {
+            return;
+        }
+    }
+
+    const QString defaultDir = effectiveDefaultVaultDirectory();
+    const QString locMessage =
+        tr("Where would you like to save your notebook database?\n\n"
+           "Default folder:\n%1\n\n"
+           "You can move your saved .db file anywhere later. By default, the application "
+           "automatically opens the last database you used.")
+            .arg(defaultDir);
+    const VaultLocationChoice locChoice = promptVaultLocationChoice(defaultDir, locMessage);
+    if (locChoice == VaultLocationChoice::Cancel) {
         return;
+    }
+
+    QString targetPath;
+    if (locChoice == VaultLocationChoice::DefaultFolder) {
+        QDir dir(defaultDir);
+        if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
+            const QString error =
+                QStringLiteral("Failed to create default vault directory: ") + defaultDir;
+            emit vaultOpened(false, defaultDir, error);
+            emit databaseErrorOccurred(QStringLiteral("newFile"), error);
+            return;
+        }
+        targetPath = dir.filePath(QStringLiteral("notebook.db"));
+        if (QFileInfo::exists(targetPath)) {
+            for (int suffix = 2; suffix < 10'000; ++suffix) {
+                const QString candidate =
+                    dir.filePath(QStringLiteral("notebook-%1.db").arg(suffix));
+                if (!QFileInfo::exists(candidate)) {
+                    targetPath = candidate;
+                    break;
+                }
+            }
+        }
+    } else {
+        const QString title = tr("Create New Notebook");
+        const QString defaultFileName = QStringLiteral("notebook.db");
+        const QString filter = tr("SQLCipher Database (*.db)");
+        targetPath = m_saveFileCallback
+                         ? m_saveFileCallback(title, defaultFileName, filter)
+                         : QFileDialog::getSaveFileName(
+                               this, title, QDir(defaultDir).filePath(defaultFileName), filter);
+        if (targetPath.trimmed().isEmpty()) {
+            return;
+        }
+        if (!targetPath.endsWith(QLatin1StringView(".db"), Qt::CaseInsensitive)) {
+            targetPath += QStringLiteral(".db");
+        }
     }
 
     closeCurrentVault();
@@ -463,37 +650,30 @@ void MainWindow::handleNewFileRequested() {
         return;
     }
 
-    // Overwriting an existing file for a new vault starts from a clean encrypted database.
+    // Overwriting an existing file for a new vault starts from a clean database.
     QFile::remove(targetPath);
     QFile::remove(targetPath + QStringLiteral("-wal"));
     QFile::remove(targetPath + QStringLiteral("-shm"));
 
     m_pendingVaultLock = std::move(lock);
     m_pendingOpenDbPath = targetPath;
+    m_pendingOpenIsEncrypted = (passphrase != nullptr);
+    m_pendingOpenAllowPasswordRetry = false;
 
     DatabaseWorker* target = m_databaseWorker.data();
     QMetaObject::invokeMethod(
         target,
         [target, targetPath, passphrase]() {
-            target->openDatabase(targetPath, passphrase, kDefaultTrashRetentionDays);
+            target->openDatabase(targetPath, passphrase, kDefaultTrashRetentionDays, true);
         },
         Qt::QueuedConnection);
 }
 
-void MainWindow::handleOpenFileRequested() {
+void MainWindow::openExistingVault(const QString& targetPath) {
     if (!m_databaseWorker) {
         const QString error = QStringLiteral("Database worker is not available.");
         emit vaultOpened(false, QString{}, error);
         emit databaseErrorOccurred(QStringLiteral("openFile"), error);
-        return;
-    }
-
-    const QString title = tr("Open Notebook");
-    const QString filter = tr("SQLCipher Database (*.db)");
-    const QString targetPath = m_openFileCallback
-                                   ? m_openFileCallback(title, filter)
-                                   : QFileDialog::getOpenFileName(this, title, QString{}, filter);
-    if (targetPath.trimmed().isEmpty()) {
         return;
     }
 
@@ -525,10 +705,13 @@ void MainWindow::handleOpenFileRequested() {
         }
     }
 
-    std::shared_ptr<SecureBuffer> passphrase =
-        requestPassword(PasswordDialog::Mode::Open, targetPath);
-    if (!passphrase || passphrase->view().empty()) {
-        return;
+    const bool encrypted = SqliteConnection::isEncryptedDatabaseFile(targetPath);
+    std::shared_ptr<SecureBuffer> passphrase;
+    if (encrypted) {
+        passphrase = requestPassword(PasswordDialog::Mode::Open, targetPath, QString{});
+        if (!passphrase || passphrase->view().empty()) {
+            return;
+        }
     }
 
     closeCurrentVault();
@@ -549,14 +732,40 @@ void MainWindow::handleOpenFileRequested() {
 
     m_pendingVaultLock = std::move(lock);
     m_pendingOpenDbPath = targetPath;
+    m_pendingOpenIsEncrypted = encrypted;
+    m_pendingOpenAllowPasswordRetry = encrypted;
 
     DatabaseWorker* target = m_databaseWorker.data();
     QMetaObject::invokeMethod(
         target,
         [target, targetPath, passphrase]() {
-            target->openDatabase(targetPath, passphrase, kDefaultTrashRetentionDays);
+            target->openDatabase(targetPath, passphrase, kDefaultTrashRetentionDays, false);
         },
         Qt::QueuedConnection);
+}
+
+void MainWindow::handleNewFileRequested() {
+    runNewVaultWizard(false);
+}
+
+void MainWindow::handleOpenFileRequested() {
+    if (!m_databaseWorker) {
+        const QString error = QStringLiteral("Database worker is not available.");
+        emit vaultOpened(false, QString{}, error);
+        emit databaseErrorOccurred(QStringLiteral("openFile"), error);
+        return;
+    }
+
+    const QString title = tr("Open Notebook");
+    const QString filter = tr("SQLCipher Database (*.db)");
+    const QString targetPath = m_openFileCallback
+                                   ? m_openFileCallback(title, filter)
+                                   : QFileDialog::getOpenFileName(this, title, QString{}, filter);
+    if (targetPath.trimmed().isEmpty()) {
+        return;
+    }
+
+    openExistingVault(targetPath);
 }
 
 void MainWindow::handleSaveAsRequested() {
@@ -565,6 +774,22 @@ void MainWindow::handleSaveAsRequested() {
         emit databaseExportCompleted(false, QString{}, error);
         emit databaseErrorOccurred(QStringLiteral("saveAs"), error);
         return;
+    }
+
+    const EncryptionChoice encChoice = promptEncryptionChoice(
+        tr("Save Notebook As"),
+        tr("Do you want to save this notebook copy encrypted with a password "
+           "(minimum 4 characters), or without a password?"));
+    if (encChoice == EncryptionChoice::Cancel) {
+        return;
+    }
+
+    std::shared_ptr<SecureBuffer> targetPassphrase;
+    if (encChoice == EncryptionChoice::WithPassword) {
+        targetPassphrase = requestPassword(PasswordDialog::Mode::Create, QString{}, QString{});
+        if (!targetPassphrase || targetPassphrase->view().empty()) {
+            return;
+        }
     }
 
     const QString title = tr("Save Notebook As");
@@ -606,7 +831,10 @@ void MainWindow::handleSaveAsRequested() {
         Qt::AutoConnection);
 
     QMetaObject::invokeMethod(
-        target, [target, targetPath]() { target->exportDatabase(targetPath); },
+        target,
+        [target, targetPath, targetPassphrase]() {
+            target->saveDatabaseAs(targetPath, targetPassphrase);
+        },
         Qt::QueuedConnection);
 }
 
@@ -619,20 +847,46 @@ void MainWindow::handleDatabaseOpened(bool ok, const QString& error,
     }
 
     const QString dbPath = *m_pendingOpenDbPath;
+    const bool isEncrypted = m_pendingOpenIsEncrypted;
+    const bool allowRetry = m_pendingOpenAllowPasswordRetry;
     m_pendingOpenDbPath.reset();
+    m_pendingOpenIsEncrypted = false;
+    m_pendingOpenAllowPasswordRetry = false;
 
     if (!ok) {
-        m_pendingVaultLock.reset();
         m_hasOpenDatabase = false;
+        m_activeDbEncrypted = false;
         m_activeDbPath.clear();
         emit vaultOpened(false, dbPath, error);
         emit databaseErrorOccurred(QStringLiteral("openDatabase"), error);
+
+        if (allowRetry && isEncrypted && m_databaseWorker) {
+            std::shared_ptr<SecureBuffer> retryPass = requestPassword(
+                PasswordDialog::Mode::Open, dbPath, tr("Incorrect password. Please try again."));
+            if (retryPass && !retryPass->view().empty()) {
+                m_pendingOpenDbPath = dbPath;
+                m_pendingOpenIsEncrypted = true;
+                m_pendingOpenAllowPasswordRetry = true;
+                DatabaseWorker* target = m_databaseWorker.data();
+                QMetaObject::invokeMethod(
+                    target,
+                    [target, dbPath, retryPass]() {
+                        target->openDatabase(dbPath, retryPass, kDefaultTrashRetentionDays, false);
+                    },
+                    Qt::QueuedConnection);
+                return;
+            }
+        }
+
+        m_pendingVaultLock.reset();
         return;
     }
 
     m_vaultLock = std::move(m_pendingVaultLock);
     m_activeDbPath = dbPath;
     m_hasOpenDatabase = true;
+    m_activeDbEncrypted = isEncrypted;
+    saveLastDatabasePath(m_activeDbPath);
 
     if (m_sessionController != nullptr) {
         m_sessionController->startSession();

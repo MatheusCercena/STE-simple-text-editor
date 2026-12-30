@@ -3,6 +3,7 @@
 #include "utils/SecureBuffer.h"
 
 #include <QByteArray>
+#include <QFile>
 #include <QLatin1StringView>
 #include <QStringList>
 
@@ -108,7 +109,44 @@ Result<bool> SqliteConnection::open(const QString& dbPath, SecureBuffer& passphr
         }
     }
 
-    // Force immediate key validation against page 1 (fails with SQLITE_NOTADB on wrong key).
+    auto res = validateOpenAndApplyPragmas();
+    if (!res.ok()) {
+        return res;
+    }
+    m_isEncrypted = true;
+    return {true, {}};
+}
+
+Result<bool> SqliteConnection::openUnencrypted(const QString& dbPath) {
+    close();
+
+    if (dbPath.trimmed().isEmpty()) {
+        return {std::nullopt, QStringLiteral("Database path must not be empty.")};
+    }
+
+    const QByteArray pathUtf8 = dbPath.toUtf8();
+    sqlite3* rawDb = nullptr;
+    const int openRc = sqlite3_open_v2(pathUtf8.constData(), &rawDb,
+                                       SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+
+    m_db = rawDb;
+    if (openRc != SQLITE_OK || m_db == nullptr) {
+        const QString err = lastSqliteError(m_db, openRc);
+        close();
+        return {std::nullopt, QStringLiteral("Failed to open database: %1").arg(err)};
+    }
+
+    auto res = validateOpenAndApplyPragmas();
+    if (!res.ok()) {
+        return res;
+    }
+    m_isEncrypted = false;
+    return {true, {}};
+}
+
+Result<bool> SqliteConnection::validateOpenAndApplyPragmas() {
+    // Force immediate validation against page 1 (fails with SQLITE_NOTADB on wrong key or
+    // attempting to open an encrypted database without a key).
     {
         sqlite3_stmt* rawStmt = nullptr;
         const int prepRc =
@@ -134,7 +172,7 @@ Result<bool> SqliteConnection::open(const QString& dbPath, SecureBuffer& passphr
         }
     }
 
-    // Apply mandatory PRAGMAs immediately after key validation (DATA_MODEL.md section 1).
+    // Apply mandatory PRAGMAs immediately after validation (DATA_MODEL.md section 1).
     constexpr const char* kMandatoryPragmas[] = {
         "PRAGMA page_size = 4096;",  "PRAGMA journal_mode = WAL;", "PRAGMA synchronous = NORMAL;",
         "PRAGMA foreign_keys = ON;", "PRAGMA secure_delete = ON;", "PRAGMA busy_timeout = 3000;",
@@ -157,10 +195,28 @@ void SqliteConnection::close() noexcept {
         sqlite3_close_v2(m_db);
         m_db = nullptr;
     }
+    m_isEncrypted = false;
 }
 
 bool SqliteConnection::isOpen() const noexcept {
     return m_db != nullptr;
+}
+
+bool SqliteConnection::isEncrypted() const noexcept {
+    return m_db != nullptr && m_isEncrypted;
+}
+
+bool SqliteConnection::isEncryptedDatabaseFile(const QString& dbPath) {
+    QFile file(dbPath);
+    if (!file.exists() || file.size() < 16) {
+        return false;
+    }
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray header = file.read(16);
+    static const QByteArray kSqliteMagic("SQLite format 3\0", 16);
+    return header.size() == 16 && header != kSqliteMagic;
 }
 
 Result<bool> SqliteConnection::rekey(SecureBuffer& newPassphrase) {

@@ -80,6 +80,7 @@ signals:
 private slots:
     void showContextMenu(const QPoint& pos);
     void triggerRenameCurrentNode();
+    void onTreeNodeDoubleClicked(const QModelIndex& index);
     void onHeadingDebounceTimeout();
     void onHeadingItemClicked(QListWidgetItem* item);
     void onHeadingItemActivated(QListWidgetItem* item);
