@@ -18,6 +18,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 class QContextMenuEvent;
 class QMenu;
@@ -129,6 +131,14 @@ public:
     QRectF selectedImageViewportRect() const;
     void clearImageSelection();
 
+    // In-document search highlighting and navigation via ExtraSelection (FR-20).
+    int setSearchQuery(const QString& query);
+    bool nextSearchMatch();
+    bool previousSearchMatch();
+    void clearSearchHighlights();
+    int currentSearchMatchIndex() const noexcept { return m_currentSearchMatchIndex; }
+    int searchMatchCount() const noexcept { return static_cast<int>(m_searchMatches.size()); }
+
 signals:
     void zoomPercentChanged(int percent);
     void formatStateChanged(const ste::EditorFormatState& state);
@@ -178,6 +188,8 @@ private:
     void updateResizePreview(const QPointF& viewportPos);
     void commitImageResize();
     void appendImageContextMenuActions(QMenu* menu, const QPoint& pos);
+    void applySearchExtraSelections();
+    void scrollToCurrentSearchMatch();
     static QImage normalizeInlineImage(const QImage& image);
     int logicalPointSizeForFormat(const QTextCharFormat& format) const;
     FontCategory fontCategoryForFormat(const QTextCharFormat& format) const;
@@ -208,6 +220,9 @@ private:
     QSizeF m_resizeOriginSize;
     QRectF m_resizePreviewRect;
     QSize m_resizePreviewSize;
+    QString m_searchQuery;
+    std::vector<std::pair<int, int>> m_searchMatches;
+    int m_currentSearchMatchIndex = -1;
     std::function<bool()> m_richPasteConfirmCallback;
     std::function<QString()> m_imageFilePickerCallback;
 };

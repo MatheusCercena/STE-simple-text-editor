@@ -23,6 +23,7 @@ class QEvent;
 class QImage;
 class QMenu;
 class QResizeEvent;
+class QShortcut;
 class QShowEvent;
 class QSplitter;
 class QToolButton;
@@ -39,6 +40,7 @@ class NoteEditor;
 class SessionController;
 class SidebarWidget;
 class TrashDialog;
+enum class SearchScope;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -119,6 +121,14 @@ private:
     void handleImageBlobLoadedForAction(ImageId imageId, const QByteArray& webpBlob);
     void openImageZoomDialog(const QImage& image);
     void openImageCropDialog(int docPosition, const QImage& image);
+    void handleSearchQueryChanged(const QString& query, SearchScope scope);
+    void handleSearchNextRequested();
+    void handleSearchPreviousRequested();
+    void handleSearchCleared();
+    void handleGlobalSearchResults(const std::vector<SearchHit>& hits);
+    void navigateToGlobalSearchHit(int hitIndex, bool selectLastMatch);
+    void applyActiveSearchToCurrentDocument(NodeId loadedNodeId);
+    void updateCurrentNodeSearchStatus(int bodyMatchCount);
 
     struct CachedNodeDocument {
         std::unique_ptr<NoteDocument> document;
@@ -139,6 +149,15 @@ private:
     std::list<NodeId> m_documentLruOrder;
     std::unordered_map<NodeId, CachedNodeDocument> m_nodeDocuments;
     std::optional<PendingImageAction> m_pendingImageAction;
+    QShortcut* m_findShortcut = nullptr;
+    QShortcut* m_findNextShortcut = nullptr;
+    QShortcut* m_findPrevShortcut = nullptr;
+    QString m_activeSearchQuery;
+    SearchScope m_activeSearchScope{};
+    std::vector<SearchHit> m_globalSearchHits;
+    int m_currentGlobalHitIndex = -1;
+    std::optional<NodeId> m_pendingSearchTargetNodeId;
+    bool m_pendingSelectLastMatchOnLoad = false;
     ColorPickerCallback m_colorPickerCallback;
     bool m_toolbarPinned = true;
     bool m_loadingNoteContent = false;

@@ -6,9 +6,15 @@
 #include <QColor>
 #include <QComboBox>
 #include <QFont>
+#include <QKeySequence>
+#include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
+#include <QShortcut>
+#include <QSignalBlocker>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QToolButton>
 #include <QWidgetAction>
 
@@ -23,6 +29,10 @@ constexpr int kFontComboWidth = 112;
 constexpr int kFontSizeComboWidth = 48;
 constexpr int kHeadingComboWidth = 68;
 constexpr int kZoomReadoutWidth = 42;
+constexpr int kSearchInputWidth = 148;
+constexpr int kSearchScopeButtonWidth = 42;
+constexpr int kSearchNavButtonWidth = 22;
+constexpr int kSearchCountMinWidth = 38;
 
 constexpr std::array<int, 15> kFontSizePresets = {
     8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72,
@@ -303,6 +313,222 @@ void MainToolbar::buildZoomSection() {
                                     QStringLiteral("Zoom in"), false, 22);
     connect(m_zoomInButton, &QToolButton::clicked, this, &MainToolbar::zoomInRequested);
     addWidget(m_zoomInButton);
+
+    addSeparator();
+    buildSearchSection();
+}
+
+void MainToolbar::buildSearchSection() {
+    m_searchDebounceTimer = new QTimer(this);
+    m_searchDebounceTimer->setSingleShot(true);
+    m_searchDebounceTimer->setInterval(kSearchDebounceMs);
+    connect(m_searchDebounceTimer, &QTimer::timeout, this, [this]() {
+        if (m_searchLineEdit == nullptr) {
+            return;
+        }
+        const QString query = m_searchLineEdit->text();
+        if (!query.isEmpty()) {
+            emit searchQueryChanged(query, m_searchScope);
+        }
+    });
+
+    m_searchLineEdit = new QLineEdit(this);
+    m_searchLineEdit->setObjectName(QStringLiteral("searchLineEdit"));
+    m_searchLineEdit->setPlaceholderText(QStringLiteral("Search..."));
+    m_searchLineEdit->setToolTip(QStringLiteral("Search (Ctrl+F)"));
+    m_searchLineEdit->setAccessibleName(QStringLiteral("Search"));
+    m_searchLineEdit->setClearButtonEnabled(true);
+    m_searchLineEdit->setFixedWidth(kSearchInputWidth);
+    m_searchLineEdit->setFixedHeight(kCompactButtonSize);
+    m_searchLineEdit->setStyleSheet(QStringLiteral("QLineEdit#searchLineEdit {"
+                                                   "  background-color: #0D0D0D;"
+                                                   "  color: #FFFFFF;"
+                                                   "  border: 1px solid #2A2A2A;"
+                                                   "  border-radius: 3px;"
+                                                   "  padding: 0 4px;"
+                                                   "  selection-background-color: #2A2A2A;"
+                                                   "}"
+                                                   "QLineEdit#searchLineEdit:focus {"
+                                                   "  border-color: #555555;"
+                                                   "}"));
+
+    connect(m_searchLineEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
+        if (text.isEmpty()) {
+            m_searchDebounceTimer->stop();
+            setSearchNavigationVisible(false);
+            if (m_searchCountLabel != nullptr) {
+                m_searchCountLabel->clear();
+            }
+            emit searchCleared();
+            return;
+        }
+        setSearchNavigationVisible(true);
+        m_searchDebounceTimer->start();
+    });
+
+    connect(m_searchLineEdit, &QLineEdit::returnPressed, this, [this]() {
+        if (m_searchLineEdit == nullptr) {
+            return;
+        }
+        const QString query = m_searchLineEdit->text();
+        if (query.isEmpty()) {
+            return;
+        }
+        if (m_searchDebounceTimer != nullptr && m_searchDebounceTimer->isActive()) {
+            m_searchDebounceTimer->stop();
+            emit searchQueryChanged(query, m_searchScope);
+        } else {
+            emit searchNextRequested();
+        }
+    });
+
+    auto* escapeShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), m_searchLineEdit, nullptr,
+                                         nullptr, Qt::WidgetShortcut);
+    connect(escapeShortcut, &QShortcut::activated, this, &MainToolbar::clearSearch);
+
+    addWidget(m_searchLineEdit);
+
+    m_searchScopeButton =
+        makeTextButton(this, QStringLiteral("searchScopeButton"), QStringLiteral("Node"), QString{},
+                       true, kSearchScopeButtonWidth);
+    updateSearchScopeButtonVisuals();
+    connect(m_searchScopeButton, &QToolButton::toggled, this, [this](bool checked) {
+        const SearchScope nextScope = checked ? SearchScope::AllNodes : SearchScope::CurrentNode;
+        if (m_searchScope == nextScope) {
+            return;
+        }
+        m_searchScope = nextScope;
+        updateSearchScopeButtonVisuals();
+        if (m_searchLineEdit != nullptr && !m_searchLineEdit->text().isEmpty()) {
+            if (m_searchDebounceTimer != nullptr) {
+                m_searchDebounceTimer->stop();
+            }
+            emit searchQueryChanged(m_searchLineEdit->text(), m_searchScope);
+        }
+    });
+    addWidget(m_searchScopeButton);
+
+    m_searchPrevButton =
+        makeTextButton(this, QStringLiteral("searchPrevButton"), QStringLiteral("\u25B2"),
+                       QStringLiteral("Previous match (Shift+F3)"), false, kSearchNavButtonWidth);
+    connect(m_searchPrevButton, &QToolButton::clicked, this, &MainToolbar::searchPreviousRequested);
+    m_searchPrevAction = addWidget(m_searchPrevButton);
+
+    m_searchNextButton =
+        makeTextButton(this, QStringLiteral("searchNextButton"), QStringLiteral("\u25BC"),
+                       QStringLiteral("Next match (F3)"), false, kSearchNavButtonWidth);
+    connect(m_searchNextButton, &QToolButton::clicked, this, &MainToolbar::searchNextRequested);
+    m_searchNextAction = addWidget(m_searchNextButton);
+
+    m_searchCountLabel = new QLabel(this);
+    m_searchCountLabel->setObjectName(QStringLiteral("searchCountLabel"));
+    m_searchCountLabel->setAlignment(Qt::AlignCenter);
+    m_searchCountLabel->setMinimumWidth(kSearchCountMinWidth);
+    m_searchCountLabel->setFixedHeight(kCompactButtonSize);
+    m_searchCountLabel->setStyleSheet(QStringLiteral("QLabel#searchCountLabel {"
+                                                     "  color: #AAAAAA;"
+                                                     "  padding: 0 4px;"
+                                                     "}"));
+    m_searchCountAction = addWidget(m_searchCountLabel);
+
+    setSearchNavigationVisible(false);
+}
+
+QString MainToolbar::searchQuery() const {
+    return m_searchLineEdit != nullptr ? m_searchLineEdit->text() : QString{};
+}
+
+bool MainToolbar::isSearchNavigationVisible() const noexcept {
+    return m_searchPrevAction != nullptr && m_searchPrevAction->isVisible() &&
+           m_searchNextAction != nullptr && m_searchNextAction->isVisible() &&
+           m_searchCountAction != nullptr && m_searchCountAction->isVisible();
+}
+
+void MainToolbar::setSearchScope(SearchScope scope) {
+    if (m_searchScope == scope) {
+        return;
+    }
+    m_searchScope = scope;
+    if (m_searchScopeButton != nullptr) {
+        const QSignalBlocker blocker(m_searchScopeButton);
+        m_searchScopeButton->setChecked(scope == SearchScope::AllNodes);
+    }
+    updateSearchScopeButtonVisuals();
+    if (m_searchLineEdit != nullptr && !m_searchLineEdit->text().isEmpty()) {
+        if (m_searchDebounceTimer != nullptr) {
+            m_searchDebounceTimer->stop();
+        }
+        emit searchQueryChanged(m_searchLineEdit->text(), m_searchScope);
+    }
+}
+
+void MainToolbar::focusSearchInput() {
+    if (m_searchLineEdit == nullptr) {
+        return;
+    }
+    m_searchLineEdit->setFocus(Qt::ShortcutFocusReason);
+    m_searchLineEdit->selectAll();
+}
+
+void MainToolbar::clearSearch() {
+    if (m_searchDebounceTimer != nullptr) {
+        m_searchDebounceTimer->stop();
+    }
+    setSearchNavigationVisible(false);
+    if (m_searchCountLabel != nullptr) {
+        m_searchCountLabel->clear();
+    }
+    if (m_searchLineEdit != nullptr && !m_searchLineEdit->text().isEmpty()) {
+        const QSignalBlocker blocker(m_searchLineEdit);
+        m_searchLineEdit->clear();
+    }
+    emit searchCleared();
+}
+
+void MainToolbar::setSearchMatchStatus(int currentIndex, int totalCount) {
+    if (m_searchCountLabel == nullptr) {
+        return;
+    }
+    const int safeTotal = totalCount > 0 ? totalCount : 0;
+    const int displayCurrent =
+        (safeTotal > 0 && currentIndex >= 0 && currentIndex < safeTotal) ? (currentIndex + 1) : 0;
+    m_searchCountLabel->setText(QStringLiteral("%1 / %2").arg(displayCurrent).arg(safeTotal));
+    const bool hasMatches = safeTotal > 0;
+    if (m_searchPrevButton != nullptr) {
+        m_searchPrevButton->setEnabled(hasMatches);
+    }
+    if (m_searchNextButton != nullptr) {
+        m_searchNextButton->setEnabled(hasMatches);
+    }
+}
+
+void MainToolbar::updateSearchScopeButtonVisuals() {
+    if (m_searchScopeButton == nullptr) {
+        return;
+    }
+    if (m_searchScope == SearchScope::AllNodes) {
+        m_searchScopeButton->setText(QStringLiteral("All"));
+        m_searchScopeButton->setToolTip(
+            QStringLiteral("Scope: All nodes (click to search current node)"));
+        m_searchScopeButton->setAccessibleName(QStringLiteral("Search scope: All nodes"));
+    } else {
+        m_searchScopeButton->setText(QStringLiteral("Node"));
+        m_searchScopeButton->setToolTip(
+            QStringLiteral("Scope: Current node (click to search all nodes)"));
+        m_searchScopeButton->setAccessibleName(QStringLiteral("Search scope: Current node"));
+    }
+}
+
+void MainToolbar::setSearchNavigationVisible(bool visible) {
+    if (m_searchPrevAction != nullptr) {
+        m_searchPrevAction->setVisible(visible);
+    }
+    if (m_searchNextAction != nullptr) {
+        m_searchNextAction->setVisible(visible);
+    }
+    if (m_searchCountAction != nullptr) {
+        m_searchCountAction->setVisible(visible);
+    }
 }
 
 } // namespace ste

@@ -312,3 +312,17 @@ add_test(NAME test_image_dialogs COMMAND test_image_dialogs)
 set_tests_properties(test_image_dialogs PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_search
+        test_search.cpp
+)
+
+target_link_libraries(test_search PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_search COMMAND test_search)
+set_tests_properties(test_search PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

@@ -1,7 +1,9 @@
 #include "app/SessionController.h"
 #include "models/NodeTreeModel.h"
 #include "persistence/DatabaseWorker.h"
+#include "ui/MainToolbar.h"
 #include "ui/MainWindow.h"
+#include "ui/NoteEditor.h"
 #include "ui/SidebarWidget.h"
 #include "ui/TrashDialog.h"
 
@@ -10,6 +12,7 @@
 #include <QModelIndex>
 #include <QObject>
 #include <QString>
+#include <QTreeView>
 
 #include <optional>
 #include <utility>
@@ -32,6 +35,10 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
         m_sessionController->clearSession();
     }
     clearCachedDocuments();
+    m_globalSearchHits.clear();
+    m_currentGlobalHitIndex = -1;
+    m_pendingSearchTargetNodeId.reset();
+    m_pendingSelectLastMatchOnLoad = false;
     if (hadWorker) {
         clearEditorContent();
     }
@@ -117,6 +124,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
                                           Qt::QueuedConnection));
     m_workerConnections.push_back(connect(worker, &DatabaseWorker::imageBlobLoaded, this,
                                           &MainWindow::handleImageBlobLoadedForAction,
+                                          Qt::QueuedConnection));
+    m_workerConnections.push_back(connect(worker, &DatabaseWorker::searchResultsReady, this,
+                                          &MainWindow::handleGlobalSearchResults,
                                           Qt::QueuedConnection));
 
     if (m_sessionController != nullptr) {
@@ -217,6 +227,264 @@ void MainWindow::handleWorkerOperationFailed(const QString& operation, const QSt
         m_trashDialog->setErrorMessage(QStringLiteral("%1: %2").arg(operation, error));
     }
     emit databaseErrorOccurred(operation, error);
+}
+
+void MainWindow::handleSearchQueryChanged(const QString& query, SearchScope scope) {
+    m_activeSearchQuery = query;
+    m_activeSearchScope = scope;
+    m_globalSearchHits.clear();
+    m_currentGlobalHitIndex = -1;
+    m_pendingSearchTargetNodeId.reset();
+    m_pendingSelectLastMatchOnLoad = false;
+
+    if (query.isEmpty()) {
+        if (m_noteEditor != nullptr) {
+            m_noteEditor->clearSearchHighlights();
+        }
+        return;
+    }
+
+    if (scope == SearchScope::CurrentNode) {
+        const int bodyMatches = (m_noteEditor != nullptr) ? m_noteEditor->setSearchQuery(query) : 0;
+        updateCurrentNodeSearchStatus(bodyMatches);
+        return;
+    }
+
+    if (!m_databaseWorker) {
+        if (m_noteEditor != nullptr) {
+            m_noteEditor->clearSearchHighlights();
+        }
+        if (m_mainToolbar != nullptr) {
+            m_mainToolbar->setSearchMatchStatus(-1, 0);
+        }
+        return;
+    }
+
+    DatabaseWorker* target = m_databaseWorker.data();
+    QMetaObject::invokeMethod(
+        target, [target, query]() { target->searchGlobal(query); }, Qt::QueuedConnection);
+}
+
+void MainWindow::handleSearchNextRequested() {
+    if (m_activeSearchQuery.isEmpty() || m_noteEditor == nullptr) {
+        return;
+    }
+
+    if (m_activeSearchScope == SearchScope::CurrentNode) {
+        if (m_noteEditor->searchMatchCount() > 0) {
+            m_noteEditor->nextSearchMatch();
+            updateCurrentNodeSearchStatus(m_noteEditor->searchMatchCount());
+        }
+        return;
+    }
+
+    if (m_globalSearchHits.empty()) {
+        return;
+    }
+
+    const int hitCount = static_cast<int>(m_globalSearchHits.size());
+    if (m_currentGlobalHitIndex < 0 || m_currentGlobalHitIndex >= hitCount) {
+        navigateToGlobalSearchHit(0, false);
+        return;
+    }
+
+    const NodeId currentHitNodeId =
+        m_globalSearchHits[static_cast<std::size_t>(m_currentGlobalHitIndex)].nodeId;
+    const bool onCurrentHitNode =
+        (m_sessionController != nullptr && m_sessionController->activeNodeId() == currentHitNodeId);
+    if (onCurrentHitNode && m_noteEditor->searchMatchCount() > 0 &&
+        m_noteEditor->currentSearchMatchIndex() + 1 < m_noteEditor->searchMatchCount()) {
+        m_noteEditor->nextSearchMatch();
+        return;
+    }
+
+    const int nextHitIndex = (m_currentGlobalHitIndex + 1) % hitCount;
+    if (nextHitIndex == m_currentGlobalHitIndex && m_noteEditor->searchMatchCount() > 0) {
+        m_noteEditor->nextSearchMatch();
+        return;
+    }
+    navigateToGlobalSearchHit(nextHitIndex, false);
+}
+
+void MainWindow::handleSearchPreviousRequested() {
+    if (m_activeSearchQuery.isEmpty() || m_noteEditor == nullptr) {
+        return;
+    }
+
+    if (m_activeSearchScope == SearchScope::CurrentNode) {
+        if (m_noteEditor->searchMatchCount() > 0) {
+            m_noteEditor->previousSearchMatch();
+            updateCurrentNodeSearchStatus(m_noteEditor->searchMatchCount());
+        }
+        return;
+    }
+
+    if (m_globalSearchHits.empty()) {
+        return;
+    }
+
+    const int hitCount = static_cast<int>(m_globalSearchHits.size());
+    if (m_currentGlobalHitIndex < 0 || m_currentGlobalHitIndex >= hitCount) {
+        navigateToGlobalSearchHit(hitCount - 1, true);
+        return;
+    }
+
+    const NodeId currentHitNodeId =
+        m_globalSearchHits[static_cast<std::size_t>(m_currentGlobalHitIndex)].nodeId;
+    const bool onCurrentHitNode =
+        (m_sessionController != nullptr && m_sessionController->activeNodeId() == currentHitNodeId);
+    if (onCurrentHitNode && m_noteEditor->searchMatchCount() > 0 &&
+        m_noteEditor->currentSearchMatchIndex() > 0) {
+        m_noteEditor->previousSearchMatch();
+        return;
+    }
+
+    const int prevHitIndex = (m_currentGlobalHitIndex - 1 + hitCount) % hitCount;
+    if (prevHitIndex == m_currentGlobalHitIndex && m_noteEditor->searchMatchCount() > 0) {
+        m_noteEditor->previousSearchMatch();
+        return;
+    }
+    navigateToGlobalSearchHit(prevHitIndex, true);
+}
+
+void MainWindow::handleSearchCleared() {
+    m_activeSearchQuery.clear();
+    m_globalSearchHits.clear();
+    m_currentGlobalHitIndex = -1;
+    m_pendingSearchTargetNodeId.reset();
+    m_pendingSelectLastMatchOnLoad = false;
+
+    if (m_noteEditor != nullptr) {
+        m_noteEditor->clearSearchHighlights();
+        m_noteEditor->setFocus();
+    }
+}
+
+void MainWindow::handleGlobalSearchResults(const std::vector<SearchHit>& hits) {
+    if (m_activeSearchQuery.isEmpty() || m_activeSearchScope != SearchScope::AllNodes) {
+        return;
+    }
+
+    m_globalSearchHits = hits;
+    if (m_globalSearchHits.empty()) {
+        m_currentGlobalHitIndex = -1;
+        m_pendingSearchTargetNodeId.reset();
+        m_pendingSelectLastMatchOnLoad = false;
+        if (m_noteEditor != nullptr) {
+            m_noteEditor->clearSearchHighlights();
+        }
+        if (m_mainToolbar != nullptr) {
+            m_mainToolbar->setSearchMatchStatus(-1, 0);
+        }
+        return;
+    }
+
+    int startIndex = 0;
+    if (m_sessionController != nullptr && m_sessionController->activeNodeId().has_value()) {
+        const NodeId activeId = *m_sessionController->activeNodeId();
+        for (std::size_t i = 0; i < m_globalSearchHits.size(); ++i) {
+            if (m_globalSearchHits[i].nodeId == activeId) {
+                startIndex = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+
+    navigateToGlobalSearchHit(startIndex, false);
+}
+
+void MainWindow::navigateToGlobalSearchHit(int hitIndex, bool selectLastMatch) {
+    if (hitIndex < 0 || static_cast<std::size_t>(hitIndex) >= m_globalSearchHits.size()) {
+        return;
+    }
+
+    m_currentGlobalHitIndex = hitIndex;
+    const NodeId targetId = m_globalSearchHits[static_cast<std::size_t>(hitIndex)].nodeId;
+    if (m_mainToolbar != nullptr) {
+        m_mainToolbar->setSearchMatchStatus(m_currentGlobalHitIndex,
+                                            static_cast<int>(m_globalSearchHits.size()));
+    }
+
+    if (m_sessionController != nullptr && m_sessionController->activeNodeId() == targetId) {
+        m_pendingSearchTargetNodeId.reset();
+        m_pendingSelectLastMatchOnLoad = false;
+        if (m_noteEditor != nullptr) {
+            const int matches = m_noteEditor->setSearchQuery(m_activeSearchQuery);
+            if (selectLastMatch && matches > 1) {
+                m_noteEditor->previousSearchMatch();
+            }
+        }
+        return;
+    }
+
+    m_pendingSearchTargetNodeId = targetId;
+    m_pendingSelectLastMatchOnLoad = selectLastMatch;
+
+    if (NodeTreeModel* model = nodeTreeModel(); model != nullptr) {
+        const QModelIndex idx = model->indexForNodeId(targetId);
+        if (idx.isValid()) {
+            if (QTreeView* treeView = sidebarTreeView(); treeView != nullptr) {
+                for (QModelIndex ancestor = idx.parent(); ancestor.isValid();
+                     ancestor = ancestor.parent()) {
+                    treeView->expand(ancestor);
+                }
+                treeView->setCurrentIndex(idx);
+                treeView->scrollTo(idx);
+            }
+        }
+    }
+
+    if (m_sessionController != nullptr && m_sessionController->activeNodeId() != targetId) {
+        m_sessionController->selectNode(targetId);
+    }
+}
+
+void MainWindow::applyActiveSearchToCurrentDocument(NodeId loadedNodeId) {
+    if (m_activeSearchQuery.isEmpty() || m_noteEditor == nullptr) {
+        return;
+    }
+
+    const int bodyMatches = m_noteEditor->setSearchQuery(m_activeSearchQuery);
+    if (m_activeSearchScope == SearchScope::CurrentNode) {
+        updateCurrentNodeSearchStatus(bodyMatches);
+        return;
+    }
+
+    if (m_pendingSearchTargetNodeId.has_value() && *m_pendingSearchTargetNodeId == loadedNodeId) {
+        if (m_pendingSelectLastMatchOnLoad && bodyMatches > 1) {
+            m_noteEditor->previousSearchMatch();
+        }
+        m_pendingSearchTargetNodeId.reset();
+        m_pendingSelectLastMatchOnLoad = false;
+    }
+}
+
+void MainWindow::updateCurrentNodeSearchStatus(int bodyMatchCount) {
+    if (m_mainToolbar == nullptr) {
+        return;
+    }
+
+    if (bodyMatchCount > 0 && m_noteEditor != nullptr) {
+        m_mainToolbar->setSearchMatchStatus(m_noteEditor->currentSearchMatchIndex(),
+                                            bodyMatchCount);
+        return;
+    }
+
+    bool titleMatches = false;
+    if (!m_activeSearchQuery.isEmpty() && m_sessionController != nullptr &&
+        m_sessionController->activeNodeId().has_value()) {
+        if (NodeTreeModel* model = nodeTreeModel(); model != nullptr) {
+            const QString title = model->titleForNodeId(*m_sessionController->activeNodeId());
+            titleMatches =
+                !title.isEmpty() && title.contains(m_activeSearchQuery, Qt::CaseInsensitive);
+        }
+    }
+
+    if (titleMatches) {
+        m_mainToolbar->setSearchMatchStatus(0, 1);
+    } else {
+        m_mainToolbar->setSearchMatchStatus(-1, 0);
+    }
 }
 
 } // namespace ste

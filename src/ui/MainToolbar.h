@@ -13,7 +13,9 @@ class QAction;
 class QComboBox;
 class QIcon;
 class QLabel;
+class QLineEdit;
 class QMenu;
+class QTimer;
 class QToolButton;
 class QWidget;
 
@@ -21,10 +23,17 @@ namespace ste {
 
 class SpecialCharPicker;
 
+enum class SearchScope {
+    CurrentNode,
+    AllNodes,
+};
+
 class MainToolbar : public QToolBar {
     Q_OBJECT
 
 public:
+    static constexpr int kSearchDebounceMs = 175;
+
     explicit MainToolbar(QWidget* parent = nullptr);
 
     // Navigation / global controls (FR-02, FR-05).
@@ -87,6 +96,20 @@ public:
     QToolButton* zoomResetButton() const noexcept { return m_zoomResetButton; }
     QToolButton* zoomInButton() const noexcept { return m_zoomInButton; }
 
+    // FR-20: Integrated toolbar search.
+    QLineEdit* searchLineEdit() const noexcept { return m_searchLineEdit; }
+    QToolButton* searchScopeButton() const noexcept { return m_searchScopeButton; }
+    QToolButton* searchPreviousButton() const noexcept { return m_searchPrevButton; }
+    QToolButton* searchNextButton() const noexcept { return m_searchNextButton; }
+    QLabel* searchMatchCountLabel() const noexcept { return m_searchCountLabel; }
+    bool isSearchNavigationVisible() const noexcept;
+    SearchScope searchScope() const noexcept { return m_searchScope; }
+    QString searchQuery() const;
+    void setSearchScope(SearchScope scope);
+    void focusSearchInput();
+    void clearSearch();
+    void setSearchMatchStatus(int currentIndex, int totalCount);
+
     // FR-07: Discreet save status indicator.
     QLabel* saveStatusLabel() const noexcept { return m_saveStatusLabel; }
 
@@ -138,6 +161,11 @@ signals:
     void zoomResetRequested();
     void zoomInRequested();
 
+    void searchQueryChanged(const QString& query, ste::SearchScope scope);
+    void searchNextRequested();
+    void searchPreviousRequested();
+    void searchCleared();
+
 private:
     static constexpr int kIconLogicalSize = 16;
     static constexpr int kCompactButtonSize = 24;
@@ -173,6 +201,9 @@ private:
     void buildListSection();
     void buildSpecialCharSection();
     void buildZoomSection();
+    void buildSearchSection();
+    void updateSearchScopeButtonVisuals();
+    void setSearchNavigationVisible(bool visible);
 
     QToolButton* m_hamburgerButton = nullptr;
     QMenu* m_hamburgerMenu = nullptr;
@@ -226,6 +257,17 @@ private:
     QToolButton* m_zoomOutButton = nullptr;
     QToolButton* m_zoomResetButton = nullptr;
     QToolButton* m_zoomInButton = nullptr;
+
+    QLineEdit* m_searchLineEdit = nullptr;
+    QToolButton* m_searchScopeButton = nullptr;
+    QToolButton* m_searchPrevButton = nullptr;
+    QToolButton* m_searchNextButton = nullptr;
+    QLabel* m_searchCountLabel = nullptr;
+    QAction* m_searchPrevAction = nullptr;
+    QAction* m_searchNextAction = nullptr;
+    QAction* m_searchCountAction = nullptr;
+    QTimer* m_searchDebounceTimer = nullptr;
+    SearchScope m_searchScope = SearchScope::CurrentNode;
 
     QLabel* m_saveStatusLabel = nullptr;
 };

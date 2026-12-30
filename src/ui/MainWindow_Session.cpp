@@ -183,6 +183,7 @@ void MainWindow::applyNoteContent(NodeId id, const NodeContent& content) {
     if (m_mainToolbar != nullptr) {
         m_mainToolbar->syncFormatState(m_noteEditor->currentFormatState());
     }
+    applyActiveSearchToCurrentDocument(id);
 }
 
 void MainWindow::clearEditorContent() {

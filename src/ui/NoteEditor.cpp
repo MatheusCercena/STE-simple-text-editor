@@ -41,6 +41,10 @@ namespace {
 
 constexpr int kMaxInlineImageWidthPx = 1280;
 constexpr int kClipboardImageCacheTtlMs = 3000;
+const QColor kSearchInactiveBg(0x5A, 0x45, 0x00);
+const QColor kSearchInactiveFg(Qt::white);
+const QColor kSearchActiveBg(0xD9, 0x77, 0x06);
+const QColor kSearchActiveFg(Qt::black);
 
 QImage loadLocalImageFile(const QString& filePath) {
     if (filePath.isEmpty()) {
@@ -173,6 +177,7 @@ void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
         m_noteDocument->clearImageCache();
     }
     clearImageSelection();
+    clearSearchHighlights();
     m_requestedImageIds.clear();
 
     m_noteDocument = target;
@@ -378,6 +383,103 @@ void NoteEditor::jumpToBlock(int blockNumber) {
         return;
     }
     QTextCursor cursor(block);
+    setTextCursor(cursor);
+    ensureCursorVisible();
+}
+
+int NoteEditor::setSearchQuery(const QString& query) {
+    m_searchQuery = query;
+    m_searchMatches.clear();
+    m_currentSearchMatchIndex = -1;
+
+    if (query.isEmpty() || document() == nullptr) {
+        setExtraSelections({});
+        return 0;
+    }
+
+    QTextCursor searchCursor(document());
+    searchCursor.movePosition(QTextCursor::Start);
+    while (!searchCursor.isNull()) {
+        searchCursor = document()->find(query, searchCursor);
+        if (searchCursor.isNull() || !searchCursor.hasSelection()) {
+            break;
+        }
+        m_searchMatches.emplace_back(searchCursor.selectionStart(),
+                                     searchCursor.selectionEnd() - searchCursor.selectionStart());
+    }
+
+    if (!m_searchMatches.empty()) {
+        m_currentSearchMatchIndex = 0;
+        applySearchExtraSelections();
+        scrollToCurrentSearchMatch();
+    } else {
+        setExtraSelections({});
+    }
+    return static_cast<int>(m_searchMatches.size());
+}
+
+bool NoteEditor::nextSearchMatch() {
+    if (m_searchMatches.empty()) {
+        return false;
+    }
+    m_currentSearchMatchIndex =
+        (m_currentSearchMatchIndex + 1) % static_cast<int>(m_searchMatches.size());
+    applySearchExtraSelections();
+    scrollToCurrentSearchMatch();
+    return true;
+}
+
+bool NoteEditor::previousSearchMatch() {
+    if (m_searchMatches.empty()) {
+        return false;
+    }
+    const int count = static_cast<int>(m_searchMatches.size());
+    m_currentSearchMatchIndex = (m_currentSearchMatchIndex - 1 + count) % count;
+    applySearchExtraSelections();
+    scrollToCurrentSearchMatch();
+    return true;
+}
+
+void NoteEditor::clearSearchHighlights() {
+    m_searchQuery.clear();
+    m_searchMatches.clear();
+    m_currentSearchMatchIndex = -1;
+    setExtraSelections({});
+}
+
+void NoteEditor::applySearchExtraSelections() {
+    if (document() == nullptr || m_searchMatches.empty()) {
+        setExtraSelections({});
+        return;
+    }
+
+    QList<QTextEdit::ExtraSelection> selections;
+    selections.reserve(static_cast<qsizetype>(m_searchMatches.size()));
+    for (std::size_t i = 0; i < m_searchMatches.size(); ++i) {
+        const auto [start, length] = m_searchMatches[i];
+        QTextEdit::ExtraSelection sel;
+        QTextCursor cursor(document());
+        cursor.setPosition(start);
+        cursor.setPosition(start + length, QTextCursor::KeepAnchor);
+        sel.cursor = cursor;
+
+        const bool isActive = (static_cast<int>(i) == m_currentSearchMatchIndex);
+        sel.format.setBackground(isActive ? kSearchActiveBg : kSearchInactiveBg);
+        sel.format.setForeground(isActive ? kSearchActiveFg : kSearchInactiveFg);
+        selections.append(sel);
+    }
+    setExtraSelections(selections);
+}
+
+void NoteEditor::scrollToCurrentSearchMatch() {
+    if (document() == nullptr || m_currentSearchMatchIndex < 0 ||
+        static_cast<std::size_t>(m_currentSearchMatchIndex) >= m_searchMatches.size()) {
+        return;
+    }
+    const auto [start, length] =
+        m_searchMatches[static_cast<std::size_t>(m_currentSearchMatchIndex)];
+    QTextCursor cursor(document());
+    cursor.setPosition(start);
     setTextCursor(cursor);
     ensureCursorVisible();
 }

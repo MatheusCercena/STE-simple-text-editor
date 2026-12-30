@@ -13,11 +13,13 @@
 #include <QEvent>
 #include <QEventLoop>
 #include <QIcon>
+#include <QKeySequence>
 #include <QPainter>
 #include <QPalette>
 #include <QPen>
 #include <QPixmap>
 #include <QResizeEvent>
+#include <QShortcut>
 #include <QShowEvent>
 #include <QSize>
 #include <QSplitter>
@@ -416,6 +418,33 @@ void MainWindow::wireToolbarToEditor() {
             &MainToolbar::setZoomPercent);
     connect(m_noteEditor, &NoteEditor::formatStateChanged, m_mainToolbar,
             &MainToolbar::syncFormatState);
+
+    // FR-20: Integrated toolbar search & shortcuts.
+    connect(m_mainToolbar, &MainToolbar::searchQueryChanged, this,
+            &MainWindow::handleSearchQueryChanged);
+    connect(m_mainToolbar, &MainToolbar::searchNextRequested, this,
+            &MainWindow::handleSearchNextRequested);
+    connect(m_mainToolbar, &MainToolbar::searchPreviousRequested, this,
+            &MainWindow::handleSearchPreviousRequested);
+    connect(m_mainToolbar, &MainToolbar::searchCleared, this, &MainWindow::handleSearchCleared);
+
+    m_findShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_F), this);
+    connect(m_findShortcut, &QShortcut::activated, this, [this]() {
+        if (!m_toolbarPinned) {
+            setToolbarPinned(true);
+        }
+        if (m_mainToolbar != nullptr) {
+            m_mainToolbar->focusSearchInput();
+        }
+    });
+
+    m_findNextShortcut = new QShortcut(QKeySequence(Qt::Key_F3), this);
+    connect(m_findNextShortcut, &QShortcut::activated, this,
+            &MainWindow::handleSearchNextRequested);
+
+    m_findPrevShortcut = new QShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F3), this);
+    connect(m_findPrevShortcut, &QShortcut::activated, this,
+            &MainWindow::handleSearchPreviousRequested);
 }
 
 } // namespace ste
