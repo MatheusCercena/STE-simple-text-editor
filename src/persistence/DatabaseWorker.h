@@ -29,6 +29,7 @@ public slots:
                       int trashRetentionDays);
     void closeDatabase(bool createBackup, int maxBackups, const QString& backupDir);
     void createBackup(const QString& backupDir, const QString& baseName, int maxBackups);
+    void exportDatabase(const QString& outputPath);
     void fetchNodeContent(NodeId id);
     void saveNodeContent(NodeId id, const QString& html, const QString& plainText,
                          const std::vector<ImageId>& imageIds);
@@ -56,6 +57,7 @@ signals:
     void treeNodesUpdated(std::vector<NodeMeta> activeNodes, std::optional<NodeId> focusNodeId);
     void trashNodesLoaded(std::vector<NodeMeta> trashNodes);
     void backupCompleted(bool ok, const QString& backupPath, const QString& error);
+    void databaseExported(bool ok, const QString& outputPath, const QString& error);
     void operationFailed(const QString& operation, const QString& error);
 
 private:

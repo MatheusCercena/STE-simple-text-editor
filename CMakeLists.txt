@@ -147,10 +147,14 @@ set(STE_MODEL_SOURCES
 )
 
 set(STE_SERVICE_SOURCES
+        src/services/DatabaseExporter.h
+        src/services/DatabaseExporter.cpp
         src/services/ImagePipeline.h
         src/services/ImagePipeline.cpp
         src/services/NoteCache.h
         src/services/NoteCache.cpp
+        src/services/PdfExporter.h
+        src/services/PdfExporter.cpp
         src/services/SpellChecker.h
         src/services/SpellChecker.cpp
 )

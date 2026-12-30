@@ -1,6 +1,7 @@
 #include "persistence/DatabaseWorker.h"
 
 #include "persistence/BackupService.h"
+#include "services/DatabaseExporter.h"
 #include "utils/SecureBuffer.h"
 
 #include <QDateTime>
@@ -208,6 +209,36 @@ void DatabaseWorker::createBackup(const QString& backupDir, const QString& baseN
     } catch (...) {
         emit backupCompleted(false, QString{},
                              QStringLiteral("Unknown error while creating backup."));
+    }
+}
+
+void DatabaseWorker::exportDatabase(const QString& outputPath) {
+    try {
+        if (!m_connection.isOpen() || m_dbPath.isEmpty()) {
+            emit databaseExported(false, QString{}, QStringLiteral("Database is not open."));
+            return;
+        }
+
+        const auto cpRes = m_connection.checkpointTruncate();
+        if (!cpRes.ok()) {
+            emit databaseExported(false, QString{},
+                                  QStringLiteral("WAL checkpoint failed before export: ") +
+                                      cpRes.error);
+            return;
+        }
+
+        const auto exportRes = DatabaseExporter::exportDatabase(m_dbPath, outputPath);
+        if (!exportRes.ok()) {
+            emit databaseExported(false, QString{}, exportRes.error);
+            return;
+        }
+
+        emit databaseExported(true, outputPath, QString{});
+    } catch (const std::exception& ex) {
+        emit databaseExported(false, QString{}, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit databaseExported(false, QString{},
+                              QStringLiteral("Unknown error while exporting database."));
     }
 }
 

@@ -52,6 +52,8 @@ public:
     using ColorPickerCallback =
         std::function<QColor(const QColor& initialColor, const QString& title)>;
     using MissingDictionaryCallback = std::function<void()>;
+    using SaveFileCallback = std::function<QString(
+        const QString& title, const QString& defaultFileName, const QString& filter)>;
 
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
@@ -74,6 +76,7 @@ public:
     void setConfirmationCallback(ConfirmationCallback callback);
     void setColorPickerCallback(ColorPickerCallback callback);
     void setMissingDictionaryCallback(MissingDictionaryCallback callback);
+    void setSaveFileCallback(SaveFileCallback callback);
     void setSpellMinimizeUnloadDelayMs(int ms);
     std::unique_ptr<QMenu> createSidebarContextMenu(const QModelIndex& index);
 
@@ -93,6 +96,8 @@ signals:
                            int targetRow);
     void moveToTrashRequested(ste::NodeId id);
     void deletePermanentlyRequested(ste::NodeId id);
+    void pdfExportCompleted(bool ok, const QString& outputPath, const QString& error);
+    void databaseExportCompleted(bool ok, const QString& outputPath, const QString& error);
     void databaseErrorOccurred(const QString& operation, const QString& error);
 
 protected:
@@ -119,6 +124,8 @@ private:
     void notifyMissingSpellDictionary();
     void wireToolbarToEditor();
     void wireSessionController();
+    void handleExportPdfRequested();
+    void handleExportDatabaseRequested();
     void applyNoteContent(NodeId id, const NodeContent& content);
     void clearEditorContent();
     void clearCachedDocuments();
@@ -179,6 +186,8 @@ private:
     int m_pendingTargetInNodeIndex = 0;
     ColorPickerCallback m_colorPickerCallback;
     MissingDictionaryCallback m_missingDictionaryCallback;
+    SaveFileCallback m_saveFileCallback;
+    QMetaObject::Connection m_exportResultConnection;
     int m_lastSidebarWidth = 260;
     bool m_toolbarPinned = true;
     bool m_sidebarVisible = true;

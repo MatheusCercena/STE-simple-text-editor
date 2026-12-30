@@ -354,3 +354,17 @@ add_test(NAME test_backup_service COMMAND test_backup_service)
 set_tests_properties(test_backup_service PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_exporters
+        test_exporters.cpp
+)
+
+target_link_libraries(test_exporters PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_exporters COMMAND test_exporters)
+set_tests_properties(test_exporters PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

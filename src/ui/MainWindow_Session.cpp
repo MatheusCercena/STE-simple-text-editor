@@ -2,6 +2,7 @@
 #include "models/NodeTreeModel.h"
 #include "persistence/DatabaseWorker.h"
 #include "services/ImagePipeline.h"
+#include "services/PdfExporter.h"
 #include "ui/ImageCropDialog.h"
 #include "ui/ImageZoomDialog.h"
 #include "ui/MainToolbar.h"
@@ -11,6 +12,7 @@
 #include "ui/SidebarWidget.h"
 
 #include <QByteArray>
+#include <QFileDialog>
 #include <QImage>
 #include <QItemSelectionModel>
 #include <QMetaObject>
@@ -45,6 +47,12 @@ void MainWindow::wireSessionController() {
 
     connect(m_sessionController, &SessionController::statusChanged, m_mainToolbar,
             &MainToolbar::setSaveStatus);
+    if (m_mainToolbar != nullptr) {
+        connect(m_mainToolbar, &MainToolbar::exportPdfRequested, this,
+                &MainWindow::handleExportPdfRequested);
+        connect(m_mainToolbar, &MainToolbar::exportDatabaseRequested, this,
+                &MainWindow::handleExportDatabaseRequested);
+    }
     connect(m_sessionController, &SessionController::noteContentReady, this,
             &MainWindow::applyNoteContent);
     connect(m_sessionController, &SessionController::noteLoadFailed, this,
@@ -346,6 +354,104 @@ void MainWindow::openImageCropDialog(int docPosition, const QImage& image) {
     if (!cropped.isNull()) {
         m_noteEditor->replaceInlineImage(docPosition, cropped);
     }
+}
+
+void MainWindow::setSaveFileCallback(SaveFileCallback callback) {
+    m_saveFileCallback = std::move(callback);
+}
+
+void MainWindow::handleExportPdfRequested() {
+    const bool hasActiveNode =
+        (m_sessionController != nullptr && m_sessionController->activeNodeId().has_value());
+    if (m_noteEditor == nullptr || m_noteEditor->document() == nullptr ||
+        (!hasActiveNode && m_noteEditor->document()->isEmpty())) {
+        const QString error = QStringLiteral("No active document to export.");
+        emit pdfExportCompleted(false, QString{}, error);
+        emit databaseErrorOccurred(QStringLiteral("exportPdf"), error);
+        return;
+    }
+
+    QString defaultFileName = QStringLiteral("note.pdf");
+    if (m_sidebarWidget != nullptr && m_sidebarWidget->treeView() != nullptr) {
+        const QModelIndex current = m_sidebarWidget->treeView()->currentIndex();
+        if (current.isValid()) {
+            QString title = current.data(Qt::DisplayRole).toString().trimmed();
+            title.replace(QLatin1Char('/'), QLatin1Char('_'));
+            title.replace(QLatin1Char('\\'), QLatin1Char('_'));
+            if (!title.isEmpty()) {
+                defaultFileName = title + QStringLiteral(".pdf");
+            }
+        }
+    }
+
+    const QString title = tr("Export Note to PDF");
+    const QString filter = tr("PDF Files (*.pdf)");
+    QString targetPath = m_saveFileCallback
+                             ? m_saveFileCallback(title, defaultFileName, filter)
+                             : QFileDialog::getSaveFileName(this, title, defaultFileName, filter);
+    if (targetPath.trimmed().isEmpty()) {
+        return;
+    }
+    if (!targetPath.endsWith(QLatin1StringView(".pdf"), Qt::CaseInsensitive)) {
+        targetPath += QStringLiteral(".pdf");
+    }
+
+    const Result<bool> result = PdfExporter::exportNodeToPdf(*m_noteEditor->document(), targetPath);
+    if (!result.ok()) {
+        emit pdfExportCompleted(false, QString{}, result.error);
+        emit databaseErrorOccurred(QStringLiteral("exportPdf"), result.error);
+        return;
+    }
+
+    emit pdfExportCompleted(true, targetPath, QString{});
+}
+
+void MainWindow::handleExportDatabaseRequested() {
+    if (!m_databaseWorker) {
+        const QString error = QStringLiteral("No database is currently open.");
+        emit databaseExportCompleted(false, QString{}, error);
+        emit databaseErrorOccurred(QStringLiteral("exportDatabase"), error);
+        return;
+    }
+
+    const QString title = tr("Export Database");
+    const QString defaultFileName = QStringLiteral("notes-export.db");
+    const QString filter = tr("SQLCipher Database (*.db)");
+    QString targetPath = m_saveFileCallback
+                             ? m_saveFileCallback(title, defaultFileName, filter)
+                             : QFileDialog::getSaveFileName(this, title, defaultFileName, filter);
+    if (targetPath.trimmed().isEmpty()) {
+        return;
+    }
+    if (!targetPath.endsWith(QLatin1StringView(".db"), Qt::CaseInsensitive)) {
+        targetPath += QStringLiteral(".db");
+    }
+
+    if (m_sessionController != nullptr) {
+        m_sessionController->flushNow();
+    }
+
+    if (m_exportResultConnection) {
+        disconnect(m_exportResultConnection);
+    }
+
+    DatabaseWorker* target = m_databaseWorker.data();
+    m_exportResultConnection = connect(
+        target, &DatabaseWorker::databaseExported, this,
+        [this](bool ok, const QString& exportedPath, const QString& error) {
+            if (m_exportResultConnection) {
+                disconnect(m_exportResultConnection);
+            }
+            emit databaseExportCompleted(ok, exportedPath, error);
+            if (!ok) {
+                emit databaseErrorOccurred(QStringLiteral("exportDatabase"), error);
+            }
+        },
+        Qt::AutoConnection);
+
+    QMetaObject::invokeMethod(
+        target, [target, targetPath]() { target->exportDatabase(targetPath); },
+        Qt::QueuedConnection);
 }
 
 } // namespace ste
