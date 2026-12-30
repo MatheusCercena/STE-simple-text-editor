@@ -3,7 +3,7 @@
 * **Date:** 2026-12-29
 * **Status:** READY
 * **Current milestone:** M3 — WebP Image Pipeline & Lazy Loading (`v0.3.0-alpha.1`)
-* **Last green commit:** `fd5d71c` (`feat(ui): implement viewport-based image lazy loading and QCache`)
+* **Last green commit:** `ec5216f` (`fix(ui): sync QTextDocument resource table with image QCache`)
 * **Last completed task:** `M3.3` — Viewport-based lazy loading (`QScrollBar::valueChanged`), exact-dimension placeholders in `loadResource()`, `QCache<ImageId, QImage>` (40 MB default), and async WebP fetch/decode wiring
 
 ## Build and Test Status
