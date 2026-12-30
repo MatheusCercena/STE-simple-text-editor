@@ -1,5 +1,6 @@
 #include "services/PdfExporter.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QByteArray>
 #include <QDir>
 #include <QFile>
@@ -13,6 +14,8 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextFragment>
+#include <QTextFrame>
+#include <QTextFrameFormat>
 #include <QTextImageFormat>
 #include <QUrl>
 
@@ -26,11 +29,12 @@ namespace ste {
 
 namespace {
 
-constexpr int kPdfResolutionDpi = 300;
-constexpr double kPdfMarginMm = 18.0;
+constexpr int kPdfResolutionDpi = 96;
+constexpr double kPdfMarginMm = 25.0; // 2.5 cm on each side
 constexpr double kMaxTextLuminanceOnWhite = 0.18;
 constexpr double kMinHighlightLuminanceOnWhite = 0.65;
-constexpr double kMaxInlineImageWidthPx = 640.0;
+// A4 width (210 mm) - 2 * 25 mm margins = 160 mm (~604 px at 96 DPI).
+constexpr double kMaxInlineImageWidthPx = 600.0;
 
 double linearizeChannel(double c) noexcept {
     if (c <= 0.03928) {
@@ -254,6 +258,20 @@ Result<bool> PdfExporter::exportNodeToPdf(const QTextDocument& sourceDoc,
         writer.setPageMargins(QMarginsF(kPdfMarginMm, kPdfMarginMm, kPdfMarginMm, kPdfMarginMm),
                               QPageLayout::Millimeter);
         writer.setResolution(kPdfResolutionDpi);
+
+        // Bind layout to the PDF writer and set an explicit pageSize + zero internal document/root
+        // frame margins so QTextDocument::print() does not add Qt's extra ~2 cm fallback margin
+        // on top of the QPdfWriter page margins.
+        printableDoc->documentLayout()->setPaintDevice(&writer);
+        printableDoc->setDocumentMargin(0.0);
+        if (QTextFrame* rootFrame = printableDoc->rootFrame(); rootFrame != nullptr) {
+            QTextFrameFormat rootFmt = rootFrame->frameFormat();
+            rootFmt.setMargin(0.0);
+            rootFrame->setFrameFormat(rootFmt);
+        }
+        const QSizeF printableSize =
+            QSizeF(writer.pageLayout().paintRectPixels(kPdfResolutionDpi).size());
+        printableDoc->setPageSize(printableSize);
 
         printableDoc->print(&writer);
     }
