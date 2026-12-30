@@ -49,7 +49,7 @@
 - [x] **M4.3:** Implement `BackupService` (Online Backup API, up to 2 rotated copies, `.tmp` + atomic `rename()`, FR-26/NFR-19).
 - [x] **M4.4:** Implement `PdfExporter` (white background / dark text conversion, FR-27) and `DatabaseExporter` (WAL checkpoint + export, FR-28).
 - [x] **M4.4b:** Wire real vault lifecycle in `main.cpp` and `MainWindow` (permanent `DatabaseWorker` outside `--demo`, `PasswordDialog`, `SingleInstanceLock`, and hamburger menu `New File`, `Open File`, `Save As` actions).
-- [ ] **M4.5:** Implement Settings dialog (strict <= 4 clicks limit, FR-03), Encrypt Vault with Password (for unencrypted saves) / Change Password, Lock Session, and spell-check language selector (switch between installed Hunspell dictionaries + short Arch Linux install guide).
+- [x] **M4.5:** Implement Settings dialog (strict <= 4 clicks limit, FR-03), Encrypt Vault with Password (for unencrypted saves) / Change Password, Lock Session, and spell-check language selector (switch between installed Hunspell dictionaries + short Arch Linux install guide).
 - [ ] **M4.6:** Milestone M4 review (file-size audit, ASan/UBSan verification, manual user validation and adjustments, and explicit user confirmation before tagging `v0.4.0-alpha.1`).
 
 ## M5 — Performance, Memory Optimization & QA Stress Testing (`v0.5.0-beta.1`)
