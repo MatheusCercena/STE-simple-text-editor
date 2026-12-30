@@ -15,8 +15,6 @@
 #include <QKeySequence>
 #include <QMenu>
 #include <QMimeData>
-#include <QMouseEvent>
-#include <QPaintEvent>
 #include <QPalette>
 #include <QPixmap>
 #include <QScopedValueRollback>
@@ -107,6 +105,7 @@ NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
     if (viewport() != nullptr) {
         viewport()->setPalette(darkPalette);
         viewport()->setAutoFillBackground(true);
+        viewport()->setMouseTracking(true);
     }
 
     setStyleSheet(QStringLiteral("QTextEdit#noteEditor {"
@@ -126,7 +125,12 @@ NoteEditor::NoteEditor(QWidget* parent) : QTextEdit(parent) {
                                    Qt::WidgetWithChildrenShortcut);
     connect(m_redoShortcut, &QShortcut::activated, this, &QTextEdit::redo);
 
-    connect(this, &QTextEdit::cursorPositionChanged, this, &NoteEditor::emitFormatStateChanged);
+    connect(this, &QTextEdit::cursorPositionChanged, this, [this]() {
+        if (!m_suppressClearSelectionOnCursorChange && !m_resizingImage) {
+            clearImageSelection();
+        }
+        emitFormatStateChanged();
+    });
     connect(this, &QTextEdit::selectionChanged, this, &NoteEditor::emitFormatStateChanged);
     connect(this, &QTextEdit::currentCharFormatChanged, this,
             [this](const QTextCharFormat&) { emitFormatStateChanged(); });
@@ -168,6 +172,7 @@ void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
     if (m_noteDocument != nullptr && m_noteDocument != target) {
         m_noteDocument->clearImageCache();
     }
+    clearImageSelection();
     m_requestedImageIds.clear();
 
     m_noteDocument = target;
@@ -181,8 +186,14 @@ void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
         }
     }
 
-    m_docContentsChangedConn = connect(m_noteDocument, &QTextDocument::contentsChanged, this,
-                                       &NoteEditor::activeDocumentContentsChanged);
+    m_docContentsChangedConn =
+        connect(m_noteDocument, &QTextDocument::contentsChanged, this, [this]() {
+            if (!m_resizingImage && m_selectedImagePosition >= 0 &&
+                !inlineImageAtPosition(m_selectedImagePosition).has_value()) {
+                clearImageSelection();
+            }
+            emit activeDocumentContentsChanged();
+        });
     if (QAbstractTextDocumentLayout* layout = m_noteDocument->documentLayout(); layout != nullptr) {
         m_docLayoutSizeChangedConn = connect(
             layout, &QAbstractTextDocumentLayout::documentSizeChanged, this,
@@ -217,6 +228,7 @@ std::unique_ptr<QMenu> NoteEditor::createEditorContextMenu(const QPoint& pos) {
     menu->addSeparator();
     QAction* insertImageAction = menu->addAction(QStringLiteral("Insert Image..."));
     connect(insertImageAction, &QAction::triggered, this, &NoteEditor::triggerInsertImageFromFile);
+    appendImageContextMenuActions(menu.get(), pos);
     return menu;
 }
 
@@ -455,22 +467,6 @@ void NoteEditor::insertFromMimeData(const QMimeData* source) {
     if (source->hasText()) {
         insertPlainText(source->text());
     }
-}
-
-void NoteEditor::mousePressEvent(QMouseEvent* event) {
-    QTextEdit::mousePressEvent(event);
-}
-
-void NoteEditor::mouseMoveEvent(QMouseEvent* event) {
-    QTextEdit::mouseMoveEvent(event);
-}
-
-void NoteEditor::mouseReleaseEvent(QMouseEvent* event) {
-    QTextEdit::mouseReleaseEvent(event);
-}
-
-void NoteEditor::paintEvent(QPaintEvent* event) {
-    QTextEdit::paintEvent(event);
 }
 
 void NoteEditor::contextMenuEvent(QContextMenuEvent* event) {

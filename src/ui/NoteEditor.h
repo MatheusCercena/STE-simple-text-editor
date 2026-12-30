@@ -7,12 +7,17 @@
 #include <QImage>
 #include <QMetaObject>
 #include <QPoint>
+#include <QPointF>
+#include <QRectF>
 #include <QSet>
+#include <QSize>
+#include <QSizeF>
 #include <QTextEdit>
 #include <Qt>
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 class QContextMenuEvent;
 class QMenu;
@@ -117,12 +122,20 @@ public:
     void markImageLoadFailed(ImageId id);
     QSet<ImageId> visibleImageIds() const;
 
+    // Inline image selection & interactive resizing (FR-22).
+    bool hasSelectedImage() const noexcept;
+    int selectedImagePosition() const noexcept;
+    QRectF selectedImageViewportRect() const;
+    void clearImageSelection();
+
 signals:
     void zoomPercentChanged(int percent);
     void formatStateChanged(const ste::EditorFormatState& state);
     void activeDocumentContentsChanged();
     void imageInsertRequested(int tempToken, const QImage& image);
     void imageLoadRequested(ste::ImageId id);
+    void imageEditRequested(int docPosition, ste::ImageId id);
+    void imageZoomRequested(int docPosition, ste::ImageId id);
 
 protected:
     bool canInsertFromMimeData(const QMimeData* source) const override;
@@ -130,17 +143,40 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
 
 private:
+    enum class ResizeHandle {
+        None,
+        TopLeft,
+        TopRight,
+        BottomLeft,
+        BottomRight,
+    };
+
+    struct InlineImageHit {
+        int docPosition = -1;
+        ImageId imageId = 0;
+        QRectF viewportRect;
+        QSizeF logicalSize;
+    };
+
     void applyScaledFont();
     void rescaleDocumentFontSizes(int fromZoomPercent, int toZoomPercent);
     void applyCharFormat(const QTextCharFormat& format);
     void emitFormatStateChanged();
     void triggerInsertImageFromFile();
     void clearClipboardImageCache();
+    std::optional<InlineImageHit> hitTestInlineImage(const QPointF& viewportPos) const;
+    std::optional<InlineImageHit> inlineImageAtPosition(int docPosition) const;
+    ResizeHandle hitTestResizeHandle(const QRectF& imageRect, const QPointF& viewportPos) const;
+    void updateResizeHoverCursor(const QPointF& viewportPos);
+    void updateResizePreview(const QPointF& viewportPos);
+    void commitImageResize();
+    void appendImageContextMenuActions(QMenu* menu, const QPoint& pos);
     static QImage normalizeInlineImage(const QImage& image);
     int logicalPointSizeForFormat(const QTextCharFormat& format) const;
     FontCategory fontCategoryForFormat(const QTextCharFormat& format) const;
@@ -162,6 +198,15 @@ private:
     QImage m_lastNormalizedImage;
     QTimer* m_clipboardCacheTimer = nullptr;
     QSet<ImageId> m_requestedImageIds;
+    int m_selectedImagePosition = -1;
+    ResizeHandle m_activeResizeHandle = ResizeHandle::None;
+    bool m_resizingImage = false;
+    bool m_suppressClearSelectionOnCursorChange = false;
+    bool m_hasResizeHoverCursor = false;
+    QRectF m_resizeOriginRect;
+    QSizeF m_resizeOriginSize;
+    QRectF m_resizePreviewRect;
+    QSize m_resizePreviewSize;
     std::function<bool()> m_richPasteConfirmCallback;
     std::function<QString()> m_imageFilePickerCallback;
 };
