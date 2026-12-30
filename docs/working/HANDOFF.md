@@ -3,7 +3,7 @@
 * **Date:** 2026-12-29
 * **Status:** READY
 * **Current milestone:** M3 — WebP Image Pipeline & Lazy Loading (`v0.3.0-alpha.1`)
-* **Last green commit:** `193b94e` (`fix(app): prevent multi-node pending image races and lazy-load stalls`)
+* **Last green commit:** `4b80b56` (`fix(ui): show add-node context menu on empty sidebar area`)
 * **Last completed task:** `M3.3` — Viewport-based lazy loading (`QScrollBar::valueChanged`), exact-dimension placeholders in `loadResource()`, `QCache<ImageId, QImage>` (40 MB default), and async WebP fetch/decode wiring
 
 ## Build and Test Status
