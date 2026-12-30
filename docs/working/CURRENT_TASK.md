@@ -3,54 +3,37 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M5.4b`
-- **Title:** Optimize editor and image hot paths (`NoteEditor::m_lastNormalizedImage`, `ImagePipeline::needsWhiteBackground`, and `NoteDocument` load/zoom/cache paths) and finalize `Baseline vs. Post-M5.4` in `PERF_BASELINE.md`
+- **ID:** `M5.5`
+- **Title:** Milestone M5 review gate (`v0.5.0-beta.1`) — file-size audit, full `debug` / `debug-asan` / `release` verification, manual KDE Plasma validation gate, and M5 doc archival
+- **Milestone review:** `v0.5.0-beta.1`
 
 ## Allowed Reading (Strict)
-- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/ui/NoteEditor.h`, `src/ui/NoteEditor.cpp`, `src/ui/NoteEditor_Images.cpp`, `src/ui/NoteEditor_Zoom.cpp`, `src/ui/NoteEditor_Internal.h`, `src/services/ImagePipeline.h`, `src/services/ImagePipeline.cpp`, `src/ui/NoteDocument.h`, `src/ui/NoteDocument.cpp`, `docs/working/PERF_BASELINE.md`
-- **Header only (API contract — do NOT read `.cpp`):** `src/utils/Types.h`, `src/utils/MemoryTuning.h`, `src/services/NoteCache.h`
-- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/working/M5_PERF_PLAYBOOK.md` (`Global Invariants` and `## M5.4`), `docs/living/SPEC.md` (`NFR-12`, `NFR-14`, `NFR-22`), `tests/test_image_pipeline.cpp`, `tests/test_image_insertion.cpp`, `tests/test_image_lazy_loading.cpp`, `tests/test_note_editor.cpp`
+- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `docs/working/ROADMAP.md`, `CMakePresets.json`
+- **Header only (API contract — do NOT read `.cpp`):** None
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/working/M5_PERF_PLAYBOOK.md` (`Global Invariants` and `## M5.5`), `docs/working/PERF_BASELINE.md` (`## 8.`), `docs/living/SPEC.md` (`NFR-01`, `NFR-12`, `NFR-17`, `NFR-22`)
 
 ## Scope and Deliverables
-1. **Eliminate `NoteEditor::m_lastNormalizedImage` transient `~8.3 MB` retention (`src/ui/NoteEditor*`):**
-   - Review `m_lastNormalizedImage` and its lifecycle across image paste/insertion/normalization.
-   - Bound its memory footprint or release it promptly after submission/downscaling (preserving clipboard paste/dedup behavior and all existing tests) so large `1920x1080` bitmaps do not stay resident unnecessarily.
-   - Add or extend unit test assertions (`tests/test_image_insertion.cpp` or `tests/test_note_editor.cpp`) verifying `m_lastNormalizedImage` does not retain full-resolution bitmaps after insertion settles.
-2. **Optimize `ImagePipeline::needsWhiteBackground` & image copy paths (`src/services/ImagePipeline.cpp`):**
-   - Replace per-pixel `QImage::pixelColor()` calls in `needsWhiteBackground()` with a direct scanline (`constScanLine` / `QRgb`) pass over the already-normalized RGBA/ARGB32 buffer, avoiding unnecessary format conversions or deep copies while preserving identical luminance/alpha thresholding semantics.
-   - Verify no regression in `tests/test_image_pipeline.cpp` (add edge-case coverage if needed) and measure encode latency before/after on `bench_performance`.
-3. **Audit & optimize `NoteDocument` placeholder cache, allocator hygiene, load/zoom layout passes, and `QCache` costing (`src/ui/NoteDocument.{h,cpp}`, `src/ui/NoteEditor*.cpp`):**
-   - Optimize `NoteDocument::m_placeholderCache` (full-res ~3.6 MB placeholders discovered in `M5.2`) to drastically reduce RAM usage while preserving exact layout dimensions without scrollbar jumps (`NFR-12`).
-   - Remove `#include <malloc.h>` from `src/ui/NoteDocument.cpp` (line 24) and migrate or remove the direct `malloc_trim(0)` calls (lines 133 and 180) to `ste::trimProcessHeap()` (or remove them if they are non-quiescent / provide no measurable gain), ensuring zero direct `malloc_trim`/`mallopt` calls anywhere outside `src/utils/MemoryTuning.cpp`.
-   - Verify `QCache<ImageId, QImage>` cost accurately accounts for `image.sizeInBytes()` (`NFR-12`) and evicts/clears deterministically on node switch.
-   - Inspect `NoteEditor::loadLogicalHtml()` -> `NoteDocument::setAppliedZoomPercent()` / `applyDefaultLineSpacingToRange()` (flagged at `3.08%` Main Thread inclusive CPU in `M5.3` `perf`) and eliminate any redundant document layout pass or full-document re-application when zoom/spacing is already unchanged or can be batched cleanly.
-   - Keep only changes backed by measured improvement or clear simplicity/correctness win (per `M5_PERF_PLAYBOOK.md` closed-loop workflow).
-4. **Full before/after verification & `PERF_BASELINE.md` finalization:**
-   - Re-run `./scripts/profile_memory.sh test_qa_soak` (`debug-asan` 0 errors/leaks + `profile` `heaptrack`) and `./scripts/profile_perf.sh --skip-strace` (`profile` microbenchmarks + `test_qa_soak` + `perf` hotspot check).
-   - Append a `Baseline vs. Post-M5.4` summary table in `docs/working/PERF_BASELINE.md` covering memory (`Private_Dirty`, `VmRSS`, `VmHWM`, `heaptrack` peak, SQLite pager OS return), CPU hotspots (`perf`), and microbenchmark latencies.
+1. **File-size & modularity audit (`wc -l src/*/*.h src/*/*.cpp tests/*.cpp | sort -nr | head -n 15`):**
+   - Audit production files against `docs/living/CONVENTIONS.md` §2.1 (~200–450 target range; refactor when >450–500 lines with mixed responsibilities and upcoming edits).
+   - Schedule any required `refactor` subtask into `ROADMAP.md` ahead of `M6.1` (note: `MainWindow_Session.cpp`, `MainToolbar.cpp`, `NoteEditor_Images.cpp`, `NoteEditor.cpp`, `DatabaseWorker.cpp`, `MainWindow.cpp` will be touched or near `M6.1` wiring).
+2. **Full verification matrix (`debug`, `debug-asan`, and `release` presets):**
+   - Configure, build, and run the full sequential test suite (`ctest --output-on-failure`) across `debug`, `debug-asan` (0 ASan/UBSan/LSan errors/leaks), and `release` (0 errors, 0 warnings in project code).
+   - Verify `clang-format` cleanliness and zero direct `malloc_trim`/`mallopt`/`<malloc.h>` outside `src/utils/MemoryTuning.cpp`.
+3. **Manual graphical validation & explicit tagging gate (no automatic `git tag`):**
+   - Unless the user has already explicitly confirmed in this turn that `v0.5.0-beta.1` may be created, **do NOT run `git tag`** — set `Status: BLOCKED` in `HANDOFF.md` with clear manual KDE Plasma / Wayland validation instructions on the `release` binary (idle/minimized `Private_Dirty` & `VmRSS`, clipboard image paste, spell-check toggle + context menu, `intel_gpu_top` / `drm-` fd check, zero UI animations) and ask the user to confirm creating `v0.5.0-beta.1`.
+4. **Post-confirmation archival & tagging (only after explicit user confirmation):**
+   - Move `docs/working/M5_PERF_PLAYBOOK.md` and `docs/working/PERF_BASELINE.md` into `docs/working/archive/`.
+   - Create annotated tag `git tag -a v0.5.0-beta.1 -m "Milestone M5: Performance, Memory Optimization & QA Stress Testing"`, check off `M5.5` in `ROADMAP.md`, and advance `CURRENT_TASK.md` / `HANDOFF.md` to `M6`.
 
 ## Files Allowed to Create/Edit
-- `src/ui/NoteEditor.h`
-- `src/ui/NoteEditor.cpp`
-- `src/ui/NoteEditor_Images.cpp`
-- `src/ui/NoteEditor_Zoom.cpp`
-- `src/ui/NoteEditor_Internal.h`
-- `src/services/ImagePipeline.h`
-- `src/services/ImagePipeline.cpp`
-- `src/ui/NoteDocument.h`
-- `src/ui/NoteDocument.cpp`
-- `tests/test_image_pipeline.cpp`
-- `tests/test_image_insertion.cpp`
-- `tests/test_image_lazy_loading.cpp`
-- `tests/test_note_editor.cpp`
-- `docs/working/PERF_BASELINE.md`
+- `docs/working/ROADMAP.md`
+- `docs/working/CURRENT_TASK.md`
+- `docs/working/HANDOFF.md`
+- `docs/working/archive/M5_PERF_PLAYBOOK.md` *(move from `docs/working/` only upon confirmed sign-off)*
+- `docs/working/archive/PERF_BASELINE.md` *(move from `docs/working/` only upon confirmed sign-off)*
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `NoteEditor::m_lastNormalizedImage` no longer retains unbounded full-resolution bitmaps after image insertion; unit tests verify the lifecycle.
-- [ ] `ImagePipeline::needsWhiteBackground()` uses a direct scanline pass with identical behavioral output and all `test_image_pipeline` cases passing.
-- [ ] `NoteDocument::m_placeholderCache` no longer retains full-res ~3.6 MB placeholders while preserving exact layout dimensions without scroll jumps (`NFR-12`).
-- [ ] `src/ui/NoteDocument.cpp` has zero `#include <malloc.h>` or direct `malloc_trim(0)` calls (zero `malloc_trim`/`mallopt` outside `src/utils/MemoryTuning.cpp`).
-- [ ] `NoteDocument` `QCache` byte costing (`sizeInBytes()`) and note-load/zoom layout paths are verified/optimized without visual or functional regressions.
-- [ ] `./scripts/profile_memory.sh test_qa_soak` passes all 4 phases (`debug-asan` 0 errors/0 LSan leaks + `profile` `heaptrack`).
-- [ ] `docs/working/PERF_BASELINE.md` contains the finalized `Baseline vs. Post-M5.4` comparison table from the `profile` preset.
-- [ ] Build has 0 errors and 0 warnings; all tests pass (`ctest --preset debug --output-on-failure`).
+- [ ] File-size audit completed and any needed pre-`M6` refactor decision recorded in `ROADMAP.md` / `HANDOFF.md`.
+- [ ] `debug`, `debug-asan`, and `release` presets all configure, build with 0 errors and 0 warnings in project code, and pass 100% of sequential `ctest` tests (0 ASan/UBSan/LSan errors or leaks).
+- [ ] `v0.5.0-beta.1` is tagged ONLY after explicit user confirmation following manual KDE Plasma / Wayland validation.
+- [ ] Upon confirmation, `M5_PERF_PLAYBOOK.md` and `PERF_BASELINE.md` are archived into `docs/working/archive/` and working docs advance cleanly to `M6`.
