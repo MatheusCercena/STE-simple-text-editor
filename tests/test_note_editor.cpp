@@ -9,12 +9,14 @@
 #include <QImage>
 #include <QMimeData>
 #include <QPalette>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextBlockFormat>
 #include <QTextCursor>
 #include <QUrl>
+#include <QWheelEvent>
 #include <QtTest>
 
 #include <vector>
@@ -73,6 +75,7 @@ private slots:
     void noteDocumentEvictsDecodedImagesByByteLimit();
     void noteDocumentEnforces125PercentLineSpacing();
     void noteEditorDefaultsAndZoomClampingWithTenPercentSteps();
+    void noteEditorCtrlWheelZoomAndEnterExtendsDocument();
     void noteEditorJumpToBlockAndSafePlainTextPaste();
     void undoRedoIsScopedToActiveDocumentAndExcludesSidebarTree();
 };
@@ -281,6 +284,69 @@ void TestNoteEditor::noteEditorDefaultsAndZoomClampingWithTenPercentSteps() {
     QCOMPARE(editor.font().families(),
              (QStringList{QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono"),
                           QStringLiteral("monospace")}));
+}
+
+void TestNoteEditor::noteEditorCtrlWheelZoomAndEnterExtendsDocument() {
+    TestableNoteEditor editor;
+    editor.resize(480, 180);
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+
+    auto sendWheel = [&editor](int angleDeltaY, Qt::KeyboardModifiers mods) {
+        const QPointF localPos(100.0, 80.0);
+        const QPointF globalPos = editor.viewport()->mapToGlobal(localPos);
+        QWheelEvent ev(localPos, globalPos, QPoint(0, 0), QPoint(0, angleDeltaY), Qt::NoButton,
+                       mods, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(editor.viewport(), &ev);
+        QApplication::processEvents();
+    };
+
+    // Wheel without Ctrl does not change zoom.
+    sendWheel(120, Qt::NoModifier);
+    QCOMPARE(editor.zoomPercent(), 100);
+
+    // Ctrl+Wheel zooms in 5% market-standard steps per 120-unit notch.
+    sendWheel(120, Qt::ControlModifier);
+    QCOMPARE(editor.zoomPercent(), 105);
+
+    // Sub-notch deltas accumulate cleanly (60 + 60 = 120 -> +5%).
+    sendWheel(60, Qt::ControlModifier);
+    QCOMPARE(editor.zoomPercent(), 105);
+    sendWheel(60, Qt::ControlModifier);
+    QCOMPARE(editor.zoomPercent(), 110);
+
+    // Ctrl+Wheel down zooms out 5%.
+    sendWheel(-120, Qt::ControlModifier);
+    QCOMPARE(editor.zoomPercent(), 105);
+
+    // Reset zoom and fill beyond viewport height, then press Enter at the very end.
+    editor.resetZoom();
+    QStringList lines;
+    for (int i = 0; i < 20; ++i) {
+        lines.append(QStringLiteral("Line %1").arg(i));
+    }
+    editor.setPlainText(lines.join(QLatin1Char('\n')));
+    editor.moveCursor(QTextCursor::End);
+    editor.ensureCursorVisible();
+    QApplication::processEvents();
+
+    const int blocksBefore = editor.document()->blockCount();
+    const qreal docHeightBefore = editor.document()->size().height();
+    const int scrollMaxBefore = editor.verticalScrollBar()->maximum();
+
+    QTest::keyClick(&editor, Qt::Key_Return);
+    QApplication::processEvents();
+
+    QCOMPARE(editor.document()->blockCount(), blocksBefore + 1);
+    QVERIFY2(editor.document()->size().height() > docHeightBefore,
+             qPrintable(QStringLiteral("docHeight before=%1 after=%2")
+                            .arg(docHeightBefore)
+                            .arg(editor.document()->size().height())));
+    QVERIFY2(editor.verticalScrollBar()->maximum() > scrollMaxBefore,
+             qPrintable(QStringLiteral("scrollMax before=%1 after=%2")
+                            .arg(scrollMaxBefore)
+                            .arg(editor.verticalScrollBar()->maximum())));
+    QVERIFY(editor.cursorRect().bottom() <= editor.viewport()->height() + 4);
 }
 
 void TestNoteEditor::noteEditorJumpToBlockAndSafePlainTextPaste() {

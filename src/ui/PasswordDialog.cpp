@@ -51,8 +51,8 @@ void PasswordDialog::setupUi() {
     setMinimumWidth(360);
 
     auto* mainLayout = new QVBoxLayout(this);
-    mainLayout->setContentsMargins(16, 16, 16, 16);
-    mainLayout->setSpacing(12);
+    mainLayout->setContentsMargins(20, 20, 20, 20);
+    mainLayout->setSpacing(14);
 
     auto* promptLabel = new QLabel(
         m_mode == Mode::Create
@@ -63,13 +63,15 @@ void PasswordDialog::setupUi() {
     mainLayout->addWidget(promptLabel);
 
     auto* formLayout = new QFormLayout();
-    formLayout->setSpacing(8);
+    formLayout->setHorizontalSpacing(12);
+    formLayout->setVerticalSpacing(14);
+    formLayout->setContentsMargins(0, 4, 0, 8);
 
     m_passwordEdit = new QLineEdit(this);
     m_passwordEdit->setObjectName(QStringLiteral("passwordEdit"));
     m_passwordEdit->setEchoMode(QLineEdit::Password);
     m_passwordEdit->setPlaceholderText(QStringLiteral("Password"));
-    m_passwordEdit->setMinimumHeight(36);
+    m_passwordEdit->setMinimumHeight(38);
     formLayout->addRow(QStringLiteral("Password:"), m_passwordEdit);
 
     if (m_mode == Mode::Create) {
@@ -77,7 +79,7 @@ void PasswordDialog::setupUi() {
         m_confirmEdit->setObjectName(QStringLiteral("confirmEdit"));
         m_confirmEdit->setEchoMode(QLineEdit::Password);
         m_confirmEdit->setPlaceholderText(QStringLiteral("Confirm password"));
-        m_confirmEdit->setMinimumHeight(36);
+        m_confirmEdit->setMinimumHeight(38);
         formLayout->addRow(QStringLiteral("Confirm:"), m_confirmEdit);
     }
 
@@ -110,7 +112,7 @@ void PasswordDialog::applyDarkStyle() {
         "QLabel { color: #E0E0E0; }"
         "QLabel#errorLabel { color: #FF5555; }"
         "QLineEdit { background-color: #121212; color: #FFFFFF; border: 1px solid #333333; "
-        "padding: 6px 8px; min-height: 22px; border-radius: 3px; }"
+        "padding: 4px 10px; border-radius: 3px; }"
         "QLineEdit:focus { border: 1px solid #666666; }"
         "QPushButton { background-color: #1A1A1A; color: #FFFFFF; border: 1px solid #333333; "
         "padding: 6px 14px; border-radius: 3px; }"

@@ -10,6 +10,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextFragment>
+#include <QWheelEvent>
 #include <QtGlobal>
 
 #include <algorithm>
@@ -116,6 +117,35 @@ void NoteEditor::zoomOutStep() {
 
 void NoteEditor::resetZoom() {
     setZoomPercent(kDefaultZoomPercent);
+}
+
+void NoteEditor::wheelEvent(QWheelEvent* event) {
+    if (event != nullptr && event->modifiers().testFlag(Qt::ControlModifier)) {
+        // Market-standard smooth scroll-wheel zoom (5% per standard 120-unit notch, vs 10%
+        // buttons).
+        constexpr int kWheelStepAngleUnits = 120;
+        constexpr int kWheelZoomStepPercent = 5;
+
+        int delta = event->angleDelta().y();
+        if (delta == 0) {
+            delta = event->pixelDelta().y() * 2;
+        }
+        if (delta != 0) {
+            if ((delta > 0 && m_wheelZoomDelta < 0) || (delta < 0 && m_wheelZoomDelta > 0)) {
+                m_wheelZoomDelta = 0;
+            }
+            m_wheelZoomDelta += delta;
+            const int steps = m_wheelZoomDelta / kWheelStepAngleUnits;
+            if (steps != 0) {
+                m_wheelZoomDelta -= steps * kWheelStepAngleUnits;
+                setZoomPercent(m_zoomPercent + (steps * kWheelZoomStepPercent));
+            }
+        }
+        event->accept();
+        return;
+    }
+
+    QTextEdit::wheelEvent(event);
 }
 
 void NoteEditor::applyScaledFont() {

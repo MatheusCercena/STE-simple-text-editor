@@ -6,6 +6,7 @@
 #include "ui/SidebarWidget.h"
 
 #include <QColor>
+#include <QLabel>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QPalette>
@@ -216,6 +217,11 @@ void TestHeadingIndex::sidebarIndentationThemeAndActivation() {
     QCOMPARE(list->item(0)->text(), QStringLiteral("Top Heading"));
     QCOMPARE(list->item(1)->text(), QStringLiteral("Sub Heading"));
     QCOMPARE(list->item(2)->text(), QStringLiteral("Deep Heading"));
+
+    auto* headerLabel =
+        sidebar.headingIndexContainer()->findChild<QLabel*>(QStringLiteral("headingIndexHeader"));
+    QVERIFY(headerLabel != nullptr);
+    QCOMPARE(headerLabel->text(), QStringLiteral("Node Headings"));
 
     // Exercise custom delegate paint path offscreen.
     QPixmap snapshot(list->size());

@@ -30,6 +30,7 @@ class QResizeEvent;
 class QShortcut;
 class QTextCharFormat;
 class QTimer;
+class QWheelEvent;
 
 namespace ste {
 
@@ -165,6 +166,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
 
 private:
@@ -215,6 +217,7 @@ private:
     FontCategory m_defaultFontCategory = FontCategory::SansSerif;
     qreal m_baseFontPointSize = static_cast<qreal>(kDefaultFontPointSize);
     int m_zoomPercent = kDefaultZoomPercent;
+    int m_wheelZoomDelta = 0;
     bool m_internalFormatUpdate = false;
     bool m_updatingVisibleImages = false;
     bool m_promptForRichPasteEnabled = false;

@@ -62,6 +62,13 @@ void TestPasswordDialog::createModeMasksInputsAndValidatesBoundsAndMatch() {
     QVERIFY(passwordEdit->minimumHeight() >= 34);
     QVERIFY(confirmEdit->minimumHeight() >= 34);
 
+    // Ensure vertical separation between Password and Confirm inputs so borders never touch.
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QApplication::processEvents();
+    const int gap = confirmEdit->geometry().top() - passwordEdit->geometry().bottom();
+    QVERIFY2(gap >= 10, qPrintable(QStringLiteral("Expected >= 10px gap, got %1").arg(gap)));
+
     // Too short (< 4 characters).
     passwordEdit->setText(QStringLiteral("abc"));
     confirmEdit->setText(QStringLiteral("abc"));

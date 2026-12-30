@@ -570,7 +570,7 @@ void MainWindow::runNewVaultWizard(bool isInitialSetup) {
     }
 
     const QString encTitle =
-        isInitialSetup ? tr("Welcome — Notebook Security") : tr("Create New Notebook");
+        isInitialSetup ? tr("Welcome to Simple Text Editor") : tr("Create New Notebook");
     const QString encMessage =
         tr("Would you like to encrypt your notebook database with a password "
            "(minimum 4 characters), or keep it without a password?\n\n"

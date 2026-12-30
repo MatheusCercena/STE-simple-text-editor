@@ -18,6 +18,7 @@
 #include <QMetaObject>
 #include <QPainter>
 #include <QPalette>
+#include <QPen>
 #include <QPoint>
 #include <QShortcut>
 #include <QSignalBlocker>
@@ -42,6 +43,80 @@ constexpr int kHeadingBaseIndentPx = 8;
 constexpr int kHeadingLevelIndentStepPx = 14;
 constexpr int kHeadingRightPaddingPx = 8;
 constexpr int kHeadingRowVerticalPaddingPx = 6;
+
+// Custom QTreeView that paints crisp white branch guide lines and expand/collapse chevrons
+// directly over the pure-black background, independent of desktop icon themes or QSS overrides.
+class SidebarTreeView final : public QTreeView {
+public:
+    using QTreeView::QTreeView;
+
+protected:
+    void drawBranches(QPainter* painter, const QRect& rect,
+                      const QModelIndex& index) const override {
+        if (painter == nullptr || !rect.isValid()) {
+            return;
+        }
+
+        const int indent = indentation();
+        const int midY = rect.center().y();
+        const int rightCenterX = rect.right() - (indent / 2);
+
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, false);
+
+        // White guide lines for nested items and sibling continuation.
+        QPen guidePen(QColor(255, 255, 255, 160));
+        guidePen.setWidth(1);
+        painter->setPen(guidePen);
+
+        const QModelIndex parentIdx = index.parent();
+        const bool isLastChild = (parentIdx.isValid() && model() != nullptr &&
+                                  index.row() == model()->rowCount(parentIdx) - 1);
+
+        if (parentIdx.isValid()) {
+            // Vertical stem for this branch slot (full height if more siblings follow).
+            painter->drawLine(rightCenterX, rect.top(), rightCenterX,
+                              isLastChild ? midY : rect.bottom());
+            // Horizontal tick connecting the vertical stem to this item.
+            painter->drawLine(rightCenterX, midY, rect.right() - 2, midY);
+        }
+
+        // Draw vertical continuation lines for ancestor levels that still have later siblings.
+        QModelIndex ancestor = parentIdx;
+        int levelRightX = rightCenterX - indent;
+        while (ancestor.isValid() && levelRightX >= rect.left()) {
+            const QModelIndex grandParent = ancestor.parent();
+            if (grandParent.isValid() && model() != nullptr &&
+                ancestor.row() < model()->rowCount(grandParent) - 1) {
+                painter->drawLine(levelRightX, rect.top(), levelRightX, rect.bottom());
+            }
+            ancestor = grandParent;
+            levelRightX -= indent;
+        }
+
+        // White chevron indicator when the node has children.
+        if (model() != nullptr && model()->hasChildren(index)) {
+            painter->setRenderHint(QPainter::Antialiasing, true);
+            QPen chevronPen(QColor(Qt::white));
+            chevronPen.setWidthF(1.6);
+            chevronPen.setCapStyle(Qt::RoundCap);
+            chevronPen.setJoinStyle(Qt::RoundJoin);
+            painter->setPen(chevronPen);
+
+            const qreal cx = static_cast<qreal>(rightCenterX);
+            const qreal cy = static_cast<qreal>(midY);
+            if (isExpanded(index)) {
+                painter->drawLine(QPointF(cx - 3.5, cy - 1.5), QPointF(cx, cy + 2.5));
+                painter->drawLine(QPointF(cx, cy + 2.5), QPointF(cx + 3.5, cy - 1.5));
+            } else {
+                painter->drawLine(QPointF(cx - 1.5, cy - 3.5), QPointF(cx + 2.5, cy));
+                painter->drawLine(QPointF(cx + 2.5, cy), QPointF(cx - 1.5, cy + 3.5));
+            }
+        }
+
+        painter->restore();
+    }
+};
 
 class HeadingItemDelegate final : public QStyledItemDelegate {
 public:
@@ -114,7 +189,7 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) 
 
     m_nodeTreeModel = new NodeTreeModel(this);
 
-    m_treeView = new QTreeView(this);
+    m_treeView = new SidebarTreeView(this);
     m_treeView->setObjectName(QStringLiteral("sidebarTreeView"));
     m_treeView->setModel(m_nodeTreeModel);
     m_treeView->setHeaderHidden(true);
@@ -147,7 +222,7 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) 
     headingLayout->setContentsMargins(0, 0, 0, 0);
     headingLayout->setSpacing(0);
 
-    m_headingHeaderLabel = new QLabel(QStringLiteral("Headings"), m_headingIndexContainer);
+    m_headingHeaderLabel = new QLabel(QStringLiteral("Node Headings"), m_headingIndexContainer);
     m_headingHeaderLabel->setObjectName(QStringLiteral("headingIndexHeader"));
     m_headingHeaderLabel->setPalette(darkPalette);
     headingLayout->addWidget(m_headingHeaderLabel);
