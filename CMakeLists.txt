@@ -156,6 +156,8 @@ set(STE_SERVICE_SOURCES
 )
 
 set(STE_PERSISTENCE_SOURCES
+        src/persistence/BackupService.h
+        src/persistence/BackupService.cpp
         src/persistence/SqliteConnection.h
         src/persistence/SqliteConnection.cpp
         src/persistence/DatabaseRepository.h

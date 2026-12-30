@@ -1,8 +1,10 @@
 #include "persistence/DatabaseWorker.h"
 
+#include "persistence/BackupService.h"
 #include "utils/SecureBuffer.h"
 
 #include <QDateTime>
+#include <QFileInfo>
 #include <QMetaType>
 
 #include <exception>
@@ -65,6 +67,7 @@ void DatabaseWorker::openDatabase(const QString& path, std::shared_ptr<SecureBuf
 
         if (m_connection.isOpen()) {
             m_connection.close();
+            m_dbPath.clear();
         }
 
         auto openRes = m_connection.open(path, *passphrase);
@@ -106,12 +109,15 @@ void DatabaseWorker::openDatabase(const QString& path, std::shared_ptr<SecureBuf
             return;
         }
 
+        m_dbPath = path;
         emit databaseOpened(true, QString{}, std::move(*nodesRes.value));
     } catch (const std::exception& ex) {
         m_connection.close();
+        m_dbPath.clear();
         emit databaseOpened(false, QString::fromUtf8(ex.what()), {});
     } catch (...) {
         m_connection.close();
+        m_dbPath.clear();
         emit databaseOpened(false, QStringLiteral("Unknown error while opening database."), {});
     }
 }
@@ -119,21 +125,89 @@ void DatabaseWorker::openDatabase(const QString& path, std::shared_ptr<SecureBuf
 void DatabaseWorker::closeDatabase(bool createBackup, int maxBackups, const QString& backupDir) {
     try {
         if (!m_connection.isOpen()) {
+            m_dbPath.clear();
             return;
         }
 
-        (void)m_connection.runQuickCheck();
+        const auto checkRes = m_connection.runQuickCheck();
 
-        // TODO(M4.3): Integrate BackupService::createAtomicBackup() here when createBackup
-        // is true and maxBackups > 0 using backupDir.
-        (void)createBackup;
-        (void)maxBackups;
-        (void)backupDir;
+        if (createBackup && maxBackups > 0 && !backupDir.trimmed().isEmpty()) {
+            if (!checkRes.ok()) {
+                emit backupCompleted(
+                    false, QString{},
+                    QStringLiteral("Skipping backup because quick_check failed: ") +
+                        checkRes.error);
+            } else {
+                QString baseName = QFileInfo(m_dbPath).completeBaseName();
+                if (baseName.isEmpty()) {
+                    baseName = QStringLiteral("database");
+                }
+                const auto backupRes = BackupService::createAtomicBackup(m_connection, backupDir,
+                                                                         baseName, maxBackups);
+                if (backupRes.ok()) {
+                    emit backupCompleted(true, *backupRes.value, QString{});
+                } else {
+                    emit backupCompleted(false, QString{}, backupRes.error);
+                }
+            }
+        }
 
         (void)m_connection.checkpointTruncate();
         m_connection.close();
+        m_dbPath.clear();
+    } catch (const std::exception& ex) {
+        m_connection.close();
+        m_dbPath.clear();
+        if (createBackup && maxBackups > 0) {
+            emit backupCompleted(false, QString{}, QString::fromUtf8(ex.what()));
+        }
     } catch (...) {
         m_connection.close();
+        m_dbPath.clear();
+        if (createBackup && maxBackups > 0) {
+            emit backupCompleted(false, QString{},
+                                 QStringLiteral("Unknown error while closing database."));
+        }
+    }
+}
+
+void DatabaseWorker::createBackup(const QString& backupDir, const QString& baseName,
+                                  int maxBackups) {
+    try {
+        if (!m_connection.isOpen()) {
+            emit backupCompleted(false, QString{}, QStringLiteral("Database is not open."));
+            return;
+        }
+
+        const auto checkRes = m_connection.runQuickCheck();
+        if (!checkRes.ok()) {
+            emit backupCompleted(false, QString{},
+                                 QStringLiteral("Database quick_check failed before backup: ") +
+                                     checkRes.error);
+            return;
+        }
+
+        QString effectiveBaseName = baseName.trimmed();
+        if (effectiveBaseName.isEmpty()) {
+            effectiveBaseName = QFileInfo(m_dbPath).completeBaseName();
+        }
+        if (effectiveBaseName.isEmpty()) {
+            effectiveBaseName = QStringLiteral("database");
+        }
+
+        const auto backupRes = BackupService::createAtomicBackup(m_connection, backupDir,
+                                                                 effectiveBaseName, maxBackups);
+        if (!backupRes.ok()) {
+            emit backupCompleted(false, QString{}, backupRes.error);
+            return;
+        }
+
+        emit backupCompleted(true, *backupRes.value, QString{});
+    } catch (const std::exception& ex) {
+        emit backupCompleted(false, QString{}, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit backupCompleted(false, QString{},
+                             QStringLiteral("Unknown error while creating backup."));
     }
 }
 

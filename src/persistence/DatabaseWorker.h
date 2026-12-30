@@ -28,6 +28,7 @@ public slots:
     void openDatabase(const QString& path, std::shared_ptr<SecureBuffer> passphrase,
                       int trashRetentionDays);
     void closeDatabase(bool createBackup, int maxBackups, const QString& backupDir);
+    void createBackup(const QString& backupDir, const QString& baseName, int maxBackups);
     void fetchNodeContent(NodeId id);
     void saveNodeContent(NodeId id, const QString& html, const QString& plainText,
                          const std::vector<ImageId>& imageIds);
@@ -54,6 +55,7 @@ signals:
     void searchResultsReady(const std::vector<SearchHit>& hits);
     void treeNodesUpdated(std::vector<NodeMeta> activeNodes, std::optional<NodeId> focusNodeId);
     void trashNodesLoaded(std::vector<NodeMeta> trashNodes);
+    void backupCompleted(bool ok, const QString& backupPath, const QString& error);
     void operationFailed(const QString& operation, const QString& error);
 
 private:
@@ -64,6 +66,7 @@ private:
 
     SqliteConnection m_connection;
     DatabaseRepository m_repo;
+    QString m_dbPath;
 };
 
 } // namespace ste

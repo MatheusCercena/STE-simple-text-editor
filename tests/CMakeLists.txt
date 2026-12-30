@@ -340,3 +340,17 @@ add_test(NAME test_spell_checker COMMAND test_spell_checker)
 set_tests_properties(test_spell_checker PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(test_backup_service
+        test_backup_service.cpp
+)
+
+target_link_libraries(test_backup_service PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_backup_service COMMAND test_backup_service)
+set_tests_properties(test_backup_service PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
