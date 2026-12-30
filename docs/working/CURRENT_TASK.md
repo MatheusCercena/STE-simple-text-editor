@@ -4,8 +4,7 @@
 
 ## Identification
 - **ID:** `M4.5`
-- **Title:** Implement Settings dialog (strict <= 4 clicks limit, FR-03), Change Password, Lock Session, and spell-check language selector
-- **Milestone end:** `v0.4.0-alpha.1`
+- **Title:** Implement Settings dialog (strict <= 4 clicks limit, FR-03), Encrypt Vault / Change Password, Lock Session, and spell-check language selector
 
 ## Allowed Reading (Strict)
 - **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/persistence/DatabaseWorker.h`, `src/persistence/DatabaseWorker.cpp`, `src/services/SpellChecker.h`, `src/ui/MainWindow.h`, `src/ui/MainWindow_Session.cpp`, `src/ui/MainWindow_Worker.cpp`, `src/ui/PasswordDialog.h`
@@ -13,13 +12,15 @@
 - **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/living/SPEC.md` (`FR-03`, `FR-12`, `FR-19`, `FR-24`, `FR-26`, `NFR-16`), `CMakeLists.txt` (`STE_UI_SOURCES`), `tests/CMakeLists.txt` (test registration pattern)
 
 ## Scope and Deliverables
-1. **Async Rekey Support in `DatabaseWorker` (`src/persistence/DatabaseWorker.h`, `src/persistence/DatabaseWorker.cpp`):**
-   - Add `rekeyDatabase(std::shared_ptr<SecureBuffer> newPassphrase)` slot that calls `SqliteConnection::rekey(*newPassphrase)` on the worker thread and emits `databaseRekeyed(bool ok, const QString& error)`.
-   - Guard against closed database or empty passphrase; keep `SecureBuffer` hygiene (NFR-16).
+1. **Async Rekey & Encrypt-Plaintext Support in `DatabaseWorker` (`src/persistence/DatabaseWorker.h`, `src/persistence/DatabaseWorker.cpp`):**
+   - Add `rekeyDatabase(std::shared_ptr<SecureBuffer> newPassphrase)` slot:
+     - When the open vault is already encrypted: calls `SqliteConnection::rekey(*newPassphrase)` on the worker thread.
+     - When the open vault is currently **unencrypted**: encrypts the vault in-place safely (e.g., via `DatabaseExporter::exportDatabaseWithPassphrase` to a temp file + atomic replace + reopen with the new key) so users who chose "Keep without password" during onboarding can later use **Settings -> Encrypt vault with password**.
+     - Emits `databaseRekeyed(bool ok, const QString& error)` and enforces `SecureBuffer` hygiene (NFR-16).
 2. **`SettingsDialog` (`src/ui/SettingsDialog.h`, `src/ui/SettingsDialog.cpp`, `CMakeLists.txt`):**
    - Pure-black dark modal dialog (`#000000` / `#0D0D0D` palette consistent with `PasswordDialog` and `TrashDialog`) organized for **strict <= 4 clicks** to reach any setting (FR-03: 1. hamburger menu -> 2. Settings -> 3. section/control -> 4. change/apply; no nested sub-dialogs for basic toggles).
    - **Security section:**
-     - *Change Password* controls (new password + confirmation validated with `PasswordDialog::kMinPasswordLength`..`kMaxPasswordLength`, transferring secret into `SecureBuffer` and clearing `QLineEdit`s immediately, NFR-16) — disabled when no vault is open.
+     - *Encrypt vault with password* (shown when current vault is unencrypted) / *Change Password* (shown when current vault is encrypted): new password + confirmation validated with `PasswordDialog::kMinPasswordLength`..`kMaxPasswordLength`, transferring secret into `SecureBuffer` and clearing `QLineEdit`s immediately (NFR-16) — disabled when no vault is open.
      - *Lock Session* button — disabled when no vault is open.
    - **Spell Check section:**
      - Language selector (`QComboBox`) populated from installed Hunspell dictionaries discovered by `SpellChecker`, emitting a signal / returning the chosen dictionary code to switch the active `SpellChecker` language immediately.
@@ -55,4 +56,4 @@
 - [ ] Changing password rekeys the active SQLCipher database via `DatabaseWorker::rekeyDatabase()` and `SecureBuffer` (FR-24, NFR-16); old password no longer opens the vault and new password opens it with intact data.
 - [ ] Locking the session flushes pending edits, clears all in-memory note/tree content, closes the DB, and releases `SingleInstanceLock` (NFR-15).
 - [ ] Spell-check language selector lists installed Hunspell dictionaries, switches the active dictionary, and displays the short Arch Linux install hint.
-- [ ] `tests/test_settings_dialog.cpp` and all existing tests pass in both `debug` and `debug-asan` (milestone end); build has 0 errors and 0 warnings.
+- [ ] `tests/test_settings_dialog.cpp` and all existing tests pass in `debug`; build has 0 errors and 0 warnings (milestone review & `debug-asan` + user sign-off happen in `M4.6`).

@@ -49,9 +49,15 @@
 - [x] **M4.3:** Implement `BackupService` (Online Backup API, up to 2 rotated copies, `.tmp` + atomic `rename()`, FR-26/NFR-19).
 - [x] **M4.4:** Implement `PdfExporter` (white background / dark text conversion, FR-27) and `DatabaseExporter` (WAL checkpoint + export, FR-28).
 - [x] **M4.4b:** Wire real vault lifecycle in `main.cpp` and `MainWindow` (permanent `DatabaseWorker` outside `--demo`, `PasswordDialog`, `SingleInstanceLock`, and hamburger menu `New File`, `Open File`, `Save As` actions).
-- [ ] **M4.5:** Implement Settings dialog (strict <= 4 clicks limit, FR-03), Change Password, Lock Session, and spell-check language selector (switch between installed Hunspell dictionaries + short Arch Linux install guide).
+- [ ] **M4.5:** Implement Settings dialog (strict <= 4 clicks limit, FR-03), Encrypt Vault with Password (for unencrypted saves) / Change Password, Lock Session, and spell-check language selector (switch between installed Hunspell dictionaries + short Arch Linux install guide).
+- [ ] **M4.6:** Milestone M4 review (file-size audit, ASan/UBSan verification, manual user validation and adjustments, and explicit user confirmation before tagging `v0.4.0-alpha.1`).
 
 ## M5 — Portable Mode, Packaging & Profiling (`v1.0.0`)
 - [ ] **M5.1:** Implement `AppPaths` (`portable.flag`, local INI vs. XDG), Arch `PKGBUILD` system font deps, and portable packaging (`scripts/` + `$ORIGIN/lib` RPATH + adjacent `fonts/` with Noto `.ttf` and `OFL.txt`, FR-14/ADR 0006, FR-29).
 - [ ] **M5.2:** Run profiling (ASan/UBSan, Heaptrack, `perf`, `strace`, `radeontop`) and microbenchmarks (10,000+ nodes, FTS5, WebP, NFR-22).
-- [ ] **M5.3:** Final requirements review, `README.md` documentation, and tag `v1.0.0`.
+- [ ] **M5.3:** Final requirements review and `README.md` documentation (including reviewing default welcome text/starter nodes and evaluating an optional bundled quick-guide `.db` save inside the app directory).
+- [ ] **M5.4:** Milestone M5 review (final manual user validation and explicit user confirmation before tagging `v1.0.0`).
+
+## Product & UX Backlog TODOs
+- [ ] Review default welcome note text (`src/app/WelcomeContent.cpp`) and decide which default starter nodes should appear on a fresh vault.
+- [ ] Evaluate bundling an optional quick-guide `.db` save inside the program folder explaining how to use the app.
