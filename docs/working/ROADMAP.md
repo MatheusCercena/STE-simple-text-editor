@@ -40,7 +40,7 @@
 - [x] **M3.2:** Implement asynchronous insertion (`QtConcurrent::run` + SHA-256 + deduplication NFR-13) via Ctrl+V, Drag-and-Drop, and context menu.
 - [x] **M3.3-refactor:** Split `MainWindow.cpp` (814 lines) by subdomain (`MainWindow.cpp`, `MainWindow_Worker.cpp`, `MainWindow_Session.cpp`) per `CONVENTIONS.md` §2.1 before M3.3 lazy loading and M3.4/M4.x wiring.
 - [x] **M3.3:** Implement viewport-based lazy loading (`QScrollBar::valueChanged`), exact placeholders in `loadResource()`, and `QCache<ImageId, QImage>` (30–50 MB).
-- [ ] **M3.4a:** Implement interactive handle-based image resizing in `NoteEditor` (selection outline, drag handles, aspect-ratio preservation, undoable resize, context-menu hooks for edit/zoom, FR-22).
+- [x] **M3.4a:** Implement interactive handle-based image resizing in `NoteEditor` (selection outline, drag handles, aspect-ratio preservation, undoable resize, context-menu hooks for edit/zoom, FR-22).
 - [ ] **M3.4b:** Implement modal crop/aspect-ratio dialog (`QPainter`) and zoom viewer window (FR-22, NFR-14), wire them into `NoteEditor`, and create milestone tag `v0.3.0-alpha.1`.
 
 ## M4 — FTS5 Search, Spell Check, Backups & Export (`v0.4.0-alpha.1`)
