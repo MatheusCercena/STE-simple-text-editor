@@ -23,6 +23,7 @@
 #include <QPixmap>
 #include <QPoint>
 #include <QResizeEvent>
+#include <QScreen>
 #include <QShortcut>
 #include <QShowEvent>
 #include <QSize>
@@ -575,8 +576,55 @@ QColor MainWindow::pickColor(const QColor& initialColor, const QString& title) {
     if (m_colorPickerCallback) {
         return m_colorPickerCallback(initialColor, title);
     }
-    return QColorDialog::getColor(initialColor.isValid() ? initialColor : QColor(Qt::white), this,
-                                  title, QColorDialog::ShowAlphaChannel);
+
+    QColorDialog dialog(initialColor.isValid() ? initialColor : QColor(Qt::white), this);
+    dialog.setObjectName(QStringLiteral("colorPickerDialog"));
+    dialog.setWindowTitle(title);
+    dialog.setOption(QColorDialog::ShowAlphaChannel, true);
+    dialog.setOption(QColorDialog::DontUseNativeDialog, true);
+    dialog.setWindowFlags(Qt::Popup | Qt::FramelessWindowHint);
+    dialog.setStyleSheet(QStringLiteral(
+        "QColorDialog { background-color: #0D0D0D; color: #FFFFFF; border: 1px solid #333333; }"
+        "QLabel { color: #E0E0E0; }"
+        "QLineEdit, QSpinBox { background-color: #121212; color: #FFFFFF; "
+        "border: 1px solid #333333; padding: 3px 6px; border-radius: 2px; }"
+        "QPushButton { background-color: #1A1A1A; color: #FFFFFF; border: 1px solid #333333; "
+        "padding: 5px 12px; border-radius: 3px; }"
+        "QPushButton:hover { background-color: #2A2A2A; }"
+        "QPushButton:pressed { background-color: #333333; }"));
+
+    QWidget* anchor = nullptr;
+    if (m_mainToolbar != nullptr) {
+        if (title == QStringLiteral("Text Color")) {
+            anchor = m_mainToolbar->textColorPickerButton();
+        } else if (title == QStringLiteral("Highlight Color")) {
+            anchor = m_mainToolbar->highlightColorPickerButton();
+        }
+    }
+
+    dialog.adjustSize();
+    if (anchor != nullptr) {
+        QPoint pos = anchor->mapToGlobal(QPoint(0, anchor->height() + 2));
+        if (QScreen* screen = anchor->screen(); screen != nullptr) {
+            const QRect avail = screen->availableGeometry();
+            const QSize dlgSize = dialog.sizeHint();
+            if (pos.x() + dlgSize.width() > avail.right()) {
+                pos.setX(std::max(avail.left(), avail.right() - dlgSize.width()));
+            }
+            if (pos.y() + dlgSize.height() > avail.bottom()) {
+                pos.setY(std::max(avail.top(),
+                                  anchor->mapToGlobal(QPoint(0, 0)).y() - dlgSize.height() - 2));
+            }
+        }
+        dialog.move(pos);
+    }
+
+    const bool accepted = (dialog.exec() == QDialog::Accepted);
+    activateWindow();
+    if (m_noteEditor != nullptr) {
+        m_noteEditor->setFocus(Qt::PopupFocusReason);
+    }
+    return accepted ? dialog.selectedColor() : QColor{};
 }
 
 void MainWindow::wireToolbarToEditor() {

@@ -347,6 +347,25 @@ void TestNoteEditor::noteEditorCtrlWheelZoomAndEnterExtendsDocument() {
                             .arg(scrollMaxBefore)
                             .arg(editor.verticalScrollBar()->maximum())));
     QVERIFY(editor.cursorRect().bottom() <= editor.viewport()->height() + 4);
+
+    // Pressing Enter repeatedly on empty lines MUST continue creating new blocks,
+    // growing document height, and preserving 125% line spacing.
+    for (int i = 0; i < 4; ++i) {
+        const int prevBlocks = editor.document()->blockCount();
+        const int prevBlockNum = editor.textCursor().blockNumber();
+        const qreal prevHeight = editor.document()->size().height();
+
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QApplication::processEvents();
+
+        QCOMPARE(editor.document()->blockCount(), prevBlocks + 1);
+        QCOMPARE(editor.textCursor().blockNumber(), prevBlockNum + 1);
+        QVERIFY(editor.document()->size().height() > prevHeight);
+        QVERIFY(qFuzzyCompare(editor.textCursor().blockFormat().lineHeight(),
+                              static_cast<qreal>(ste::kDefaultLineHeightPercent)));
+    }
+    QVERIFY(editor.verticalScrollBar()->maximum() > scrollMaxBefore);
+    QVERIFY(editor.cursorRect().bottom() <= editor.viewport()->height() + 4);
 }
 
 void TestNoteEditor::noteEditorJumpToBlockAndSafePlainTextPaste() {

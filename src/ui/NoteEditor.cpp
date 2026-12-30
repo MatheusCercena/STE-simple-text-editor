@@ -13,6 +13,7 @@
 #include <QContextMenuEvent>
 #include <QFileDialog>
 #include <QImageReader>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QMenu>
 #include <QMimeData>
@@ -696,6 +697,30 @@ void NoteEditor::insertFromMimeData(const QMimeData* source) {
     if (source->hasText()) {
         insertPlainText(source->text());
     }
+}
+
+void NoteEditor::keyPressEvent(QKeyEvent* event) {
+    if (event != nullptr && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+        (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier |
+                               Qt::MetaModifier)) == Qt::NoModifier) {
+        QTextCursor cursor = textCursor();
+        // Work around Qt 6 QWidgetTextControl swallowing Enter on an empty paragraph that
+        // carries a non-default blockFormat (such as our 125% ProportionalHeight line spacing):
+        // instead of clearing the line spacing and staying on the same line, always insert a
+        // new paragraph below and keep the cursor visible.
+        if (!cursor.hasSelection() && cursor.currentList() == nullptr && cursor.block().isValid() &&
+            cursor.block().text().isEmpty() && cursor.blockFormat().headingLevel() == 0) {
+            cursor.beginEditBlock();
+            cursor.insertBlock();
+            cursor.endEditBlock();
+            setTextCursor(cursor);
+            ensureCursorVisible();
+            event->accept();
+            return;
+        }
+    }
+
+    QTextEdit::keyPressEvent(event);
 }
 
 void NoteEditor::contextMenuEvent(QContextMenuEvent* event) {

@@ -9,9 +9,11 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QColor>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QMenu>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPalette>
 #include <QSignalSpy>
 #include <QTest>
@@ -19,6 +21,7 @@
 #include <QTextCursor>
 #include <QTextList>
 #include <QTextListFormat>
+#include <QTimer>
 #include <QToolButton>
 
 #include <memory>
@@ -39,6 +42,7 @@ private slots:
     void listDropdownSwitchingAndToggle();
     void zoomControlsAndBoundsPreserveDocumentState();
     void undoRedoScopedToDocumentNotSidebarTree();
+    void colorPickersCloseOnOutsideClickAndRestoreFocus();
 };
 
 void TestToolbarFormatting::toolbarHasAllSixFr13GroupsAndDarkTheme() {
@@ -500,6 +504,54 @@ void TestToolbarFormatting::undoRedoScopedToDocumentNotSidebarTree() {
     toolbar->redoButton()->click();
     QCOMPARE(editor->toPlainText(), QStringLiteral("Draft"));
     QCOMPARE(tree->rowCount(), 1);
+}
+
+void TestToolbarFormatting::colorPickersCloseOnOutsideClickAndRestoreFocus() {
+    MainWindow window;
+    window.resize(1024, 640);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    MainToolbar* toolbar = window.mainToolbar();
+    NoteEditor* editor = window.noteEditor();
+    const QColor initialTextColor = toolbar->lastTextColor();
+    const QColor initialHighlightColor = toolbar->lastHighlightColor();
+
+    auto testOutsideClickDismiss = [&](QToolButton* pickerBtn, const QString& expectedTitle) {
+        bool sawPopupDialog = false;
+        QString seenTitle;
+        QTimer::singleShot(50, &window, [&]() {
+            auto* dialog = window.findChild<QColorDialog*>(QStringLiteral("colorPickerDialog"));
+            if (dialog == nullptr) {
+                return;
+            }
+            sawPopupDialog = dialog->windowFlags().testFlag(Qt::Popup) &&
+                             dialog->testOption(QColorDialog::DontUseNativeDialog);
+            seenTitle = dialog->windowTitle();
+
+            // Send a left mouse press far outside the popup dialog to dismiss it.
+            const QPoint outsideGlobal = dialog->geometry().topLeft() - QPoint(40, 40);
+            const QPoint outsideLocal = dialog->mapFromGlobal(outsideGlobal);
+            QMouseEvent press(QEvent::MouseButtonPress, QPointF(outsideLocal),
+                              QPointF(outsideGlobal), Qt::LeftButton, Qt::LeftButton,
+                              Qt::NoModifier);
+            QApplication::sendEvent(dialog, &press);
+        });
+
+        pickerBtn->click();
+        QApplication::processEvents();
+
+        QVERIFY(sawPopupDialog);
+        QCOMPARE(seenTitle, expectedTitle);
+        QVERIFY(editor->hasFocus());
+    };
+
+    testOutsideClickDismiss(toolbar->textColorPickerButton(), QStringLiteral("Text Color"));
+    QCOMPARE(toolbar->lastTextColor(), initialTextColor);
+
+    testOutsideClickDismiss(toolbar->highlightColorPickerButton(),
+                            QStringLiteral("Highlight Color"));
+    QCOMPARE(toolbar->lastHighlightColor(), initialHighlightColor);
 }
 
 QTEST_MAIN(TestToolbarFormatting)

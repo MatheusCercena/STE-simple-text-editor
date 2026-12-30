@@ -22,6 +22,7 @@
 #include <vector>
 
 class QContextMenuEvent;
+class QKeyEvent;
 class QMenu;
 class QMimeData;
 class QMouseEvent;
@@ -160,6 +161,7 @@ signals:
 protected:
     bool canInsertFromMimeData(const QMimeData* source) const override;
     void insertFromMimeData(const QMimeData* source) override;
+    void keyPressEvent(QKeyEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
