@@ -3,7 +3,7 @@
 * **Date:** 2026-12-30
 * **Status:** READY
 * **Current milestone:** M4 — FTS5 Search, Spell Check, Backups & Export (`v0.4.0-alpha.1`)
-* **Last green commit:** `fe7f6d2` (`feat(ui): implement integrated toolbar search with FTS5 global navigation`)
+* **Last green commit:** `d95486d` (`fix(ui): polish search UX with centering, shortcuts, auto-repeat, editable counter, and click focus`)
 * **Last completed task:** `M4.1` — Integrated toolbar search (175 ms debounce, Current Node / All Nodes toggle, dynamic Prev/Next + counter, `NoteEditor` `ExtraSelection` highlights, FTS5 global navigation, and `test_search`)
 
 ## Build and Test Status
