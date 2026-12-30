@@ -233,10 +233,7 @@ void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
         const QScopedValueRollback<bool> guard(m_internalFormatUpdate, true);
         setDocument(m_noteDocument);
         if (m_spellChecker != nullptr) {
-            m_spellChecker->setDocument(m_noteDocument);
-            if (m_spellChecker->isEnabled()) {
-                m_spellChecker->rehighlight();
-            }
+            m_spellChecker->setTargetDocument(m_noteDocument);
         }
         const int docZoom = m_noteDocument->appliedZoomPercent();
         applyScaledFont();
@@ -284,8 +281,7 @@ std::unique_ptr<QMenu> NoteEditor::createEditorContextMenu(const QPoint& pos) {
         return nullptr;
     }
 
-    if (m_spellChecker != nullptr && m_spellChecker->isEnabled() &&
-        m_spellChecker->isDictionaryLoaded()) {
+    if (m_spellChecker != nullptr && m_spellChecker->isEnabled()) {
         QTextCursor wordCursor = pos.isNull() ? textCursor() : cursorForPosition(pos);
         wordCursor.select(QTextCursor::WordUnderCursor);
         const QString word = wordCursor.selectedText();
@@ -342,9 +338,6 @@ std::unique_ptr<QMenu> NoteEditor::createEditorContextMenu(const QPoint& pos) {
 void NoteEditor::setSpellCheckEnabled(bool enabled) {
     if (m_spellChecker == nullptr) {
         return;
-    }
-    if (enabled && !m_spellChecker->isDictionaryLoaded()) {
-        (void)m_spellChecker->loadDefaultDictionary();
     }
     m_spellChecker->setEnabled(enabled);
 }

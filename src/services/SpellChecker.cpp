@@ -8,20 +8,41 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QTextBlock>
 #include <QTextDocument>
+#include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <hunspell.hxx>
 
-#include <algorithm>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 namespace ste {
 
 namespace {
 
-const QColor kMisspelledUnderlineColor(0xE0, 0x52, 0x52);
+const QColor kMisspelledUnderlineColor(0xFF, 0x2A, 0x2A);
+
+void trimHeapMemory() noexcept {
+#if defined(__GLIBC__)
+    (void)malloc_trim(0);
+#endif
+}
+
+bool isReadableRegularFile(const QString& path) {
+    if (path.isEmpty()) {
+        return false;
+    }
+    const QFileInfo info(path);
+    return info.exists() && info.isFile() && info.isReadable();
+}
 
 bool isApostrophe(QChar ch) noexcept {
     return ch == QLatin1Char('\'') || ch == QChar(0x2019);
@@ -44,21 +65,57 @@ bool isUtf8EncodingName(const char* encoding) noexcept {
 
 } // namespace
 
-SpellChecker::SpellChecker(QTextDocument* parent) : QSyntaxHighlighter(parent) {
+SpellChecker::SpellChecker(QTextDocument* parent)
+    : QSyntaxHighlighter(static_cast<QObject*>(parent)), m_targetDocument(parent) {
     m_misspelledFormat.setUnderlineStyle(QTextCharFormat::SpellCheckUnderline);
     m_misspelledFormat.setUnderlineColor(kMisspelledUnderlineColor);
+
+    m_loadWatcher = new QFutureWatcher<AsyncLoadResult>(this);
+    connect(m_loadWatcher, &QFutureWatcher<AsyncLoadResult>::finished, this,
+            &SpellChecker::onAsyncLoadFinished);
+
+    m_idleUnloadTimer = new QTimer(this);
+    m_idleUnloadTimer->setSingleShot(true);
+    m_idleUnloadTimer->setInterval(kDefaultIdleUnloadMs);
+    connect(m_idleUnloadTimer, &QTimer::timeout, this, [this]() {
+        if (m_enabled && m_hunspell) {
+            // Preserve bounded word cache (~100 KB) so subsequent edits on cached words
+            // do not trigger unnecessary background dictionary reloads.
+            unloadDictionary(false);
+        }
+    });
 }
 
-SpellChecker::~SpellChecker() = default;
+SpellChecker::~SpellChecker() {
+    ++m_loadGeneration;
+    if (m_loadWatcher != nullptr) {
+        m_loadWatcher->disconnect(this);
+    }
+}
 
-bool SpellChecker::loadDictionary(const QString& affPath, const QString& dicPath) {
-    const QFileInfo affInfo(affPath);
-    const QFileInfo dicInfo(dicPath);
-    if (!affInfo.exists() || !affInfo.isFile() || !affInfo.isReadable() || !dicInfo.exists() ||
-        !dicInfo.isFile() || !dicInfo.isReadable()) {
+void SpellChecker::setTargetDocument(QTextDocument* doc) {
+    m_targetDocument = doc;
+    m_pendingBlocks.clear();
+    if (m_enabled) {
+        if (document() != m_targetDocument) {
+            setDocument(m_targetDocument);
+        }
+    } else if (document() != nullptr) {
+        setDocument(nullptr);
+    }
+}
+
+QTextDocument* SpellChecker::targetDocument() const noexcept {
+    return m_targetDocument;
+}
+
+bool SpellChecker::loadHunspellHandle(const QString& affPath, const QString& dicPath) const {
+    if (!isReadableRegularFile(affPath) || !isReadableRegularFile(dicPath)) {
         return false;
     }
 
+    const QFileInfo affInfo(affPath);
+    const QFileInfo dicInfo(dicPath);
     const QByteArray affBytes = affInfo.absoluteFilePath().toUtf8();
     const QByteArray dicBytes = dicInfo.absoluteFilePath().toUtf8();
     auto hunspell = std::make_unique<Hunspell>(affBytes.constData(), dicBytes.constData());
@@ -67,21 +124,55 @@ bool SpellChecker::loadDictionary(const QString& affPath, const QString& dicPath
     }
 
     m_hunspell = std::move(hunspell);
-    m_affPath = affInfo.absoluteFilePath();
-    m_dicPath = dicInfo.absoluteFilePath();
     m_isUtf8Dictionary = isUtf8EncodingName(m_hunspell->get_dic_encoding());
 
     for (const QString& word : std::as_const(m_sessionWords)) {
         m_hunspell->add(encodeWord(word));
     }
 
-    if (m_enabled && document() != nullptr) {
-        rehighlight();
+    // Reclaim temporary parsing buffers retained by glibc arenas after loading large dictionaries.
+    trimHeapMemory();
+    return true;
+}
+
+bool SpellChecker::loadDictionary(const QString& affPath, const QString& dicPath) {
+    if (!isReadableRegularFile(affPath) || !isReadableRegularFile(dicPath)) {
+        return false;
+    }
+
+    const QString absAff = QFileInfo(affPath).absoluteFilePath();
+    const QString absDic = QFileInfo(dicPath).absoluteFilePath();
+    const bool pathsChanged = (absAff != m_affPath || absDic != m_dicPath);
+
+    ++m_loadGeneration;
+    if (!loadHunspellHandle(absAff, absDic)) {
+        return false;
+    }
+
+    m_affPath = absAff;
+    m_dicPath = absDic;
+    if (pathsChanged) {
+        m_wordCache.clear();
+    }
+    m_pendingBlocks.clear();
+
+    if (m_enabled) {
+        if (m_targetDocument != nullptr) {
+            if (document() != m_targetDocument) {
+                setDocument(m_targetDocument);
+            } else {
+                rehighlight();
+            }
+        }
+        touchActivity();
     }
     return true;
 }
 
-bool SpellChecker::loadDefaultDictionary(const QStringList& extraSearchDirs) {
+bool SpellChecker::configureDefaultDictionaryPaths(const QStringList& extraSearchDirs) {
+    if (!m_systemLookupEnabled && extraSearchDirs.isEmpty()) {
+        return false;
+    }
     const std::vector<DictionaryInfo> dicts = discoverSystemDictionaries(extraSearchDirs);
     if (dicts.empty()) {
         return false;
@@ -116,20 +207,121 @@ bool SpellChecker::loadDefaultDictionary(const QStringList& extraSearchDirs) {
         selected = &dicts.front();
     }
 
-    return loadDictionary(selected->affPath, selected->dicPath);
+    const bool pathsChanged = (selected->affPath != m_affPath || selected->dicPath != m_dicPath);
+    m_affPath = selected->affPath;
+    m_dicPath = selected->dicPath;
+    if (pathsChanged) {
+        m_wordCache.clear();
+    }
+    return true;
+}
+
+bool SpellChecker::loadDefaultDictionary(const QStringList& extraSearchDirs) {
+    if (!configureDefaultDictionaryPaths(extraSearchDirs)) {
+        return false;
+    }
+    return loadDictionary(m_affPath, m_dicPath);
+}
+
+bool SpellChecker::reloadDictionary() {
+    if (!hasConfiguredDictionary()) {
+        return false;
+    }
+    ++m_loadGeneration;
+    if (!loadHunspellHandle(m_affPath, m_dicPath)) {
+        return false;
+    }
+    if (m_enabled) {
+        touchActivity();
+    }
+    return true;
+}
+
+void SpellChecker::reloadDictionaryAsync() {
+    if (!m_enabled || m_hunspell != nullptr || !hasConfiguredDictionary()) {
+        return;
+    }
+    startAsyncReload();
+}
+
+void SpellChecker::unloadDictionary(bool clearWordCache) {
+    ++m_loadGeneration;
+    if (m_idleUnloadTimer != nullptr) {
+        m_idleUnloadTimer->stop();
+    }
+    if (m_loadWatcher != nullptr && !m_loadWatcher->isRunning()) {
+        m_loadWatcher->setFuture(QFuture<AsyncLoadResult>{});
+    }
+    m_hunspell.reset();
+    if (clearWordCache) {
+        m_wordCache.clear();
+        m_wordCache.squeeze();
+        m_pendingBlocks.clear();
+    }
+    trimHeapMemory();
 }
 
 bool SpellChecker::isDictionaryLoaded() const noexcept {
     return m_hunspell != nullptr;
 }
 
+bool SpellChecker::isAsyncLoadInFlight() const noexcept {
+    return m_loadWatcher != nullptr && m_loadWatcher->isRunning();
+}
+
+bool SpellChecker::hasConfiguredDictionary() const {
+    return isReadableRegularFile(m_affPath) && isReadableRegularFile(m_dicPath);
+}
+
+void SpellChecker::setIdleUnloadIntervalMs(int ms) {
+    if (m_idleUnloadTimer == nullptr) {
+        return;
+    }
+    const int clamped = ms > 0 ? ms : 0;
+    m_idleUnloadTimer->setInterval(clamped);
+    if (clamped == 0) {
+        m_idleUnloadTimer->stop();
+    } else if (m_enabled && m_hunspell) {
+        m_idleUnloadTimer->start();
+    }
+}
+
+int SpellChecker::idleUnloadIntervalMs() const noexcept {
+    return m_idleUnloadTimer != nullptr ? m_idleUnloadTimer->interval() : 0;
+}
+
 void SpellChecker::setEnabled(bool enabled) {
     if (m_enabled == enabled) {
         return;
     }
-    m_enabled = enabled;
-    if (document() != nullptr) {
-        rehighlight();
+    if (!enabled) {
+        m_enabled = false;
+        if (m_idleUnloadTimer != nullptr) {
+            m_idleUnloadTimer->stop();
+        }
+        if (document() != nullptr) {
+            setDocument(nullptr);
+        }
+        unloadDictionary(true);
+        return;
+    }
+
+    if (!m_hunspell && !hasConfiguredDictionary() && m_systemLookupEnabled) {
+        (void)configureDefaultDictionaryPaths();
+    }
+
+    m_enabled = true;
+    if (m_targetDocument != nullptr) {
+        if (document() != m_targetDocument) {
+            setDocument(m_targetDocument);
+        } else {
+            rehighlight();
+        }
+    }
+    if (m_hunspell) {
+        touchActivity();
+    } else if (hasConfiguredDictionary()) {
+        startAsyncReload();
     }
 }
 
@@ -137,25 +329,140 @@ bool SpellChecker::isEnabled() const noexcept {
     return m_enabled;
 }
 
-bool SpellChecker::isWordMisspelled(const QString& word) const {
-    if (!m_hunspell) {
+bool SpellChecker::ensureDictionaryLoadedSync() const {
+    if (m_hunspell) {
+        return true;
+    }
+    if (!m_enabled || !hasConfiguredDictionary()) {
         return false;
     }
+    if (m_loadWatcher != nullptr && m_loadWatcher->isRunning()) {
+        m_loadWatcher->waitForFinished();
+        consumeAsyncLoadResult();
+        if (m_hunspell) {
+            return true;
+        }
+    }
+    ++m_loadGeneration;
+    return loadHunspellHandle(m_affPath, m_dicPath);
+}
+
+void SpellChecker::startAsyncReload() const {
+    if (m_loadWatcher == nullptr || m_loadWatcher->isRunning() || !hasConfiguredDictionary()) {
+        return;
+    }
+
+    const QString aff = m_affPath;
+    const QString dic = m_dicPath;
+    const std::uint64_t gen = ++m_loadGeneration;
+
+    m_loadWatcher->setFuture(QtConcurrent::run([aff, dic, gen]() -> AsyncLoadResult {
+        AsyncLoadResult result;
+        result.affPath = aff;
+        result.dicPath = dic;
+        result.generation = gen;
+
+        const QByteArray affBytes = aff.toUtf8();
+        const QByteArray dicBytes = dic.toUtf8();
+        auto handle = std::make_unique<Hunspell>(affBytes.constData(), dicBytes.constData());
+        if (handle) {
+            result.isUtf8 = isUtf8EncodingName(handle->get_dic_encoding());
+            result.hunspellHolder = std::make_shared<std::unique_ptr<Hunspell>>(std::move(handle));
+            // Reclaim temporary parsing buffers on the worker thread immediately.
+            trimHeapMemory();
+        }
+        return result;
+    }));
+}
+
+void SpellChecker::consumeAsyncLoadResult() const {
+    if (m_loadWatcher == nullptr || !m_loadWatcher->isFinished() ||
+        m_loadWatcher->future().resultCount() <= 0) {
+        return;
+    }
+
+    AsyncLoadResult loaded = m_loadWatcher->result();
+    // Immediately clear the QFuture so it cannot retain any reference to the loaded dictionary.
+    m_loadWatcher->setFuture(QFuture<AsyncLoadResult>{});
+
+    std::unique_ptr<Hunspell> handle;
+    if (loaded.hunspellHolder) {
+        handle = std::move(*loaded.hunspellHolder);
+    }
+
+    if (!m_enabled || loaded.generation != m_loadGeneration || !handle) {
+        handle.reset();
+        trimHeapMemory();
+        return;
+    }
+
+    m_hunspell = std::move(handle);
+    m_isUtf8Dictionary = loaded.isUtf8;
+    for (const QString& word : std::as_const(m_sessionWords)) {
+        m_hunspell->add(encodeWord(word));
+    }
+    touchActivity();
+}
+
+void SpellChecker::onAsyncLoadFinished() {
+    consumeAsyncLoadResult();
+    if (!m_enabled || !m_hunspell) {
+        return;
+    }
+
+    const QSet<int> pending = std::exchange(m_pendingBlocks, {});
+    if (document() != nullptr && !pending.isEmpty()) {
+        for (const int blockNumber : pending) {
+            const QTextBlock block = document()->findBlockByNumber(blockNumber);
+            if (block.isValid()) {
+                rehighlightBlock(block);
+            }
+        }
+    }
+}
+
+void SpellChecker::touchActivity() const {
+    if (m_enabled && m_hunspell && m_idleUnloadTimer != nullptr &&
+        m_idleUnloadTimer->interval() > 0) {
+        m_idleUnloadTimer->start();
+    }
+}
+
+bool SpellChecker::isWordMisspelled(const QString& word) const {
     const QString trimmed = word.trimmed();
     if (trimmed.isEmpty()) {
         return false;
     }
-    if (m_sessionWords.contains(trimmed) || m_sessionWords.contains(trimmed.toLower())) {
+    if (!m_sessionWords.isEmpty() &&
+        (m_sessionWords.contains(trimmed) || m_sessionWords.contains(trimmed.toLower()))) {
         return false;
     }
-    return !m_hunspell->spell(encodeWord(trimmed));
+    if (const auto it = m_wordCache.constFind(trimmed); it != m_wordCache.constEnd()) {
+        return it.value();
+    }
+    if (!m_hunspell) {
+        if (m_enabled && hasConfiguredDictionary()) {
+            startAsyncReload();
+        }
+        return false;
+    }
+
+    touchActivity();
+    const bool misspelled = !m_hunspell->spell(encodeWord(trimmed));
+    if (m_wordCache.size() >= kMaxWordCacheEntries) {
+        m_wordCache.clear();
+    }
+    m_wordCache.insert(trimmed, misspelled);
+    return misspelled;
 }
 
 QStringList SpellChecker::suggestions(const QString& word) const {
     QStringList result;
-    if (!m_hunspell) {
+    if (!ensureDictionaryLoadedSync()) {
         return result;
     }
+    touchActivity();
+
     const QString trimmed = word.trimmed();
     if (trimmed.isEmpty()) {
         return result;
@@ -169,6 +476,10 @@ QStringList SpellChecker::suggestions(const QString& word) const {
             result.append(decoded);
         }
     }
+
+    // Hunspell::suggest() runs n-gram search over the full dictionary, allocating ~8-10 MB of
+    // temporary buffers that glibc retains in arenas unless trimmed immediately.
+    trimHeapMemory();
     return result;
 }
 
@@ -178,6 +489,7 @@ void SpellChecker::addWord(const QString& word) {
         return;
     }
     m_sessionWords.insert(trimmed);
+    m_wordCache.remove(trimmed);
     if (m_hunspell) {
         m_hunspell->add(encodeWord(trimmed));
     }
@@ -234,12 +546,13 @@ SpellChecker::discoverSystemDictionaries(const QStringList& extraSearchDirs) {
 }
 
 void SpellChecker::highlightBlock(const QString& text) {
-    if (!m_enabled || !m_hunspell || text.isEmpty()) {
+    if (!m_enabled || text.isEmpty()) {
         return;
     }
 
     const qsizetype len = text.size();
     qsizetype pos = 0;
+    bool needsAsyncReload = false;
 
     while (pos < len) {
         while (pos < len && text.at(pos).isSpace()) {
@@ -285,14 +598,45 @@ void SpellChecker::highlightBlock(const QString& text) {
             }
 
             const qsizetype wordLen = i - wordStart;
-            if (!hasDigit && wordLen >= 2) {
-                const QString word = text.mid(wordStart, wordLen);
-                if (isWordMisspelled(word)) {
+            if (hasDigit || wordLen < 2) {
+                continue;
+            }
+
+            const QString word = text.mid(wordStart, wordLen);
+            if (!m_sessionWords.isEmpty() &&
+                (m_sessionWords.contains(word) || m_sessionWords.contains(word.toLower()))) {
+                continue;
+            }
+
+            if (const auto it = m_wordCache.constFind(word); it != m_wordCache.constEnd()) {
+                if (it.value()) {
                     setFormat(static_cast<int>(wordStart), static_cast<int>(wordLen),
                               m_misspelledFormat);
                 }
+                continue;
+            }
+
+            if (!m_hunspell) {
+                needsAsyncReload = true;
+                continue;
+            }
+
+            touchActivity();
+            const bool misspelled = !m_hunspell->spell(encodeWord(word));
+            if (m_wordCache.size() >= kMaxWordCacheEntries) {
+                m_wordCache.clear();
+            }
+            m_wordCache.insert(word, misspelled);
+            if (misspelled) {
+                setFormat(static_cast<int>(wordStart), static_cast<int>(wordLen),
+                          m_misspelledFormat);
             }
         }
+    }
+
+    if (needsAsyncReload && hasConfiguredDictionary()) {
+        m_pendingBlocks.insert(currentBlock().blockNumber());
+        startAsyncReload();
     }
 }
 

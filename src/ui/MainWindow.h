@@ -26,6 +26,7 @@ class QResizeEvent;
 class QShortcut;
 class QShowEvent;
 class QSplitter;
+class QTimer;
 class QToolButton;
 class QTreeView;
 class QWidget;
@@ -50,6 +51,7 @@ public:
         std::function<bool(const QString& title, const QString& message, bool isDestructive)>;
     using ColorPickerCallback =
         std::function<QColor(const QColor& initialColor, const QString& title)>;
+    using MissingDictionaryCallback = std::function<void()>;
 
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
@@ -71,6 +73,8 @@ public:
     void bindDatabaseWorker(DatabaseWorker* worker);
     void setConfirmationCallback(ConfirmationCallback callback);
     void setColorPickerCallback(ColorPickerCallback callback);
+    void setMissingDictionaryCallback(MissingDictionaryCallback callback);
+    void setSpellMinimizeUnloadDelayMs(int ms);
     std::unique_ptr<QMenu> createSidebarContextMenu(const QModelIndex& index);
 
 public slots:
@@ -112,6 +116,7 @@ private:
     };
 
     QColor pickColor(const QColor& initialColor, const QString& title);
+    void notifyMissingSpellDictionary();
     void wireToolbarToEditor();
     void wireSessionController();
     void applyNoteContent(NodeId id, const NodeContent& content);
@@ -147,6 +152,7 @@ private:
     };
 
     static constexpr std::size_t kMaxCachedDocuments = 10;
+    static constexpr int kMinimizeSpellUnloadDelayMs = 10'000;
 
     MainToolbar* m_mainToolbar = nullptr;
     QToolButton* m_toolbarRevealButton = nullptr;
@@ -164,6 +170,7 @@ private:
     QShortcut* m_findShortcut = nullptr;
     QShortcut* m_findF3Shortcut = nullptr;
     QShortcut* m_findPrevShortcut = nullptr;
+    QTimer* m_spellMinimizeUnloadTimer = nullptr;
     QString m_activeSearchQuery;
     SearchScope m_activeSearchScope{};
     std::vector<SearchHit> m_globalSearchHits;
@@ -171,6 +178,7 @@ private:
     std::optional<NodeId> m_pendingSearchTargetNodeId;
     int m_pendingTargetInNodeIndex = 0;
     ColorPickerCallback m_colorPickerCallback;
+    MissingDictionaryCallback m_missingDictionaryCallback;
     int m_lastSidebarWidth = 260;
     bool m_toolbarPinned = true;
     bool m_sidebarVisible = true;

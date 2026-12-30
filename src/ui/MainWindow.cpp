@@ -2,6 +2,7 @@
 
 #include "app/SessionController.h"
 #include "persistence/DatabaseWorker.h"
+#include "services/SpellChecker.h"
 #include "ui/MainToolbar.h"
 #include "ui/NoteDocument.h"
 #include "ui/NoteEditor.h"
@@ -17,6 +18,7 @@
 #include <QHoverEvent>
 #include <QIcon>
 #include <QKeySequence>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
@@ -273,6 +275,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     // Lock minimum window width based on the toolbar's market-standard minimum usable button size.
     setMinimumWidth(m_mainToolbar->minimumUsableWidth());
 
+    // Debounced minimize timer to unload spell-checker RAM after 10s of hibernation (NFR-17).
+    m_spellMinimizeUnloadTimer = new QTimer(this);
+    m_spellMinimizeUnloadTimer->setSingleShot(true);
+    m_spellMinimizeUnloadTimer->setInterval(kMinimizeSpellUnloadDelayMs);
+    connect(m_spellMinimizeUnloadTimer, &QTimer::timeout, this, [this]() {
+        if (!windowState().testFlag(Qt::WindowMinimized) || m_noteEditor == nullptr ||
+            !m_noteEditor->isSpellCheckEnabled()) {
+            return;
+        }
+        if (SpellChecker* checker = m_noteEditor->spellChecker();
+            checker != nullptr && checker->isDictionaryLoaded()) {
+            checker->unloadDictionary();
+        }
+    });
+
     // Track hover across all child widgets in this window so the edge toggle reacts reliably.
     if (QCoreApplication::instance() != nullptr) {
         QCoreApplication::instance()->installEventFilter(this);
@@ -344,6 +361,44 @@ bool MainWindow::isSidebarVisible() const noexcept {
 
 void MainWindow::setColorPickerCallback(ColorPickerCallback callback) {
     m_colorPickerCallback = std::move(callback);
+}
+
+void MainWindow::setMissingDictionaryCallback(MissingDictionaryCallback callback) {
+    m_missingDictionaryCallback = std::move(callback);
+}
+
+void MainWindow::setSpellMinimizeUnloadDelayMs(int ms) {
+    if (m_spellMinimizeUnloadTimer != nullptr) {
+        m_spellMinimizeUnloadTimer->setInterval(ms > 0 ? ms : 0);
+    }
+}
+
+void MainWindow::notifyMissingSpellDictionary() {
+    if (m_missingDictionaryCallback) {
+        m_missingDictionaryCallback();
+        return;
+    }
+
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(QStringLiteral("No Spell-Check Dictionary Found"));
+    box.setText(QStringLiteral("No Hunspell dictionary (.aff / .dic) was found on this system."));
+    box.setInformativeText(QStringLiteral(
+        "How to install dictionaries:\n"
+        "\u2022 Arch Linux / EndeavourOS:\n"
+        "    sudo pacman -S hunspell-en_us\n"
+        "    (For other languages, install the matching package, e.g. hunspell-pt_br from AUR.)\n"
+        "\u2022 Portable mode / manual install:\n"
+        "    Copy a .aff and .dic pair (e.g. en_US.aff / en_US.dic) into the "
+        "'dictionaries' folder next to the executable.\n\n"
+        "Checked paths:\n"
+        "\u2022 <appDir>/dictionaries\n"
+        "\u2022 /usr/share/hunspell\n"
+        "\u2022 /usr/share/myspell/dicts\n"
+        "\u2022 /usr/share/myspell"));
+    box.setStandardButtons(QMessageBox::Ok);
+    box.setTextInteractionFlags(Qt::TextSelectableByMouse);
+    box.exec();
 }
 
 void MainWindow::setSidebarVisible(bool visible) {
@@ -437,11 +492,28 @@ void MainWindow::changeEvent(QEvent* event) {
     }
 
     const auto* stateEvent = static_cast<QWindowStateChangeEvent*>(event);
-    if (windowState().testFlag(Qt::WindowMinimized)) {
+    const bool isMinimized = windowState().testFlag(Qt::WindowMinimized);
+    const bool wasMinimized = stateEvent->oldState().testFlag(Qt::WindowMinimized);
+
+    if (isMinimized) {
         m_sessionController->handleMinimized();
-    } else if (stateEvent->oldState().testFlag(Qt::WindowMinimized) ||
-               m_sessionController->isMinimized()) {
-        m_sessionController->handleRestored();
+        if (m_noteEditor != nullptr && m_noteEditor->isSpellCheckEnabled() &&
+            m_spellMinimizeUnloadTimer != nullptr) {
+            m_spellMinimizeUnloadTimer->start();
+        }
+    } else {
+        if (m_spellMinimizeUnloadTimer != nullptr && m_spellMinimizeUnloadTimer->isActive()) {
+            m_spellMinimizeUnloadTimer->stop();
+        }
+        if (wasMinimized || m_sessionController->isMinimized()) {
+            m_sessionController->handleRestored();
+        }
+        if (wasMinimized && m_noteEditor != nullptr && m_noteEditor->isSpellCheckEnabled()) {
+            if (SpellChecker* checker = m_noteEditor->spellChecker();
+                checker != nullptr && !checker->isDictionaryLoaded()) {
+                checker->reloadDictionaryAsync();
+            }
+        }
     }
 }
 
@@ -623,8 +695,23 @@ void MainWindow::wireToolbarToEditor() {
     connect(m_mainToolbar, &MainToolbar::zoomInRequested, m_noteEditor, &NoteEditor::zoomInStep);
 
     // FR-19: Lightweight on-demand spell check toggle (disabled by default on startup, NFR-20).
-    connect(m_mainToolbar, &MainToolbar::spellCheckToggled, m_noteEditor,
-            &NoteEditor::setSpellCheckEnabled);
+    connect(m_mainToolbar, &MainToolbar::spellCheckToggled, this, [this](bool enabled) {
+        if (m_noteEditor == nullptr) {
+            return;
+        }
+        m_noteEditor->setSpellCheckEnabled(enabled);
+        if (!enabled) {
+            return;
+        }
+        const auto* checker = m_noteEditor->spellChecker();
+        if (checker == nullptr || !checker->hasConfiguredDictionary()) {
+            m_noteEditor->setSpellCheckEnabled(false);
+            if (m_mainToolbar != nullptr) {
+                m_mainToolbar->setSpellCheckChecked(false);
+            }
+            notifyMissingSpellDictionary();
+        }
+    });
 
     // Editor -> Toolbar sync.
     connect(m_noteEditor, &NoteEditor::zoomPercentChanged, m_mainToolbar,
