@@ -3,50 +3,44 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M4.2`
-- **Title:** Implement `SpellChecker` (`libhunspell` via on-demand `QSyntaxHighlighter` + toolbar toggle button, FR-19)
+- **ID:** `M4.3`
+- **Title:** Implement `BackupService` (Online Backup API, up to 2 rotated copies, `.tmp` + atomic `rename()`, FR-26/NFR-19)
 
 ## Allowed Reading (Strict)
-- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/services/SpellChecker.h`, `src/ui/MainToolbar.h`, `src/ui/MainToolbar_Sections.cpp`, `src/ui/NoteEditor.h`, `src/ui/NoteEditor.cpp`, `src/ui/MainWindow.h`, `src/ui/MainWindow.cpp`
-- **Header only (API contract — do NOT read `.cpp`):** `src/ui/NoteDocument.h`, `src/utils/Types.h`
-- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/living/SPEC.md` (`FR-19`, `NFR-20`), `docs/living/ARCHITECTURE.md` (`SpellChecker` contract), `CMakeLists.txt` (`STE_SERVICE_SOURCES` and `hunspell` link targets), `tests/CMakeLists.txt` (test registration pattern)
+- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/persistence/BackupService.h`, `src/persistence/DatabaseWorker.h`, `src/persistence/DatabaseWorker.cpp`, `src/persistence/SqliteConnection.h`
+- **Header only (API contract — do NOT read `.cpp`):** `src/utils/Types.h`, `src/utils/SecureBuffer.h`
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/living/SPEC.md` (`FR-26`, `NFR-19`), `docs/living/DATA_MODEL.md` (`Automatic Backup Policy`), `docs/living/ARCHITECTURE.md` (`4.4 Safe Shutdown and Backups`), `CMakeLists.txt` (`STE_PERSISTENCE_SOURCES`), `tests/CMakeLists.txt` (test registration pattern)
 
 ## Scope and Deliverables
-1. **`SpellChecker` Service (`src/services/SpellChecker.h`, `src/services/SpellChecker.cpp`, `CMakeLists.txt`):**
-   - Implement `ste::SpellChecker` inheriting `QSyntaxHighlighter` backed by `libhunspell` (`std::unique_ptr<Hunspell>` RAII ownership, zero raw `new`/`delete`).
-   - Support `loadDictionary(const QString& affPath, const QString& dicPath)`, `isDictionaryLoaded() const`, `setEnabled(bool enabled)`, `isEnabled() const`, `isWordMisspelled(const QString& word) const`, `suggestions(const QString& word) const`, and `addWord(const QString& word)` (session-local ignore/add).
-   - Provide a lightweight dictionary discovery helper (`discoverSystemDictionaries()` / `loadDefaultDictionary()`) searching standard local/system paths (e.g. `<appDir>/dictionaries`, `/usr/share/hunspell`) without throwing or blocking when no dictionary is installed.
-   - In `highlightBlock(const QString& text)`: return immediately when disabled or no dictionary is loaded (zero CPU overhead when off); otherwise tokenize alphabetic words (skipping URLs/numbers) and apply a discreet red wavy underline (`QTextCharFormat::SpellCheckUnderline`) to misspelled words without mutating `QTextDocument` HTML or Undo/Redo history.
-   - Register `src/services/SpellChecker.cpp` under `STE_SERVICE_SOURCES` in `CMakeLists.txt`.
-2. **Editor Integration & Context Menu Suggestions (`src/ui/NoteEditor.h`, `src/ui/NoteEditor.cpp`):**
-   - Attach an on-demand `SpellChecker` to `NoteEditor` that follows `setActiveNoteDocument(NoteDocument* doc)` (`setDocument(...)`) while preserving its enabled state and loaded dictionary across note switches.
-   - Expose `setSpellCheckEnabled(bool enabled)`, `isSpellCheckEnabled() const`, and `spellChecker() const`.
-   - When spell checking is enabled and the user opens the editor context menu (`createEditorContextMenu(pos)`) on a misspelled word, prepend up to 5 spelling suggestions (clicking a suggestion replaces that word via a single undoable edit block) plus an `"Ignore Word"` action.
-3. **Toolbar Toggle & MainWindow Wiring (`src/ui/MainToolbar.h`, `src/ui/MainToolbar_Sections.cpp`, `src/ui/MainWindow.h`, `src/ui/MainWindow.cpp`):**
-   - Add a compact checkable spell-check toggle button (`spellCheckButton`, e.g. `"ABC"` with tooltip `"Toggle spell check"`) on `MainToolbar` emitting `spellCheckToggled(bool enabled)` and exposing `setSpellCheckChecked(bool checked)`.
-   - Wire `MainToolbar::spellCheckToggled` to `NoteEditor::setSpellCheckEnabled` in `MainWindow::wireToolbarToEditor()` (disabled by default on startup for zero idle overhead, NFR-20).
-4. **Headless Tests (`tests/test_spell_checker.cpp`, `tests/CMakeLists.txt`):**
-   - Register `test_spell_checker` with `QT_QPA_PLATFORM=offscreen`.
-   - Create a minimal synthetic Hunspell `.aff`/`.dic` dictionary inside `QTemporaryDir` so tests are 100% deterministic and do not depend on host system dictionaries.
-   - Test `SpellChecker::loadDictionary()`, `isWordMisspelled()`, `suggestions()`, `addWord()`, and `highlightBlock()` enabled vs. disabled behavior.
-   - Test `NoteEditor` spell-check toggle, document switching persistence, zero mutation of `toLogicalHtml()` / undo stack from highlighting, and context-menu suggestion replacement.
-   - Test `MainWindow` / `MainToolbar` toggle button wiring.
+1. **`BackupService` Implementation (`src/persistence/BackupService.h`, `src/persistence/BackupService.cpp`, `CMakeLists.txt`):**
+   - Implement `BackupService::createAtomicBackup(SqliteConnection& source, const QString& backupDir, const QString& baseName, int maxBackups)` using the SQLite Online Backup API (`sqlite3_backup_init` / `sqlite3_backup_step` / `sqlite3_backup_finish`) wrapped in RAII (zero raw `new`/`delete`, guaranteed `sqlite3_backup_finish` on all exit paths).
+   - Clamp `maxBackups` to `0..2` (0 disables backup creation and returns success with an empty path; 1 keeps `<baseName>.bak1.db`; 2 rotates `<baseName>.bak1.db` -> `<baseName>.bak2.db` and promotes new backup to `<baseName>.bak1.db`).
+   - Open the encrypted destination database (`<backupDir>/<baseName>.bak1.db.tmp`) using SQLCipher with the same passphrase/key or SQLCipher-compatible online backup target (verify via SQLCipher `sqlite3_backup_init` semantics on encrypted DBs — if SQLCipher requires setting the destination key or `VACUUM INTO` / key transfer, verify and ensure the resulting `.bak1.db` is encrypted and readable with the same passphrase, never plaintext!).
+   - Flush and `fsync()` the temporary `.tmp` file (and parent directory where applicable) before performing atomic POSIX `rename()` so a mid-backup failure never destroys an existing `.bak1.db` or `.bak2.db`. Clean up any stale `.tmp` file on failure.
+   - Register `src/persistence/BackupService.cpp` under `STE_PERSISTENCE_SOURCES` in `CMakeLists.txt`.
+2. **`DatabaseWorker` Shutdown Backup Hook (`src/persistence/DatabaseWorker.h`, `src/persistence/DatabaseWorker.cpp`):**
+   - Add an async `createBackup(const QString& backupDir, const QString& baseName, int maxBackups)` slot (and/or close-time backup hook with `PRAGMA quick_check` per Architecture §4.4) on `DatabaseWorker`, emitting `backupCompleted(bool ok, const QString& backupPath, const QString& error)`.
+   - Ensure backup execution runs strictly on the Worker Thread (never blocking the UI Thread).
+3. **Unit & Integration Tests (`tests/test_backup_service.cpp`, `tests/CMakeLists.txt`):**
+   - Register `test_backup_service` in `tests/CMakeLists.txt`.
+   - Test creating an encrypted WAL-mode database with nodes/content, running `BackupService::createAtomicBackup()` with `maxBackups = 2`:
+     - Verify `.bak1.db` is created, no leftover `.tmp` file remains, and `.bak1.db` opens with the original passphrase and passes `PRAGMA quick_check` with intact data (and fails to open with a wrong passphrase, proving encryption is preserved).
+     - Modify the source DB and run a second backup: verify rotation (`bak1` -> `bak2`, new data in `bak1`, older data preserved in `bak2`).
+     - Run a third backup: verify cap at 2 copies (no `bak3` created).
+     - Test `maxBackups = 0` (no files created) and invalid/unwritable backup directory error handling without destroying existing backups.
+   - Test `DatabaseWorker::createBackup()` asynchronously via `QSignalSpy`.
 
 ## Files Allowed to Create/Edit
 - `CMakeLists.txt`
-- `src/services/SpellChecker.h`
-- `src/services/SpellChecker.cpp`
-- `src/ui/MainToolbar.h`
-- `src/ui/MainToolbar_Sections.cpp`
-- `src/ui/NoteEditor.h`
-- `src/ui/NoteEditor.cpp`
-- `src/ui/MainWindow.h`
-- `src/ui/MainWindow.cpp`
+- `src/persistence/BackupService.h`
+- `src/persistence/BackupService.cpp`
+- `src/persistence/DatabaseWorker.h`
+- `src/persistence/DatabaseWorker.cpp`
 - `tests/CMakeLists.txt`
-- `tests/test_spell_checker.cpp`
+- `tests/test_backup_service.cpp`
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `SpellChecker` uses `libhunspell` via RAII (`std::unique_ptr`), highlights misspelled words via `QSyntaxHighlighter` only when enabled, and never mutates `toLogicalHtml()` or Undo/Redo history (FR-19, NFR-20).
-- [ ] `NoteEditor` preserves spell-check state across note switches and offers context-menu suggestions + ignore action for misspelled words.
-- [ ] `MainToolbar` provides a quick checkable spell-check toggle button wired to `NoteEditor` in `MainWindow` (FR-19).
-- [ ] `tests/test_spell_checker.cpp` passes headless (`QT_QPA_PLATFORM=offscreen`) using a self-contained temp dictionary; build has 0 errors and 0 warnings; all tests pass.
+- [ ] `BackupService::createAtomicBackup()` produces a consistent, encrypted SQLCipher copy from a live WAL-mode database via Online Backup API + `.tmp` + `fsync` + atomic `rename()` (FR-26, NFR-19).
+- [ ] Rotation caps copies at `maxBackups` (up to 2: `*.bak1.db`, `*.bak2.db`) without leaving stale `.tmp` files or corrupting existing backups on failure.
+- [ ] `DatabaseWorker::createBackup()` runs off the UI thread and reports status via `backupCompleted()`.
+- [ ] `tests/test_backup_service.cpp` passes; build has 0 errors and 0 warnings; all tests pass.
