@@ -68,8 +68,11 @@ private:
     void applyDefaultLineSpacingToRange(int position, int charsAdded);
     void ensureImageDimensionsIndexed() const;
     QImage placeholderForSize(const QSize& size) const;
+    void syncAttachedResources();
 
     QCache<ImageId, QImage> m_decodedImages;
+    QSet<ImageId> m_attachedResourceIds;
+    QSet<int> m_attachedPendingTokens;
     mutable QCache<std::uint64_t, QImage> m_placeholderCache;
     mutable QHash<ImageId, QSize> m_imageDimensions;
     mutable bool m_imageDimensionsIndexed = false;

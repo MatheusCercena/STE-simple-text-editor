@@ -242,6 +242,47 @@ private slots:
         QVERIFY(!editor.noteDocument()->isModified());
         QVERIFY(!session.isDirty());
     }
+
+    void resourceCacheOverridesPlaceholderAndReleasesMemoryOnUnload() {
+        NoteDocument doc;
+        doc.setHtml(
+            QStringLiteral("<p><img src=\"db://img/202\" width=\"240\" height=\"160\"></p>"));
+        doc.setModified(false);
+
+        const QUrl url(QStringLiteral("db://img/202"));
+
+        // 1. First resource() call populates QTextDocument's internal cachedResources with
+        //    the lightweight monochrome placeholder.
+        const QImage initialImg =
+            qvariant_cast<QImage>(doc.resource(QTextDocument::ImageResource, url));
+        QCOMPARE(initialImg.size(), QSize(240, 160));
+        QCOMPARE(initialImg.format(), QImage::Format_Mono);
+
+        // 2. Registering the decoded image must override the cached placeholder via resource().
+        QImage decoded = makeSolidImage(240, 160, QColor(0xEE, 0x55, 0x11));
+        QVERIFY(decoded.isDetached());
+        doc.registerDecodedImage(202, decoded);
+        QVERIFY(!decoded.isDetached()); // Document cache now shares the pixel buffer.
+        QVERIFY(!doc.isModified());
+
+        {
+            const QImage rendered =
+                qvariant_cast<QImage>(doc.resource(QTextDocument::ImageResource, url));
+            QCOMPARE(rendered.size(), QSize(240, 160));
+            QCOMPARE(rendered.pixelColor(10, 10), QColor(0xEE, 0x55, 0x11));
+        }
+
+        // 3. Unloading must release every COW reference held by NoteDocument and QTextDocument.
+        QVERIFY(doc.retainOnlyDecodedImages(QSet<ImageId>{}));
+        QVERIFY(!doc.isModified());
+        QVERIFY(decoded.isDetached());
+
+        // 4. After unloading, resource() falls back to the lightweight placeholder again.
+        const QImage afterUnload =
+            qvariant_cast<QImage>(doc.resource(QTextDocument::ImageResource, url));
+        QCOMPARE(afterUnload.size(), QSize(240, 160));
+        QCOMPARE(afterUnload.format(), QImage::Format_Mono);
+    }
 };
 
 } // namespace ste

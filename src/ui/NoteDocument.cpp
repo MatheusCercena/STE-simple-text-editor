@@ -67,6 +67,14 @@ std::uint64_t placeholderSizeKey(const QSize& size) {
     return (w << 32U) | h;
 }
 
+QUrl imageUrlForId(ImageId id) {
+    return QUrl(QStringLiteral("db://img/%1").arg(id));
+}
+
+QUrl pendingUrlForToken(int tempToken) {
+    return QUrl(QStringLiteral("db://img/pending_%1").arg(tempToken));
+}
+
 } // namespace
 
 NoteDocument::NoteDocument(QObject* parent) : QTextDocument(parent) {
@@ -102,12 +110,18 @@ std::size_t NoteDocument::imageCacheUsedBytes() const noexcept {
 
 void NoteDocument::setImageCacheLimitBytes(std::size_t bytes) {
     m_decodedImages.setMaxCost(clampToQsizetype(bytes));
+    syncAttachedResources();
 }
 
 void NoteDocument::clearImageCache() {
     m_decodedImages.clear();
     m_placeholderCache.clear();
     m_pendingImages.clear();
+    syncAttachedResources();
+    for (const int token : m_attachedPendingTokens) {
+        addResource(QTextDocument::ImageResource, pendingUrlForToken(token), QVariant{});
+    }
+    m_attachedPendingTokens.clear();
 }
 
 void NoteDocument::registerDecodedImage(ImageId id, const QImage& image) {
@@ -118,12 +132,19 @@ void NoteDocument::registerDecodedImage(ImageId id, const QImage& image) {
     const qsizetype cost = std::max<qsizetype>(1, static_cast<qsizetype>(image.sizeInBytes()));
     if (cost > m_decodedImages.maxCost()) {
         m_decodedImages.remove(id);
+        syncAttachedResources();
         return;
     }
 
     // QCache::insert always takes ownership of the passed pointer (deleting it if rejected).
     auto entry = std::make_unique<QImage>(image);
-    m_decodedImages.insert(id, entry.release(), cost);
+    if (m_decodedImages.insert(id, entry.release(), cost)) {
+        // Publish into QTextDocument's explicit resource table so QTextDocument::resource()
+        // serves the decoded image ahead of any previously cached placeholder in cachedResources.
+        addResource(QTextDocument::ImageResource, imageUrlForId(id), QVariant::fromValue(image));
+        m_attachedResourceIds.insert(id);
+    }
+    syncAttachedResources();
 }
 
 bool NoteDocument::hasDecodedImage(ImageId id) const {
@@ -142,6 +163,9 @@ bool NoteDocument::retainOnlyDecodedImages(const QSet<ImageId>& keepIds) {
             removedAny = m_decodedImages.remove(id) || removedAny;
         }
     }
+    if (removedAny) {
+        syncAttachedResources();
+    }
     return removedAny;
 }
 
@@ -150,9 +174,15 @@ void NoteDocument::registerPendingImage(int tempToken, const QImage& image) {
         return;
     }
     m_pendingImages.insert(tempToken, image);
+    addResource(QTextDocument::ImageResource, pendingUrlForToken(tempToken),
+                QVariant::fromValue(image));
+    m_attachedPendingTokens.insert(tempToken);
 }
 
 QImage NoteDocument::takePendingImage(int tempToken) {
+    if (m_attachedPendingTokens.remove(tempToken)) {
+        addResource(QTextDocument::ImageResource, pendingUrlForToken(tempToken), QVariant{});
+    }
     return m_pendingImages.take(tempToken);
 }
 
@@ -160,7 +190,7 @@ bool NoteDocument::resolvePendingImage(int tempToken, ImageId finalId) {
     if (finalId <= 0) {
         return false;
     }
-    const QImage pending = m_pendingImages.take(tempToken);
+    const QImage pending = takePendingImage(tempToken);
     if (pending.isNull()) {
         return false;
     }
@@ -465,6 +495,17 @@ QImage NoteDocument::placeholderForSize(const QSize& size) const {
         m_placeholderCache.insert(key, entry.release(), cost);
     }
     return placeholder;
+}
+
+void NoteDocument::syncAttachedResources() {
+    for (auto it = m_attachedResourceIds.begin(); it != m_attachedResourceIds.end();) {
+        if (!m_decodedImages.contains(*it)) {
+            addResource(QTextDocument::ImageResource, imageUrlForId(*it), QVariant{});
+            it = m_attachedResourceIds.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 } // namespace ste
