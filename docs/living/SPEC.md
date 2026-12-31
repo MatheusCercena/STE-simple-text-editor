@@ -265,4 +265,4 @@ NFR-22 - Hardware instrumentation and benchmarking during development:
   - RAM and leaks: Heaptrack, Valgrind (Massif/Memcheck), and debug builds with AddressSanitizer (ASan) + UndefinedBehaviorSanitizer (UBSan).
   - Disk I/O: iotop, strace (fsync/write counts during auto-save), and SQLite internal metrics (sqlite3_db_status).
   - GPU/VRAM: radeontop / intel_gpu_top / nvidia-smi to validate residual usage of the Qt Widgets raster backend.
-  - Automated microbenchmarks (Google Benchmark) for libwebp compression, opening a 10,000+ node tree, and FTS5 search latency.
+  - Automated microbenchmarks using `Qt6::Test` (`tests/bench_performance.cpp`, see ADR 0010; avoids external benchmark packages) for libwebp compression, opening a 10,000+ node tree, and FTS5 search latency.
