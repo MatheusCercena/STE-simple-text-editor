@@ -3,21 +3,19 @@
 * **Date:** 2026-12-30
 * **Status:** READY
 * **Current milestone:** M6 — Native Arch Distribution & Release (`v1.0.0`)
-* **Last green commit:** `4c232fb` (`perf(app): apply wave-2 memory optimizations (#1-#12)`)
-* **Last completed step:** SDD scope refactor deferring portable packaging (`M6.3` / `FR-29`) to post-`v1.0.0` (`ADR 0008`)
+* **Last green commit:** `a8b8fa9` (`feat(app): add native XDG AppPaths and INI-backed AppConfig`)
+* **Last completed task:** `M6.1a` — Implemented native XDG `AppPaths` and INI-backed `AppConfig` + `test_app_paths_config`
 
 ## Build and Test Status
-* **Docs-only refactor:** No production code or CMake build files modified in this step; prior green checks remain:
-* **Format & Allocator Audit:** `clang-format --dry-run --Werror` clean; `malloc_trim`/`mallopt`/`<malloc.h>` strictly in `src/utils/MemoryTuning.cpp`
-* **Debug (`debug`):** 32/33 passed first run; `test_exporters` flake passed on immediate rerun (`1/1`)
-* **ASan/LSan (`debug-asan`):** Passing (`33/33`, 0 errors/warnings/leaks)
-* **Release (`release`):** Passing (`33/33`, `O3 + LTO`)
+* **Format:** `clang-format --dry-run --Werror` clean on all new `.h`/`.cpp` files.
+* **Debug (`debug`):** Built with 0 errors and 0 warnings (`CCACHE_DISABLE=1` in sandbox).
+* **Tests:** 34/34 passing (`32/34` first run; `test_database_worker` and `test_sidebar_tree` hit 5s wait flake and passed on immediate rerun in `1.27s` and `0.46s`). `test_app_paths_config` passed (`0.04s`).
 
 ## Current Open Items / Blockers
-* **Decision recorded (`ADR 0008`):** `v1.0.0` targets native Arch Linux only; portable mode (`M6.3`, `portable.flag`, adjacent INI/fonts/dicts) is deferred to `v1.1.0+` — handoff saved in `docs/working/archive/M6_PORTABLE_HANDOFF.md`.
-* **Deferred cleanup / note:** `CMakeLists.txt` still has `VERSION 0.0.1` and no `install()` rules (handled in `M6.2`); `MainWindow.cpp:399` mentions portable mode in missing-dictionary dialog.
+* **Align defaults in `M6.1b`:** Verify `AppConfig` default constants (`kDefaultSpellCheckEnabled=false`, `kDefaultPasteRichPrompt=false`, `kDefaultToolbarPinned=true`, `kDefaultTrashRetentionDays=30`) against `MainWindow` initial values when wiring.
+* **Deferred cleanup / note:** `MainWindow.cpp:399` mentions portable mode in missing-dictionary dialog (scheduled in `M6.1b`). `CMakeLists.txt` still has `VERSION 0.0.1` and no `install()` rules (handled in `M6.2`).
+* **File-size note:** `MainWindow_Session.cpp` is `1217` lines; keep `M6.1b` edits localized.
 * **Untracked:** `ste_gui_report.txt` and `ste_gui_session.zst` remain untracked (do not commit).
 
-## Next Steps (to `v1.0.0` Native Arch Build)
-* `M6.1a` (active): Implement native XDG `AppPaths` and `AppConfig` (`QStandardPaths`, `QSettings::IniFormat`) + unit tests.
-* `M6.1b` -> `M6.2` (`install()`, `.desktop`, icons, `PKGBUILD`) -> `cmake --preset release`, `ctest --preset release --output-on-failure`, `makepkg` -> `M6.4` -> `M6.5` (`v1.0.0`).
+## Next Task
+* `M6.1b`: Wire native `AppPaths` and `AppConfig` across `main.cpp` and `MainWindow` with offscreen tests

@@ -3,51 +3,40 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M6.1a`
-- **Title:** Implement native XDG `AppPaths` and `AppConfig` (`QStandardPaths`, `QSettings::IniFormat`, and unit tests)
+- **ID:** `M6.1b`
+- **Title:** Wire native `AppPaths` and `AppConfig` across `main.cpp` and `MainWindow` with offscreen tests
 
-> **Scope note (ADR 0008):** Portable mode (`portable.flag`, adjacent local INI, portable `fonts/`/`dictionaries/`, and `M6.3`) is **deferred to post-`v1.0.0`**. See `docs/living/adr/0008-defer-portable-packaging.md` and `docs/working/archive/M6_PORTABLE_HANDOFF.md`.
+> **Scope note (ADR 0008):** Portable mode (`portable.flag`, adjacent local INI, portable `fonts/`/`dictionaries/`, and `M6.3`) is **deferred to post-`v1.0.0`**. See `docs/living/adr/0008-defer-portable-packaging.md`.
 
 ## Allowed Reading (Strict)
-- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/utils/Types.h`
+- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/app/AppPaths.h`, `src/app/AppConfig.h`, `src/main.cpp`, `src/ui/MainWindow.h`, `src/ui/MainWindow.cpp`, `src/ui/MainWindow_Session.cpp`
 - **Header only (API contract — do NOT read `.cpp`):** `src/persistence/BackupService.h`, `src/services/SpellChecker.h`
-- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/living/SPEC.md` (`NFR-03`, `FR-14`, `FR-26`), `docs/living/adr/0008-defer-portable-packaging.md`, `CMakeLists.txt` (`STE_APP_SOURCES`), `tests/CMakeLists.txt` (test registration block), `src/ui/MainWindow_Session.cpp` (`QSettings` keys)
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/living/SPEC.md` (`NFR-03`, `FR-14`, `FR-26`), `docs/living/adr/0008-defer-portable-packaging.md`, `tests/test_vault_lifecycle.cpp` (`QSettings` / backup / vault dir assertions), `tests/CMakeLists.txt` (`test_vault_lifecycle`)
 
 ## Scope and Deliverables
-1. **Implement `src/app/AppPaths.{h,cpp}` (`ste::AppPaths`):**
-   - Resolve **native Linux XDG / `QStandardPaths`** paths only (`NFR-03`, `ADR 0008`), with an explicit base-directory overload (`resolve(const QString& configBaseDir, const QString& dataBaseDir)` or equivalent) for deterministic unit testing in `QTemporaryDir`.
-   - Provide clean, documented path getters:
-     - `configDir()` (`QStandardPaths::AppConfigLocation`).
-     - `configFilePath()` (`<configDir>/settings.ini`).
-     - `dataDir()` (`QStandardPaths::AppDataLocation`).
-     - `defaultVaultsDir()` (`<dataDir>/vaults`).
-     - `backupsDir()` (`<dataDir>/backups`).
-   - Provide a helper `ensureUserDirs()` that creates writable XDG app directories without throwing (returns `bool` or `Result<void>`).
-   - Do **not** add `portable.flag` detection, adjacent `<appDir>/settings.ini`, or portable `fonts/`/`dictionaries/` paths in `v1.0.0`.
-2. **Implement `src/app/AppConfig.{h,cpp}` (`ste::AppConfig`):**
-   - Wrap `QSettings(paths.configFilePath(), QSettings::IniFormat)` (file-backed, deterministic across desktop environments).
-   - Expose typed getters/setters aligned with existing application settings (`lastVaultPath` / `vault/lastDatabasePath`, `spellCheckLanguage` / `spell/language`, `spellCheckEnabled`, `pasteRichPrompt`, `maxBackups` / `storage/maxBackups`, `trashRetentionDays` / `storage/trashRetentionDays`, `toolbarPinned`, `sync()`).
-   - Check and align exact key names with `src/ui/MainWindow_Session.cpp` (`vault/lastDatabasePath`, `storage/trashRetentionDays`, `storage/maxBackups`, `spell/language`) to avoid silent settings loss during `M6.1b` wiring.
-   - Provide an injectable/path-based constructor so unit tests run strictly in isolated `QTemporaryDir`s without touching real `~/.config` or `~/.local`.
-3. **Register & test:**
-   - Add `src/app/AppPaths.cpp` and `src/app/AppConfig.cpp` to `STE_APP_SOURCES` in `CMakeLists.txt`.
-   - Add `tests/test_app_paths_config.cpp` registered in `tests/CMakeLists.txt` testing:
-     - Exact native XDG path resolution for config, vaults, and backups (via `QStandardPaths` and overridden temp dirs).
-     - `ensureUserDirs()` directory creation and failure safety.
-     - `AppConfig` INI round-trip persistence, reload in a new instance, empty/corrupt key defaults, and `sync()` isolation in `QTemporaryDir`.
-     - Zero mutation of real `~/.config` or `~/.local` during tests.
+1. **Bootstrap native paths and config in `src/main.cpp`:**
+   - After configuring `QApplication` metadata, call `ste::AppPaths::resolve()` and `ensureUserDirs()` (logging/handling failure cleanly without crashing or throwing).
+   - Instantiate `ste::AppConfig` backed by `paths.configFilePath()` (`QSettings::IniFormat`) and pass/inject `AppPaths` and `AppConfig` into `MainWindow` (preserving testability without touching real `~/.config` or `~/.local`).
+2. **Wire `AppPaths` and `AppConfig` in `MainWindow` (`MainWindow.h`, `MainWindow.cpp`, `MainWindow_Session.cpp`):**
+   - Replace raw `QSettings` usage in `MainWindow_Session.cpp` (`readLastDatabasePath`, `saveLastDatabasePath`, `loadPersistedPreferences`, `setSpellCheckLanguage`, `setTrashRetentionDays`, `setMaxBackups`) with `ste::AppConfig`, keeping exact key compatibility (`vault/lastDatabasePath`, `spell/language`, `storage/maxBackups`, `storage/trashRetentionDays`).
+   - Route default vault directory (`paths.defaultVaultsDir()`) and backup directory (`paths.backupsDir()` passed to `BackupService::createAtomicBackup`) through `ste::AppPaths`.
+   - Confirm `SpellChecker` uses native system Hunspell dictionary discovery (no portable directory assumption), and update the missing-dictionary dialog text around `MainWindow.cpp:399` to remove the outdated portable-mode reference (`ADR 0008`).
+   - Check `AppConfig` default constants (`kDefaultSpellCheckEnabled`, `kDefaultPasteRichPrompt`, `kDefaultToolbarPinned`, `kDefaultTrashRetentionDays`) against `MainWindow`'s actual initial values and align them if needed. Keep edits in `MainWindow_Session.cpp` tightly scoped (file is 1,217 lines).
+3. **Verify with offscreen tests:**
+   - Add/extend offscreen tests (in `tests/test_vault_lifecycle.cpp` or a focused test) verifying that `MainWindow` reads/writes persisted preferences strictly via injected `AppPaths`/`AppConfig` inside `QTemporaryDir`, routes backups to `paths.backupsDir()`, and never mutates real `~/.config` or `~/.local`.
 
 ## Files Allowed to Create/Edit
-- `src/app/AppPaths.h` *(new)*
-- `src/app/AppPaths.cpp` *(new)*
-- `src/app/AppConfig.h` *(new)*
-- `src/app/AppConfig.cpp` *(new)*
-- `tests/test_app_paths_config.cpp` *(new)*
-- `CMakeLists.txt`
-- `tests/CMakeLists.txt`
+- `src/main.cpp`
+- `src/app/AppConfig.h` *(only if aligning default constants with `MainWindow`)*
+- `src/ui/MainWindow.h`
+- `src/ui/MainWindow.cpp`
+- `src/ui/MainWindow_Session.cpp`
+- `tests/test_vault_lifecycle.cpp`
+- `tests/CMakeLists.txt` *(only if registering a new test target)*
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `ste::AppPaths` resolves native Linux XDG / `QStandardPaths` directories cleanly with zero `portable.flag` logic (`NFR-03`, `ADR 0008`).
-- [ ] `ste::AppConfig` persists strictly via `QSettings::IniFormat` to `configFilePath()`, supports isolated temp-dir testing, and aligns keys with existing `MainWindow_Session.cpp` usage.
-- [ ] `test_app_paths_config` covers XDG path resolution, directory creation, and INI round-trip persistence with zero side effects on user home directories.
+- [ ] `src/main.cpp` resolves native XDG `AppPaths`, calls `ensureUserDirs()`, and injects `AppPaths`/`AppConfig` (`settings.ini`) into `MainWindow`.
+- [ ] No raw `QSettings` calls remain in `MainWindow_Session.cpp`; existing key names remain compatible.
+- [ ] Default vault and backup directories route through `AppPaths`; `MainWindow.cpp` missing-dictionary dialog no longer references portable mode.
+- [ ] Offscreen tests confirm persistence round-trip and backup path routing in `QTemporaryDir` with zero mutation of user home directories.
 - [ ] Build has 0 errors and 0 warnings; all tests pass.
