@@ -31,14 +31,13 @@ jobs:
         with:
           arch: x64
 
-      - name: Install Qt 6 (MSVC 2022 x64 + qtsvg)
+      - name: Install Qt 6 (MSVC 2022 x64)
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
           host: windows
           target: desktop
           arch: win64_msvc2022_64
-          modules: qtsvg
           cache: true
 
       - name: Cache vcpkg binary artifacts
@@ -55,7 +54,8 @@ jobs:
           VCPKG_ROOT: ${{ env.VCPKG_INSTALLATION_ROOT }}
         run: |
           New-Item -ItemType Directory -Path "${{ github.workspace }}/.vcpkg-cache" -Force | Out-Null
-          cmake --preset win-release -DCMAKE_PREFIX_PATH="$env:Qt6_DIR"
+          $QtRoot = if ($env:QT_ROOT_DIR) { $env:QT_ROOT_DIR } else { $env:Qt6_DIR }
+          cmake --preset win-release -DCMAKE_PREFIX_PATH="$QtRoot"
 
       - name: Build (win-release)
         shell: pwsh
@@ -110,11 +110,12 @@ jobs:
       - name: Build Portable ZIP package
         shell: pwsh
         run: |
+          $QtRoot = if ($env:QT_ROOT_DIR) { $env:QT_ROOT_DIR } else { $env:Qt6_DIR }
           .\packaging\windows\package_windows.ps1 `
             -BuildDir "build/win-release" `
             -OutDir "dist/windows" `
             -Version "${{ env.STE_VERSION }}" `
-            -QtBinDir "$env:Qt6_DIR\bin" `
+            -QtBinDir (Join-Path $QtRoot "bin") `
             -FontsDir "build/win-bundle-resources/fonts" `
             -DictionariesDir "build/win-bundle-resources/dictionaries"
 
