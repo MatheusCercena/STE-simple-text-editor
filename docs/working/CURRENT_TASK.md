@@ -3,7 +3,7 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M6.4a`
+- **ID:** `M6.4`
 - **Title:** Final native requirements audit, `README.md` documentation, and native release smoke check
 
 ## Allowed Reading (Strict)

@@ -12,9 +12,8 @@
 * **Debug (`debug`):** 0 errors, 0 warnings; `ctest --preset debug` 34/34 passed (`21.37s`).
 
 ## Current Open Items / Blockers
-* **Pending product decisions (for `M6.4b`):** (1) desired starter nodes/text in `src/app/WelcomeContent.cpp`; (2) whether to bundle an optional quick-guide `.db` save in app data dir for `v1.0.0`.
 * **Sandbox note:** `ccache` needs `CCACHE_DISABLE=1` inside the standard sandbox.
-* **File-size note:** Largest prod files are `MainWindow_Session.cpp` (1214), `MainToolbar.cpp` (1039), `NoteEditor_Images.cpp` (892), `NoteEditor.cpp` (836), `MainWindow.cpp` (827), `DatabaseWorker.cpp` (811), `MainToolbar_Sections.cpp` (802) — none touched in `M6.2` or `M6.4a`.
+* **File-size note:** Largest prod files are `MainWindow_Session.cpp` (1214), `MainToolbar.cpp` (1039), `NoteEditor_Images.cpp` (892), `NoteEditor.cpp` (836), `MainWindow.cpp` (827), `DatabaseWorker.cpp` (811), `MainToolbar_Sections.cpp` (802) — none touched in `M6.2` or `M6.4`.
 
 ## Next Task
-* `M6.4a`: Final native requirements audit, `README.md` documentation, and native release smoke check
+* `M6.4`: Final native requirements audit, `README.md` documentation, and native release smoke check
