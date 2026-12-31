@@ -9,7 +9,7 @@
 ## Build and Test Status
 * **Arch Linux `debug`:** 0 warnings/errors; `ctest` **34/34 passed** (`20.81s`).
 * **Arch Linux `debug-asan` (ASan + UBSan + LSan, `CCACHE_DISABLE=1`):** 0 warnings/errors; `ctest` **34/34 passed** (`26.87s`), 0 sanitizer/leak findings.
-* **Windows x64 GitHub Actions (`.github/workflows/ci-windows.yml`, commit `27309cd`):**
+* **Windows x64 GitHub Actions (removed):** `.github/workflows/ci-windows.yml` has been removed so pushes do not trigger remote CI. Last run on commit `27309cd` before removal:
   * **Install Qt 6.8.3 (`win64_msvc2022_64`):** PASSED (`1m 25s`).
   * **Ensure Ninja & vcpkg environment (`VCPKG_ROOT` + `ninja.exe` + `cl.exe`):** PASSED.
   * **Configure (`win-release` with MSVC 2022 + Qt 6.8.3 + `vcpkg` manifest for `openssl`, `sqlcipher`, `libwebp`, `hunspell`):** PASSED.
@@ -19,7 +19,7 @@
 
 ## Current Open Items / Blockers
 * Iterating on remaining MSVC 2022 compile diagnostics via GitHub Actions is slow due to runner queue/startup overhead; user decided to pause and finish `M7.6` locally on a Windows PC.
-* Note: `.github/workflows/ci-windows.yml` triggers on pushes to `main` (and `workflow_dispatch`); if desired while iterating locally, either work on a feature branch or keep pushes to `main` after local MSVC build passes.
+* Windows build, tests, and packaging will be run locally on a native Windows PC; GitHub Actions CI is no longer used in this repository.
 * **Deferred (`v1.1.0+`):** `M6.3` Linux portable packaging (`ADR 0008`), welcome content / quick-guide review (`ADR 0009`).
 
 ## Next Task

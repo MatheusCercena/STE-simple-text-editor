@@ -51,10 +51,10 @@ On GitHub Actions (`windows-latest`), **Qt 6.8.3 install**, **vcpkg manifest dep
    * Launch `simple-text-editor.exe` outside a terminal (verify no `cmd.exe` console window).
    * Verify DWM dark title bar, `#000000` palette, bundled Noto fonts, HiDPI scaling.
    * Create/open vault in a path containing spaces & accents, test WebP image insert, spell-check (`en_US`/`pt_BR`), PDF export & DB export overwrite, backup rotation (`.bak1.db`/`.bak2.db`), `SingleInstanceLock`, and 0 network connections.
-7. **Re-verify Arch Linux (`debug` + `debug-asan` 34/34), commit, push, and confirm `.github/workflows/ci-windows.yml` passes green to produce release artifacts.**
+7. **Re-verify Arch Linux (`debug` + `debug-asan` 34/34), commit, and push.** (Windows CI workflow has been removed; validation and packaging are performed locally on a native Windows PC.)
 
 ## Allowed Reading (When Resuming)
 * `docs/living/adr/0011-windows-port-toolchain-and-platform-layer.md`
 * `CMakeLists.txt`, `CMakePresets.json`, `tests/CMakeLists.txt`, `vcpkg.json`
 * `src/ui/MainToolbar_Icons.cpp` (and any file flagged by MSVC during `cmake --build --preset win-release`)
-* `packaging/windows/package_windows.ps1`, `packaging/windows/installer.iss`, `.github/workflows/ci-windows.yml`
+* `packaging/windows/package_windows.ps1`, `packaging/windows/installer.iss`
