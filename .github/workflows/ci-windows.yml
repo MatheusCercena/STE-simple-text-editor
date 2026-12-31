@@ -48,10 +48,40 @@ jobs:
           restore-keys: |
             vcpkg-win64-
 
+      - name: Ensure Ninja and vcpkg environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          # Resolve VCPKG_ROOT from runner OS environment (not YAML ${{ env.* }})
+          $VcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
+          if ([string]::IsNullOrWhiteSpace($VcpkgRoot) -or -not (Test-Path -LiteralPath $VcpkgRoot)) {
+            $VcpkgRoot = "C:\vcpkg"
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $VcpkgRoot "scripts\buildsystems\vcpkg.cmake"))) {
+            throw "vcpkg toolchain not found under '$VcpkgRoot'."
+          }
+          "VCPKG_ROOT=$VcpkgRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          # Ensure Ninja is on PATH (prefer Visual Studio's bundled Ninja, else install via choco)
+          if (-not (Get-Command "ninja.exe" -ErrorAction SilentlyContinue)) {
+            $VsNinjaDir = if ($env:VSINSTALLDIR) {
+              Join-Path $env:VSINSTALLDIR "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+            } else { "" }
+            if ($VsNinjaDir -and (Test-Path -LiteralPath (Join-Path $VsNinjaDir "ninja.exe"))) {
+              $VsNinjaDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              $env:PATH = "$VsNinjaDir;$env:PATH"
+            } else {
+              choco install ninja --no-progress -y
+            }
+          }
+
+          Write-Host "cl.exe    : $((Get-Command cl.exe).Source)"
+          Write-Host "ninja.exe : $((Get-Command ninja.exe).Source)"
+          Write-Host "vcpkg     : $VcpkgRoot"
+
       - name: Configure (win-release)
         shell: pwsh
-        env:
-          VCPKG_ROOT: ${{ env.VCPKG_INSTALLATION_ROOT }}
         run: |
           New-Item -ItemType Directory -Path "${{ github.workspace }}/.vcpkg-cache" -Force | Out-Null
           $QtRoot = if ($env:QT_ROOT_DIR) { $env:QT_ROOT_DIR } else { $env:Qt6_DIR }
