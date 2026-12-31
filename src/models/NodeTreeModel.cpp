@@ -1,6 +1,7 @@
 #include "models/NodeTreeModel.h"
 
 #include <QByteArray>
+#include <QColor>
 #include <QMimeData>
 
 #include <algorithm>
@@ -242,6 +243,26 @@ int NodeTreeModel::columnCount(const QModelIndex& parent) const {
     return 1;
 }
 
+void NodeTreeModel::setCutNodeId(NodeId id) {
+    if (m_cutNodeId == id) {
+        return;
+    }
+    const NodeId oldId = m_cutNodeId;
+    m_cutNodeId = id;
+    if (oldId != 0) {
+        const QModelIndex oldIdx = indexForNodeId(oldId);
+        if (oldIdx.isValid()) {
+            emit dataChanged(oldIdx, oldIdx, {Qt::ForegroundRole});
+        }
+    }
+    if (m_cutNodeId != 0) {
+        const QModelIndex newIdx = indexForNodeId(m_cutNodeId);
+        if (newIdx.isValid()) {
+            emit dataChanged(newIdx, newIdx, {Qt::ForegroundRole});
+        }
+    }
+}
+
 QVariant NodeTreeModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid() || index.column() != 0) {
         return {};
@@ -252,6 +273,10 @@ QVariant NodeTreeModel::data(const QModelIndex& index, int role) const {
     }
     if (role == Qt::DisplayRole || role == Qt::EditRole) {
         return m_nodes[static_cast<std::size_t>(idx)].meta.title;
+    }
+    if (role == Qt::ForegroundRole && m_cutNodeId != 0 &&
+        m_nodes[static_cast<std::size_t>(idx)].meta.id == m_cutNodeId) {
+        return QColor{0x88, 0x88, 0x88};
     }
     return {};
 }

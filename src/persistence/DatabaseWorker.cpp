@@ -647,6 +647,28 @@ void DatabaseWorker::duplicateNode(NodeId id) {
     }
 }
 
+void DatabaseWorker::copyNodeToParent(NodeId sourceId, std::optional<NodeId> targetParentId,
+                                      int targetOrder) {
+    const QString op = QStringLiteral("copyNodeToParent");
+    try {
+        if (!ensureOpen(op)) {
+            return;
+        }
+
+        auto res = m_repo.copySubtree(sourceId, targetParentId, targetOrder);
+        if (!res.ok()) {
+            emit operationFailed(op, res.error);
+            return;
+        }
+
+        emitActiveNodes(op, *res.value);
+    } catch (const std::exception& ex) {
+        emit operationFailed(op, QString::fromUtf8(ex.what()));
+    } catch (...) {
+        emit operationFailed(op, QStringLiteral("Unknown error while pasting copied node."));
+    }
+}
+
 void DatabaseWorker::moveToTrash(NodeId id) {
     const QString op = QStringLiteral("moveToTrash");
     try {

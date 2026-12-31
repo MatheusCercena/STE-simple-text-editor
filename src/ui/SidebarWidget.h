@@ -57,6 +57,21 @@ public:
     void setConfirmationCallback(ConfirmationCallback callback);
     std::unique_ptr<QMenu> createContextMenu(const QModelIndex& index);
 
+    // Node clipboard operations (FR-11).
+    enum class NodeClipboardMode {
+        None,
+        Copy,
+        Cut,
+    };
+
+    void copyNodeToClipboard(NodeId id);
+    void cutNodeToClipboard(NodeId id);
+    bool canPasteNodeInto(std::optional<NodeId> targetParentId) const;
+    void pasteNodeInto(std::optional<NodeId> targetParentId);
+    void clearNodeClipboard();
+    NodeClipboardMode nodeClipboardMode() const noexcept { return m_clipboardMode; }
+    NodeId nodeClipboardId() const noexcept { return m_clipboardNodeId; }
+
 public slots:
     void expandAllNodes();
     void collapseAllNodes();
@@ -71,6 +86,8 @@ signals:
     void addChildRequested(ste::NodeId parentNodeId);
     void renameNodeRequested(ste::NodeId id, const QString& newTitle);
     void duplicateNodeRequested(ste::NodeId id);
+    void copyNodeToParentRequested(ste::NodeId sourceId, std::optional<ste::NodeId> targetParentId,
+                                   int targetRow);
     void moveNodeRequested(ste::NodeId sourceId, std::optional<ste::NodeId> targetParentId,
                            int targetRow);
     void moveToTrashRequested(ste::NodeId id);
@@ -101,6 +118,11 @@ private:
     HeadingIndex m_headingIndex;
     bool m_suppressNextHeadingActivate = false;
     QShortcut* m_renameShortcut = nullptr;
+    QShortcut* m_copyNodeShortcut = nullptr;
+    QShortcut* m_cutNodeShortcut = nullptr;
+    QShortcut* m_pasteNodeShortcut = nullptr;
+    NodeClipboardMode m_clipboardMode = NodeClipboardMode::None;
+    NodeId m_clipboardNodeId = 0;
     ConfirmationCallback m_confirmationCallback;
 };
 

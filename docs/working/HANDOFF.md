@@ -1,14 +1,14 @@
 # HANDOFF — Current Session State
 
 * **Date:** 2026-12-31
-* **Status:** PAUSED (deferred to native Windows PC for fast local MSVC iteration)
-* **Current milestone:** M7 — Native Windows x64 Port (`M7.0`–`M7.5` implemented and pushed; `M7.6` MSVC compile polish & Windows validation paused)
-* **Last pushed commit:** `27309cd` (`fix(ci): resolve VCPKG_ROOT from runner env and ensure Ninja is on PATH`)
-* **Last Linux-verified green code commit:** `e5a9917` (`feat(windows): implement native Windows x64 port, packaging, and CI (M7)`)
+* **Status:** Active (`UX-01`–`UX-04` implemented & verified locally; `M7.6` Windows MSVC validation remains PAUSED)
+* **Current milestone:** Post-`v1.0` UX enhancements (`UX-01`–`UX-04` done); `M7.6` paused for native Windows PC
+* **Last pushed commit:** `d83022c` (`chore(ci): remove GitHub Actions Windows CI workflow [skip ci]`)
+* **Last Linux-verified green code commit:** `e5a9917` (plus uncommitted `UX-01`–`UX-04` verified `34/34` in `debug`)
 
 ## Build and Test Status
-* **Arch Linux `debug`:** 0 warnings/errors; `ctest` **34/34 passed** (`20.81s`).
-* **Arch Linux `debug-asan` (ASan + UBSan + LSan, `CCACHE_DISABLE=1`):** 0 warnings/errors; `ctest` **34/34 passed** (`26.87s`), 0 sanitizer/leak findings.
+* **Arch Linux `debug`:** 0 warnings/errors; `ctest` **34/34 passed** (`20.85s`) after `UX-01`–`UX-04`.
+* **Arch Linux `debug-asan` (ASan + UBSan + LSan, `CCACHE_DISABLE=1`):** 0 warnings/errors; `ctest` **34/34 passed** (`26.87s`) at `e5a9917` (re-run recommended after committing `UX-01`–`UX-04` or when closing).
 * **Windows x64 GitHub Actions (removed):** `.github/workflows/ci-windows.yml` has been removed so pushes do not trigger remote CI. Last run on commit `27309cd` before removal:
   * **Install Qt 6.8.3 (`win64_msvc2022_64`):** PASSED (`1m 25s`).
   * **Ensure Ninja & vcpkg environment (`VCPKG_ROOT` + `ninja.exe` + `cl.exe`):** PASSED.

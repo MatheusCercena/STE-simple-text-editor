@@ -42,6 +42,7 @@ public slots:
     void renameNode(NodeId id, const QString& newTitle);
     void moveNode(NodeId id, std::optional<NodeId> newParentId, int newOrder);
     void duplicateNode(NodeId id);
+    void copyNodeToParent(NodeId sourceId, std::optional<NodeId> targetParentId, int targetOrder);
     void moveToTrash(NodeId id);
     void fetchTrashNodes();
     void restoreFromTrash(NodeId id);

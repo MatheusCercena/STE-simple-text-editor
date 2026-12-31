@@ -27,6 +27,7 @@
 #include <QPixmap>
 #include <QPixmapCache>
 #include <QPoint>
+#include <QPushButton>
 #include <QResizeEvent>
 #include <QScreen>
 #include <QShortcut>
@@ -230,6 +231,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             &MainWindow::renameNodeRequested);
     connect(m_sidebarWidget, &SidebarWidget::duplicateNodeRequested, this,
             &MainWindow::duplicateNodeRequested);
+    connect(m_sidebarWidget, &SidebarWidget::copyNodeToParentRequested, this,
+            &MainWindow::copyNodeToParentRequested);
     connect(m_sidebarWidget, &SidebarWidget::moveNodeRequested, this,
             &MainWindow::moveNodeRequested);
     connect(m_sidebarWidget, &SidebarWidget::moveToTrashRequested, this, [this](NodeId id) {
@@ -248,6 +251,25 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     });
 
     m_noteEditor = new NoteEditor(m_splitter);
+    m_noteEditor->setPasteMode(m_defaultPasteMode);
+    m_noteEditor->setRichPasteConfirmCallback([this]() {
+        QMessageBox box(this);
+        box.setWindowTitle(tr("Paste Rich Content"));
+        box.setText(tr("The clipboard contains formatted rich content.\n"
+                       "Do you want to paste with sanitized formatting (and offline images), "
+                       "or as plain text?"));
+        box.setStyleSheet(QStringLiteral(
+            "QMessageBox { background-color: #000000; color: #FFFFFF; }"
+            "QLabel { color: #E0E0E0; }"
+            "QPushButton { background-color: #1A1A1A; color: #FFFFFF; border: 1px solid #333333; "
+            "padding: 6px 14px; border-radius: 3px; }"
+            "QPushButton:hover { background-color: #2A2A2A; }"));
+        QPushButton* richButton = box.addButton(tr("Paste Rich"), QMessageBox::AcceptRole);
+        box.addButton(tr("Paste Plain Text"), QMessageBox::RejectRole);
+        box.setDefaultButton(richButton);
+        box.exec();
+        return box.clickedButton() == richButton;
+    });
     m_noteEditor->setStyleSheet(
         QStringLiteral(
             "QTextEdit#noteEditor { background-color: #000000; color: #FFFFFF; border: none; }"

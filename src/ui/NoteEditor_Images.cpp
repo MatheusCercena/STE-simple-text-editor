@@ -762,9 +762,84 @@ void NoteEditor::mousePressEvent(QMouseEvent* event) {
         }
 
         clearImageSelection();
+
+        if (const std::optional<int> eolPos = endOfLinePositionForEmptyClick(pos);
+            eolPos.has_value()) {
+            if (!hasFocus()) {
+                setFocus(Qt::MouseFocusReason);
+            }
+            QTextCursor cursor = textCursor();
+            const QTextCursor::MoveMode moveMode = event->modifiers().testFlag(Qt::ShiftModifier)
+                                                       ? QTextCursor::KeepAnchor
+                                                       : QTextCursor::MoveAnchor;
+            cursor.setPosition(*eolPos, moveMode);
+            setTextCursor(cursor);
+            event->accept();
+            return;
+        }
     }
 
     QTextEdit::mousePressEvent(event);
+}
+
+std::optional<int> NoteEditor::endOfLinePositionForEmptyClick(const QPointF& viewportPos) const {
+    if (document() == nullptr) {
+        return std::nullopt;
+    }
+
+    QAbstractTextDocumentLayout* layout = document()->documentLayout();
+    if (layout == nullptr) {
+        return std::nullopt;
+    }
+    (void)layout->documentSize();
+
+    const qreal scrollX = (horizontalScrollBar() != nullptr)
+                              ? static_cast<qreal>(horizontalScrollBar()->value())
+                              : 0.0;
+    const qreal scrollY =
+        (verticalScrollBar() != nullptr) ? static_cast<qreal>(verticalScrollBar()->value()) : 0.0;
+    const qreal docX = viewportPos.x() + scrollX;
+    const qreal docY = viewportPos.y() + scrollY;
+
+    for (QTextBlock block = document()->begin(); block.isValid(); block = block.next()) {
+        const QRectF blockRect = layout->blockBoundingRect(block);
+        if (docY < blockRect.top()) {
+            break;
+        }
+        if (docY > blockRect.bottom()) {
+            continue;
+        }
+
+        const QTextLayout* blockLayout = block.layout();
+        if (blockLayout == nullptr || blockLayout->lineCount() <= 0) {
+            return std::nullopt;
+        }
+
+        for (int lineIdx = 0; lineIdx < blockLayout->lineCount(); ++lineIdx) {
+            const QTextLine line = blockLayout->lineAt(lineIdx);
+            if (!line.isValid()) {
+                continue;
+            }
+            const qreal lineTop = blockRect.top() + line.y();
+            const qreal lineBottom = lineTop + line.height();
+            if (docY < lineTop || docY > lineBottom) {
+                continue;
+            }
+
+            const qreal lineEndX = blockRect.left() + line.naturalTextRect().right();
+            if (docX > lineEndX) {
+                if (lineIdx == blockLayout->lineCount() - 1) {
+                    return block.position() + std::max(0, block.length() - 1);
+                }
+                return block.position() + line.xToCursor(line.naturalTextRect().right() + 10.0,
+                                                         QTextLine::CursorOnCharacter);
+            }
+            return std::nullopt;
+        }
+        return std::nullopt;
+    }
+
+    return std::nullopt;
 }
 
 void NoteEditor::mouseMoveEvent(QMouseEvent* event) {

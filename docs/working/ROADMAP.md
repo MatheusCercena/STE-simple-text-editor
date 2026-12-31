@@ -82,6 +82,12 @@
 ## Deferred / Post-v1.0 (`v1.1.0+`)
 - [ ] **M6.3 (Deferred):** Self-contained portable release (`scripts/package_portable.sh`, `$ORIGIN/lib` RPATH, `qt.conf`, bundled Qt 6 libraries/plugins for Wayland/XCB/`imageformats`/`iconengines`, native deps, adjacent `fonts/` with Noto `.ttf` + `OFL.txt`, bundled Hunspell dictionaries, `portable.flag` detection, adjacent local `settings.ini`, isolated `ldd` validation, and portable smoke tests). See `docs/living/adr/0008-defer-portable-packaging.md` and `docs/working/archive/M6_PORTABLE_HANDOFF.md`.
 
+## Product & UX Enhancements (Post-v1.0, Cross-Platform Linux & Windows)
+- [x] **UX-01:** Click past end of line in `NoteEditor` places caret at the end of that line (supports Shift+click).
+- [x] **UX-02:** Persistable default paste mode in Settings (`FR-15`): `Plain text (default)`, `Rich text (with images)` (sanitized + offline `data:image/` & local file import), and `Ask each time`.
+- [x] **UX-03:** Redesign `SettingsDialog` with a left vertical navigation rail dividing settings into `Security`, `Editor`, `Spell Check`, and `Storage & Backups` sections (`FR-03`).
+- [x] **UX-04:** Sidebar tree node Copy, Cut, and Paste (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`, context menu, dimmed cut visual state, deep subtree copy via `DatabaseRepository::copySubtree`, cycle-safe cut-move) (`FR-11`).
+
 ## Product & UX Backlog TODOs
 > Deferred to post-`v1.0.0` per `docs/living/adr/0009-defer-welcome-content-and-quick-guide.md`.
 - [ ] Review default welcome note text (`src/app/WelcomeContent.cpp`) and decide which default starter nodes should appear on a fresh vault.

@@ -17,11 +17,13 @@
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QLockFile>
 #include <QMetaObject>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -81,6 +83,7 @@ private slots:
     void dialogPasswordValidationAndHygiene();
     void dialogSpellLanguageSelectorAndArchHint();
     void dialogStorageControls();
+    void dialogVerticalNavigationAndEditorPasteMode();
     void changePasswordEndToEnd();
     void encryptUnencryptedVaultInPlaceEndToEnd();
     void lockSessionFlushesClearsAndReleasesLock();
@@ -227,6 +230,48 @@ void TestSettingsDialog::dialogStorageControls() {
     QCOMPARE(trashSpy.at(0).at(0).toInt(), 0);
     QCOMPARE(backupSpy.count(), 1);
     QCOMPARE(backupSpy.at(0).at(0).toInt(), 2);
+}
+
+void TestSettingsDialog::dialogVerticalNavigationAndEditorPasteMode() {
+    ste::SettingsDialog::Options opts;
+    opts.defaultPasteMode = ste::PasteMode::PlainText;
+
+    ste::SettingsDialog dialog(opts);
+    QListWidget* nav = dialog.navListWidget();
+    QStackedWidget* stack = dialog.pagesStack();
+    QVERIFY(nav != nullptr);
+    QVERIFY(stack != nullptr);
+    QCOMPARE(nav->count(), 4);
+    QCOMPARE(stack->count(), 4);
+    QCOMPARE(nav->currentRow(), static_cast<int>(ste::SettingsDialog::SecuritySection));
+    QCOMPARE(stack->currentIndex(), static_cast<int>(ste::SettingsDialog::SecuritySection));
+
+    // Clicking/selecting each section in the left rail switches the right stacked page.
+    for (int i = 0; i < 4; ++i) {
+        nav->setCurrentRow(i);
+        QCOMPARE(stack->currentIndex(), i);
+    }
+
+    // Editor section exposes default paste mode selector and emits pasteModeChanged.
+    dialog.selectSection(ste::SettingsDialog::EditorSection);
+    QCOMPARE(stack->currentIndex(), static_cast<int>(ste::SettingsDialog::EditorSection));
+    QComboBox* pasteCombo = dialog.pasteModeComboBox();
+    QVERIFY(pasteCombo != nullptr);
+    QCOMPARE(dialog.selectedPasteMode(), ste::PasteMode::PlainText);
+
+    QSignalSpy pasteSpy(&dialog, &ste::SettingsDialog::pasteModeChanged);
+    const int richIdx = pasteCombo->findData(static_cast<int>(ste::PasteMode::RichText));
+    QVERIFY(richIdx >= 0);
+    pasteCombo->setCurrentIndex(richIdx);
+    QCOMPARE(pasteSpy.count(), 1);
+    QCOMPARE(pasteSpy.at(0).at(0).value<ste::PasteMode>(), ste::PasteMode::RichText);
+    QCOMPARE(dialog.selectedPasteMode(), ste::PasteMode::RichText);
+
+    ste::MainWindow window;
+    QCOMPARE(window.defaultPasteMode(), ste::PasteMode::PlainText);
+    window.setDefaultPasteMode(ste::PasteMode::RichText);
+    QCOMPARE(window.defaultPasteMode(), ste::PasteMode::RichText);
+    QCOMPARE(window.noteEditor()->pasteMode(), ste::PasteMode::RichText);
 }
 
 void TestSettingsDialog::changePasswordEndToEnd() {

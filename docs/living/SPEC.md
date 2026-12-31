@@ -24,7 +24,7 @@ FR-02 - Hamburger menu on the toolbar:
   The first button on the left of the toolbar must be a hamburger menu containing global actions: new file (create a new encrypted database), open file, save file (forcing immediate write), save as (defaulting to the system Downloads folder), export page to PDF, export database (.db), trash, and settings.
 
 FR-03 - Accessibility rule and click limit:
-  The interface must be intuitive, with few configuration options and a strict limit of at most 4 clicks to change any setting or trigger menu items (e.g., 1. click hamburger menu -> 2. Settings -> 3. desired section -> 4. change option).
+  The interface must be intuitive, with few configuration options and a strict limit of at most 4 clicks to change any setting or trigger menu items (e.g., 1. click hamburger menu -> 2. Settings -> 3. desired section -> 4. change option). The Settings dialog uses a vertical left navigation rail dividing preferences into sections (`Security`, `Editor`, `Spell Check`, `Storage & Backups`) so every option is reachable directly.
 
 FR-04 - Fixed dark theme (pure black):
   The interface must use dark mode by default with a pure black background (#000000) and high reading contrast, with no options to change the theme or UI colors.
@@ -55,11 +55,14 @@ FR-11 - Node context menu (sidebar):
   - Add child (subnode)
   - Rename node (also accessible via F2)
   - Duplicate node and its subtrees
+  - Copy node (`Ctrl+C` when tree has focus)
+  - Cut node (`Ctrl+X` when tree has focus; visually dimmed while pending paste)
+  - Paste node (`Ctrl+V` when tree has focus; pastes as child of the target node, or at root from the empty-area menu; disabled when clipboard is empty or pasting a cut node into itself/descendant)
   - Move 1 level up (make it a sibling of its parent; disabled at root)
   - Move 1 level down (make it a child of the immediately preceding sibling; disabled if there is no sibling above)
   - Delete (move to trash, with simple confirmation)
   - Delete permanently (irreversible deletion, with double confirmation)
-  Executing any context menu action or tree mutation must preserve the expansion state of all unaffected nodes (no automatic collapsing).
+  Executing any context menu action or tree mutation must preserve the expansion state of all unaffected nodes (no automatic collapsing). Copy-paste creates a deep copy of the subtree (content, image references, FTS5 entries) and keeps the copied node in the clipboard for repeated pastes; cut-paste moves the node with cycle protection and clears the clipboard.
 
 FR-12 - Trash with configurable retention:
   Soft-deleted nodes must go to an internal trash with a configurable retention period of X days. The trash must be accessible from the menu to restore nodes or empty it manually. After X days, permanent deletion occurs automatically when opening the database.
@@ -74,12 +77,16 @@ FR-13 - Essential text formatting:
   - Paragraph: alignment (left, center, right, justify), increase and decrease paragraph indent
   - Lists: bullets, arrows, and/or numbered list, switchable via a dropdown arrow next to the button
   - Text zoom: view scale adjustment from 50% to 200%
+  - Click-to-end-of-line: clicking in empty space past the last character of any visual line places the text caret at the end of that line (supporting Shift+click selection).
 
 FR-14 - Limited font pack (amended by ADR 0006):
   The font selector must offer a lean, curated set of 1 font per category across 3 categories — sans-serif (`Noto Sans`), serif (`Noto Serif`), and monospace (`Noto Sans Mono`) — with DejaVu and generic system fallbacks (`DejaVu Sans`/`sans-serif`, `DejaVu Serif`/`serif`, `DejaVu Sans Mono`/`monospace`). The `cursive` category is removed. Fonts are not embedded in the executable or committed to the repository: native Arch Linux builds (`v1.0.0`) resolve system fonts (declared in `PKGBUILD`). Portable-mode loading of `.ttf`/`.otf` files from an adjacent `<applicationDirPath>/fonts/` folder via `QFontDatabase::addApplicationFont()` is deferred to post-`v1.0.0` (ADR 0008; runtime helper already exists in `FontRegistry`). Default new-note typography is `Noto Sans` at `11 pt` (zoom default `100%`, step `10%`, range `50%`–`200%`).
 
-FR-15 - Safe paste by default (plain text):
-  When pasting external text (Ctrl+V), the default behavior must be pasting without formatting (plain text). An option must exist in settings to prompt the user asking whether to paste while keeping rich formatting (sanitized so it does not break dark mode).
+FR-15 - Default paste mode (plain text by default):
+  When pasting external text/HTML (Ctrl+V), the default behavior must be pasting without formatting (plain text only). Settings (`Editor` section) must provide a persisted default paste mode selector offering:
+  - `Plain text (no formatting)` (default): strips HTML formatting and embedded HTML images (standalone clipboard `QImage` / local image files continue to work per `FR-21`).
+  - `Rich text (with images)`: automatically inserts HTML sanitized for the `#000000` pure-black theme (`NFR-18`), importing offline `data:image/...` base64 images and local image files via the WebP pipeline while never fetching external URLs (`FR-23`).
+  - `Ask each time`: prompts the user whether to paste with sanitized rich formatting (and offline images) or as plain text.
 
 FR-16 - Curated special character insertion:
   The editor must provide a quick, lean picker containing only a curated set of 150 to 200 useful special characters (e.g., arrows, math symbols, and common bullets), without loading full Unicode maps.

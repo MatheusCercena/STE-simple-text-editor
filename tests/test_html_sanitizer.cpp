@@ -1,7 +1,10 @@
 #include "ui/NoteEditor.h"
 #include "utils/HtmlSanitizer.h"
 
+#include <QBuffer>
+#include <QImage>
 #include <QMimeData>
+#include <QSignalSpy>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextDocumentFragment>
@@ -29,6 +32,7 @@ private slots:
     void handlesMalformedMarkupAndUnclosedTagsSafely();
     void noteEditorPastesPlainTextByDefaultEvenWithHtmlMime();
     void noteEditorRichPastePromptAcceptsSanitizedHtmlOrFallsBackToPlainText();
+    void noteEditorRichPasteModeImportsOfflineDataImagesAndBlocksRemoteUrls();
 };
 
 void TestHtmlSanitizer::stripsScriptsStylesEmbedsCommentsAndEventHandlers() {
@@ -208,6 +212,36 @@ void TestHtmlSanitizer::noteEditorRichPastePromptAcceptsSanitizedHtmlOrFallsBack
     QTextCursor cursor = editor.textCursor();
     cursor.setPosition(1); // Inside "Bold".
     QVERIFY(cursor.charFormat().fontWeight() >= QFont::Bold);
+}
+
+void TestHtmlSanitizer::noteEditorRichPasteModeImportsOfflineDataImagesAndBlocksRemoteUrls() {
+    QImage sample(8, 8, QImage::Format_ARGB32);
+    sample.fill(Qt::red);
+    QByteArray pngBytes;
+    QBuffer buffer(&pngBytes);
+    QVERIFY(buffer.open(QIODevice::WriteOnly));
+    QVERIFY(sample.save(&buffer, "PNG"));
+    const QString dataUri =
+        QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64());
+
+    TestableNoteEditor editor;
+    editor.setPasteMode(ste::PasteMode::RichText);
+    QCOMPARE(editor.pasteMode(), ste::PasteMode::RichText);
+    QSignalSpy imgSpy(&editor, &ste::NoteEditor::imageInsertRequested);
+
+    QMimeData mime;
+    mime.setHtml(QStringLiteral("<p><b>Hi</b> <img src=\"%1\"> "
+                                "<img src=\"https://evil.invalid/tracker.png\"></p>")
+                     .arg(dataUri));
+    mime.setText(QStringLiteral("Hi plain"));
+
+    editor.insertFromMimeData(&mime);
+    QCOMPARE(imgSpy.count(), 1);
+    QVERIFY(editor.toPlainText().contains(QStringLiteral("Hi")));
+    QVERIFY(!editor.toHtml().contains(QStringLiteral("evil.invalid"), Qt::CaseInsensitive));
+    QTextCursor boldCursor = editor.textCursor();
+    boldCursor.setPosition(1);
+    QVERIFY(boldCursor.charFormat().fontWeight() >= QFont::Bold);
 }
 
 QTEST_MAIN(TestHtmlSanitizer)

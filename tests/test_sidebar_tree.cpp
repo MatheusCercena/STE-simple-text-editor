@@ -67,6 +67,7 @@ private slots:
     void doubleClickExpandsCollapsedAndRenamesExpandedOrLeaf();
     void deleteConfirmationsSingleAndDouble();
     void preservesExpandedBranchesAcrossMutations();
+    void contextMenuCopyCutPasteAndCycleProtection();
     void endToEndWorkerPersistenceAndTrashRoundTrip();
 };
 
@@ -631,6 +632,87 @@ void TestSidebarTree::preservesExpandedBranchesAcrossMutations() {
                                       Q_ARG(QString, QString{})));
     workerThread.quit();
     QVERIFY(workerThread.wait(5000));
+}
+
+void TestSidebarTree::contextMenuCopyCutPasteAndCycleProtection() {
+    ste::MainWindow window;
+    ste::NodeTreeModel* model = window.nodeTreeModel();
+    model->resetFromMetadata({
+        makeNode(1, std::nullopt, 0, QStringLiteral("Parent")),
+        makeNode(2, 1, 0, QStringLiteral("Child")),
+        makeNode(3, std::nullopt, 1, QStringLiteral("Target")),
+    });
+
+    // Initially paste is disabled on both node and empty menus.
+    {
+        auto menu = window.createSidebarContextMenu(model->indexForNodeId(1));
+        QAction* paste = findAction(menu.get(), QStringLiteral("pasteNodeAction"));
+        QVERIFY(paste != nullptr && !paste->isEnabled());
+        QVERIFY(findAction(menu.get(), QStringLiteral("copyNodeAction")) != nullptr);
+        QVERIFY(findAction(menu.get(), QStringLiteral("cutNodeAction")) != nullptr);
+    }
+
+    // Copy Parent -> paste enabled on Target; emits copyNodeToParentRequested and stays copyable.
+    {
+        auto menu = window.createSidebarContextMenu(model->indexForNodeId(1));
+        findAction(menu.get(), QStringLiteral("copyNodeAction"))->trigger();
+    }
+    {
+        auto menu = window.createSidebarContextMenu(model->indexForNodeId(3));
+        QAction* paste = findAction(menu.get(), QStringLiteral("pasteNodeAction"));
+        QVERIFY(paste->isEnabled());
+        QSignalSpy copySpy(&window, &ste::MainWindow::copyNodeToParentRequested);
+        paste->trigger();
+        QCOMPARE(copySpy.count(), 1);
+        QCOMPARE(copySpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{1});
+        QCOMPARE(copySpy.at(0).at(1).value<std::optional<ste::NodeId>>(),
+                 std::optional<ste::NodeId>{3});
+        QCOMPARE(copySpy.at(0).at(2).toInt(), 0);
+    }
+
+    // Copy remains available for a second paste into root (empty area).
+    {
+        auto emptyMenu = window.createSidebarContextMenu(QModelIndex{});
+        QAction* pasteRoot = findAction(emptyMenu.get(), QStringLiteral("pasteNodeAction"));
+        QVERIFY(pasteRoot != nullptr && pasteRoot->isEnabled());
+        QSignalSpy copySpy(&window, &ste::MainWindow::copyNodeToParentRequested);
+        pasteRoot->trigger();
+        QCOMPARE(copySpy.count(), 1);
+        QVERIFY(!copySpy.at(0).at(1).value<std::optional<ste::NodeId>>().has_value());
+        QCOMPARE(copySpy.at(0).at(2).toInt(), 2);
+    }
+
+    // Cut Parent -> marks Parent as cut (dimmed foreground), blocks paste into self & Child.
+    {
+        auto menu = window.createSidebarContextMenu(model->indexForNodeId(1));
+        findAction(menu.get(), QStringLiteral("cutNodeAction"))->trigger();
+    }
+    QCOMPARE(model->cutNodeId(), ste::NodeId{1});
+    QVERIFY(model->data(model->indexForNodeId(1), Qt::ForegroundRole).isValid());
+    {
+        auto selfMenu = window.createSidebarContextMenu(model->indexForNodeId(1));
+        QVERIFY(!findAction(selfMenu.get(), QStringLiteral("pasteNodeAction"))->isEnabled());
+        auto childMenu = window.createSidebarContextMenu(model->indexForNodeId(2));
+        QVERIFY(!findAction(childMenu.get(), QStringLiteral("pasteNodeAction"))->isEnabled());
+    }
+
+    // Paste cut Parent into Target -> emits moveNodeRequested and clears clipboard + dimmed state.
+    {
+        auto targetMenu = window.createSidebarContextMenu(model->indexForNodeId(3));
+        QAction* paste = findAction(targetMenu.get(), QStringLiteral("pasteNodeAction"));
+        QVERIFY(paste->isEnabled());
+        QSignalSpy moveSpy(&window, &ste::MainWindow::moveNodeRequested);
+        paste->trigger();
+        QCOMPARE(moveSpy.count(), 1);
+        QCOMPARE(moveSpy.at(0).at(0).value<ste::NodeId>(), ste::NodeId{1});
+        QCOMPARE(moveSpy.at(0).at(1).value<std::optional<ste::NodeId>>(),
+                 std::optional<ste::NodeId>{3});
+    }
+    QCOMPARE(model->cutNodeId(), ste::NodeId{0});
+    {
+        auto targetMenu = window.createSidebarContextMenu(model->indexForNodeId(3));
+        QVERIFY(!findAction(targetMenu.get(), QStringLiteral("pasteNodeAction"))->isEnabled());
+    }
 }
 
 void TestSidebarTree::endToEndWorkerPersistenceAndTrashRoundTrip() {

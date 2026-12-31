@@ -77,6 +77,7 @@ private slots:
     void noteEditorDefaultsAndZoomClampingWithTenPercentSteps();
     void noteEditorCtrlWheelZoomAndEnterExtendsDocument();
     void noteEditorJumpToBlockAndSafePlainTextPaste();
+    void noteEditorClickPastEndOfLineMovesCaretToEnd();
     void undoRedoIsScopedToActiveDocumentAndExcludesSidebarTree();
 };
 
@@ -447,6 +448,37 @@ void TestNoteEditor::undoRedoIsScopedToActiveDocumentAndExcludesSidebarTree() {
     QCOMPARE(editor->toPlainText(), QStringLiteral("Hello"));
     QCOMPARE(tree->titleForNodeId(1), QStringLiteral("Renamed Root"));
     QCOMPARE(tree->rowCount(tree->indexForNodeId(1)), 1);
+}
+
+void TestNoteEditor::noteEditorClickPastEndOfLineMovesCaretToEnd() {
+    ste::NoteEditor editor;
+    editor.resize(640, 240);
+    editor.setPlainText(QStringLiteral("Short\nSecond line here\nEnd"));
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    QApplication::processEvents();
+
+    // Place caret at the beginning of line 1 ("Short").
+    QTextCursor startCursor = editor.textCursor();
+    startCursor.setPosition(0);
+    editor.setTextCursor(startCursor);
+    QCOMPARE(editor.textCursor().position(), 0);
+
+    // Click far to the right in the empty area of line 1 ("Short").
+    const QRect firstLineRect = editor.cursorRect(startCursor);
+    const QPoint emptyRightPoint(editor.viewport()->width() - 20, firstLineRect.center().y());
+    QTest::mouseClick(editor.viewport(), Qt::LeftButton, Qt::NoModifier, emptyRightPoint);
+    QApplication::processEvents();
+    QCOMPARE(editor.textCursor().position(), 5); // End of "Short".
+
+    // Shift+click far to the right of line 2 ("Second line here") selects to EOL.
+    QTextCursor secondStart(editor.document()->findBlockByNumber(1));
+    editor.setTextCursor(secondStart);
+    const QRect secondLineRect = editor.cursorRect(secondStart);
+    const QPoint emptyRightLine2(editor.viewport()->width() - 20, secondLineRect.center().y());
+    QTest::mouseClick(editor.viewport(), Qt::LeftButton, Qt::ShiftModifier, emptyRightLine2);
+    QApplication::processEvents();
+    QCOMPARE(editor.textCursor().selectedText(), QStringLiteral("Second line here"));
 }
 
 QTEST_MAIN(TestNoteEditor)

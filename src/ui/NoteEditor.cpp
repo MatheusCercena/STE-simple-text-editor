@@ -8,6 +8,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
 #include <QApplication>
+#include <QByteArray>
 #include <QClipboard>
 #include <QColor>
 #include <QContextMenuEvent>
@@ -19,6 +20,7 @@
 #include <QMimeData>
 #include <QPalette>
 #include <QPixmap>
+#include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QShortcut>
@@ -267,8 +269,18 @@ void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
     emitFormatStateChanged();
 }
 
+void NoteEditor::setPasteMode(PasteMode mode) noexcept {
+    m_pasteMode = mode;
+    m_promptForRichPasteEnabled = (mode == PasteMode::Prompt);
+}
+
+PasteMode NoteEditor::pasteMode() const noexcept {
+    return m_pasteMode;
+}
+
 void NoteEditor::setPromptForRichPasteEnabled(bool enabled) noexcept {
     m_promptForRichPasteEnabled = enabled;
+    m_pasteMode = enabled ? PasteMode::Prompt : PasteMode::PlainText;
 }
 
 bool NoteEditor::promptForRichPasteEnabled() const noexcept {
@@ -655,6 +667,74 @@ bool NoteEditor::canInsertFromMimeData(const QMimeData* source) const {
     return QTextEdit::canInsertFromMimeData(source);
 }
 
+bool NoteEditor::insertRichHtmlWithOfflineImages(const QString& rawHtml) {
+    if (rawHtml.isEmpty()) {
+        return false;
+    }
+
+    static const QRegularExpression kImgTagPattern(
+        QStringLiteral(
+            R"re(<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))[^>]*>)re"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    bool insertedAny = false;
+    qsizetype lastPos = 0;
+
+    QRegularExpressionMatchIterator it = kImgTagPattern.globalMatch(rawHtml);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch match = it.next();
+        const QString src =
+            !match.captured(1).isEmpty()
+                ? match.captured(1)
+                : (!match.captured(2).isEmpty() ? match.captured(2) : match.captured(3));
+        const QString trimmedSrc = src.trimmed();
+
+        QImage offlineImage;
+        if (trimmedSrc.startsWith(QStringLiteral("data:image/"), Qt::CaseInsensitive)) {
+            const qsizetype base64Marker =
+                trimmedSrc.indexOf(QStringLiteral(";base64,"), 0, Qt::CaseInsensitive);
+            if (base64Marker > 0) {
+                const QByteArray payload = trimmedSrc.mid(base64Marker + 8).toLatin1();
+                const QByteArray decoded = QByteArray::fromBase64(payload);
+                if (!decoded.isEmpty()) {
+                    offlineImage.loadFromData(decoded);
+                }
+            }
+        } else if (trimmedSrc.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive)) {
+            const QUrl localUrl(trimmedSrc);
+            if (localUrl.isLocalFile()) {
+                offlineImage = loadLocalImageFile(localUrl.toLocalFile());
+            }
+        } else {
+            // Keep non-offline image tags for HtmlSanitizer (allows db://img/..., drops remote).
+            continue;
+        }
+
+        const QString htmlChunk = rawHtml.mid(lastPos, match.capturedStart() - lastPos);
+        const QString sanitizedChunk = HtmlSanitizer::sanitize(htmlChunk);
+        if (!sanitizedChunk.isEmpty()) {
+            textCursor().insertHtml(sanitizedChunk);
+            insertedAny = true;
+        }
+
+        if (!offlineImage.isNull() && insertInlineImage(offlineImage) > 0) {
+            insertedAny = true;
+        }
+        lastPos = match.capturedEnd();
+    }
+
+    if (lastPos < rawHtml.size()) {
+        const QString tailHtml = (lastPos == 0) ? rawHtml : rawHtml.mid(lastPos);
+        const QString sanitizedTail = HtmlSanitizer::sanitize(tailHtml);
+        if (!sanitizedTail.isEmpty()) {
+            textCursor().insertHtml(sanitizedTail);
+            insertedAny = true;
+        }
+    }
+
+    return insertedAny;
+}
+
 void NoteEditor::insertFromMimeData(const QMimeData* source) {
     if (source == nullptr) {
         return;
@@ -730,13 +810,14 @@ void NoteEditor::insertFromMimeData(const QMimeData* source) {
         }
     }
 
-    // Default to safe plain-text-only paste (FR-15); only insert sanitized HTML when
-    // prompting is enabled and explicitly confirmed (FR-15, NFR-18).
-    if (m_promptForRichPasteEnabled && source->hasHtml() && m_richPasteConfirmCallback &&
-        m_richPasteConfirmCallback()) {
-        const QString sanitizedHtml = HtmlSanitizer::sanitize(source->html());
-        if (!sanitizedHtml.isEmpty()) {
-            textCursor().insertHtml(sanitizedHtml);
+    // Default to safe plain-text-only paste (FR-15); insert sanitized HTML (and offline
+    // data:/local images) automatically in RichText mode or when confirmed in Prompt mode
+    // (FR-15, FR-23, NFR-18).
+    const bool allowRichPaste =
+        (m_pasteMode == PasteMode::RichText) ||
+        (m_promptForRichPasteEnabled && m_richPasteConfirmCallback && m_richPasteConfirmCallback());
+    if (allowRichPaste && source->hasHtml()) {
+        if (insertRichHtmlWithOfflineImages(source->html())) {
             return;
         }
     }

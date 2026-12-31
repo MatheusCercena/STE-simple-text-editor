@@ -98,6 +98,7 @@ public:
     SettingsDialog* settingsDialog() const noexcept;
     int trashRetentionDays() const noexcept;
     int maxBackups() const noexcept;
+    PasteMode defaultPasteMode() const noexcept;
     QString selectedSpellLocale() const;
     bool isToolbarPinned() const noexcept;
     bool isSidebarVisible() const noexcept;
@@ -131,6 +132,7 @@ public slots:
     void requestPasswordChange(std::shared_ptr<ste::SecureBuffer> newPassphrase);
     void setSpellCheckLanguage(const QString& locale, const QString& affPath,
                                const QString& dicPath);
+    void setDefaultPasteMode(ste::PasteMode mode);
     void setTrashRetentionDays(int days);
     void setMaxBackups(int count);
 
@@ -139,6 +141,8 @@ signals:
     void addChildRequested(ste::NodeId parentNodeId);
     void renameNodeRequested(ste::NodeId id, const QString& newTitle);
     void duplicateNodeRequested(ste::NodeId id);
+    void copyNodeToParentRequested(ste::NodeId sourceId, std::optional<ste::NodeId> targetParentId,
+                                   int targetRow);
     void moveNodeRequested(ste::NodeId sourceId, std::optional<ste::NodeId> targetParentId,
                            int targetRow);
     void moveToTrashRequested(ste::NodeId id);
@@ -275,6 +279,7 @@ private:
     bool m_persistLastDatabasePath = false;
     int m_trashRetentionDays = kDefaultTrashRetentionDays;
     int m_maxBackups = 2;
+    PasteMode m_defaultPasteMode = PasteMode::PlainText;
     QString m_spellLocale;
     int m_lastSidebarWidth = 260;
     bool m_toolbarPinned = true;

@@ -203,6 +203,7 @@ void TestAppPathsConfig::configDefaultsOnEmptyFile() {
     QVERIFY(cfg.spellCheckLanguage().isEmpty());
     QCOMPARE(cfg.spellCheckEnabled(), ste::AppConfig::kDefaultSpellCheckEnabled);
     QCOMPARE(cfg.pasteRichPrompt(), ste::AppConfig::kDefaultPasteRichPrompt);
+    QCOMPARE(cfg.defaultPasteMode(), ste::AppConfig::kDefaultPasteMode);
     QCOMPARE(cfg.maxBackups(), ste::AppConfig::kDefaultMaxBackups);
     QCOMPARE(cfg.trashRetentionDays(), ste::AppConfig::kDefaultTrashRetentionDays);
     QCOMPARE(cfg.toolbarPinned(), ste::AppConfig::kDefaultToolbarPinned);
@@ -224,6 +225,7 @@ void TestAppPathsConfig::configRoundTripAndReloadInNewInstance() {
         writer.setSpellCheckLanguage(QStringLiteral("  pt_BR  "));
         writer.setSpellCheckEnabled(true);
         writer.setPasteRichPrompt(true);
+        writer.setDefaultPasteMode(ste::PasteMode::RichText);
         writer.setMaxBackups(1);
         writer.setTrashRetentionDays(90);
         writer.setToolbarPinned(false);
@@ -238,7 +240,8 @@ void TestAppPathsConfig::configRoundTripAndReloadInNewInstance() {
         QCOMPARE(reader.lastVaultPath(), vaultPath);
         QCOMPARE(reader.spellCheckLanguage(), QStringLiteral("pt_BR"));
         QCOMPARE(reader.spellCheckEnabled(), true);
-        QCOMPARE(reader.pasteRichPrompt(), true);
+        QCOMPARE(reader.pasteRichPrompt(), false);
+        QCOMPARE(reader.defaultPasteMode(), ste::PasteMode::RichText);
         QCOMPARE(reader.maxBackups(), 1);
         QCOMPARE(reader.trashRetentionDays(), 90);
         QCOMPARE(reader.toolbarPinned(), false);
@@ -323,6 +326,7 @@ void TestAppPathsConfig::configFallsBackToDefaultsOnCorruptOrEmptyKeys() {
     QVERIFY(cfg.spellCheckLanguage().isEmpty());
     QCOMPARE(cfg.spellCheckEnabled(), ste::AppConfig::kDefaultSpellCheckEnabled);
     QCOMPARE(cfg.pasteRichPrompt(), ste::AppConfig::kDefaultPasteRichPrompt);
+    QCOMPARE(cfg.defaultPasteMode(), ste::AppConfig::kDefaultPasteMode);
     QCOMPARE(cfg.maxBackups(), ste::AppConfig::kDefaultMaxBackups);
     QCOMPARE(cfg.trashRetentionDays(), ste::AppConfig::kDefaultTrashRetentionDays);
     QCOMPARE(cfg.toolbarPinned(), ste::AppConfig::kDefaultToolbarPinned);

@@ -54,4 +54,11 @@ struct SearchHit {
     int matchCount = 0;
 };
 
+// Default paste behavior for external rich content (FR-15).
+enum class PasteMode {
+    PlainText = 0, // Safe default: strips HTML formatting and embedded HTML images.
+    RichText = 1,  // Inserts sanitized HTML (and offline data:/local images) automatically.
+    Prompt = 2,    // Asks before pasting rich formatting and offline images.
+};
+
 } // namespace ste

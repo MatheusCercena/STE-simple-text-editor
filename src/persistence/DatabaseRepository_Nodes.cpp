@@ -377,6 +377,21 @@ Result<NodeId> DatabaseRepository::duplicateSubtree(NodeId rootId) {
         return {std::nullopt, err};
     }
 
+    auto rootRes = detail::fetchNodeMeta(db, rootId);
+    if (!rootRes.ok()) {
+        return {std::nullopt, rootRes.error};
+    }
+    return copySubtree(rootId, rootRes.value->parentId, rootRes.value->sortOrder + 1);
+}
+
+Result<NodeId> DatabaseRepository::copySubtree(NodeId rootId, std::optional<NodeId> targetParentId,
+                                               int targetOrder) {
+    QString err;
+    sqlite3* db = detail::requireOpenDb(m_conn, err);
+    if (db == nullptr) {
+        return {std::nullopt, err};
+    }
+
     detail::Transaction tx(db);
     if (auto res = tx.begin(); !res.ok()) {
         return {std::nullopt, res.error};
@@ -385,6 +400,16 @@ Result<NodeId> DatabaseRepository::duplicateSubtree(NodeId rootId) {
     auto rootRes = detail::fetchNodeMeta(db, rootId);
     if (!rootRes.ok()) {
         return {std::nullopt, rootRes.error};
+    }
+
+    if (targetParentId.has_value()) {
+        auto parentRes = detail::fetchNodeMeta(db, *targetParentId);
+        if (!parentRes.ok()) {
+            return {std::nullopt, QStringLiteral("Target parent node not found")};
+        }
+        if (parentRes.value->isDeleted) {
+            return {std::nullopt, QStringLiteral("Cannot paste node under a trashed parent")};
+        }
     }
 
     // Collect subtree in BFS order so every parent precedes its children.
@@ -482,8 +507,8 @@ Result<NodeId> DatabaseRepository::duplicateSubtree(NodeId rootId) {
 
     for (const NodeMeta& node : subtree) {
         const std::optional<NodeId> newParent =
-            (node.id == rootId) ? node.parentId : std::optional<NodeId>(idMap.at(*node.parentId));
-        const int newOrder = (node.id == rootId) ? (node.sortOrder + 1) : node.sortOrder;
+            (node.id == rootId) ? targetParentId : std::optional<NodeId>(idMap.at(*node.parentId));
+        const int newOrder = (node.id == rootId) ? targetOrder : node.sortOrder;
 
         insertNodeRes.value->reset();
         if (!insertNodeRes.value->bindOptionalInt64(1, newParent) ||

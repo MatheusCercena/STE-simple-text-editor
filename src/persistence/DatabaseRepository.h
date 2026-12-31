@@ -28,6 +28,8 @@ public:
     Result<bool> renameNode(NodeId id, const QString& newTitle);
     Result<bool> reparentAndReorderNode(NodeId id, std::optional<NodeId> newParentId, int newOrder);
     Result<NodeId> duplicateSubtree(NodeId rootId);
+    Result<NodeId> copySubtree(NodeId rootId, std::optional<NodeId> targetParentId,
+                               int targetOrder);
 
     Result<bool> moveToTrash(NodeId id, std::int64_t timestampUtc);
     Result<bool> restoreFromTrash(NodeId id);

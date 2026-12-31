@@ -54,6 +54,9 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
     m_pendingOpenIsEncrypted = false;
     m_pendingOpenAllowPasswordRetry = false;
     updateWindowTitle();
+    if (m_sidebarWidget != nullptr) {
+        m_sidebarWidget->clearNodeClipboard();
+    }
     if (hadWorker) {
         clearEditorContent();
     }
@@ -118,6 +121,8 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
                                           &DatabaseWorker::renameNode, Qt::QueuedConnection));
     m_workerConnections.push_back(connect(this, &MainWindow::duplicateNodeRequested, worker,
                                           &DatabaseWorker::duplicateNode, Qt::QueuedConnection));
+    m_workerConnections.push_back(connect(this, &MainWindow::copyNodeToParentRequested, worker,
+                                          &DatabaseWorker::copyNodeToParent, Qt::QueuedConnection));
     m_workerConnections.push_back(connect(this, &MainWindow::moveNodeRequested, worker,
                                           &DatabaseWorker::moveNode, Qt::QueuedConnection));
     m_workerConnections.push_back(connect(this, &MainWindow::moveToTrashRequested, worker,

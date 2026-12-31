@@ -561,6 +561,10 @@ void MainWindow::loadPersistedPreferences() {
     }
     m_trashRetentionDays = m_appConfig->trashRetentionDays();
     m_maxBackups = m_appConfig->maxBackups();
+    m_defaultPasteMode = m_appConfig->defaultPasteMode();
+    if (m_noteEditor != nullptr) {
+        m_noteEditor->setPasteMode(m_defaultPasteMode);
+    }
     const QString savedLocale = m_appConfig->spellCheckLanguage();
     if (!savedLocale.isEmpty()) {
         m_spellLocale = savedLocale;
@@ -577,6 +581,10 @@ int MainWindow::trashRetentionDays() const noexcept {
 
 int MainWindow::maxBackups() const noexcept {
     return m_maxBackups;
+}
+
+PasteMode MainWindow::defaultPasteMode() const noexcept {
+    return m_defaultPasteMode;
 }
 
 QString MainWindow::selectedSpellLocale() const {
@@ -597,6 +605,7 @@ void MainWindow::openSettingsDialog() {
     options.hasOpenDatabase = m_hasOpenDatabase;
     options.isEncrypted = m_activeDbEncrypted;
     options.activeDatabasePath = m_activeDbPath;
+    options.defaultPasteMode = m_defaultPasteMode;
     options.currentSpellLocale = currentLocale;
     options.trashRetentionDays = m_trashRetentionDays;
     options.maxBackups = m_maxBackups;
@@ -608,6 +617,8 @@ void MainWindow::openSettingsDialog() {
                 &MainWindow::requestPasswordChange);
         connect(m_settingsDialog, &SettingsDialog::lockSessionRequested, this,
                 &MainWindow::lockSession);
+        connect(m_settingsDialog, &SettingsDialog::pasteModeChanged, this,
+                &MainWindow::setDefaultPasteMode);
         connect(m_settingsDialog, &SettingsDialog::spellLanguageSelected, this,
                 &MainWindow::setSpellCheckLanguage);
         connect(m_settingsDialog, &SettingsDialog::trashRetentionDaysChanged, this,
@@ -616,6 +627,7 @@ void MainWindow::openSettingsDialog() {
                 &MainWindow::setMaxBackups);
     } else {
         m_settingsDialog->setDatabaseState(m_hasOpenDatabase, m_activeDbEncrypted, m_activeDbPath);
+        m_settingsDialog->setPasteMode(m_defaultPasteMode);
         m_settingsDialog->setSecurityStatus(QString{}, false);
     }
 
@@ -708,6 +720,16 @@ void MainWindow::setSpellCheckLanguage(const QString& locale, const QString& aff
     }
 }
 
+void MainWindow::setDefaultPasteMode(PasteMode mode) {
+    m_defaultPasteMode = mode;
+    if (m_noteEditor != nullptr) {
+        m_noteEditor->setPasteMode(mode);
+    }
+    if (m_persistLastDatabasePath && m_appConfig != nullptr) {
+        m_appConfig->setDefaultPasteMode(mode);
+    }
+}
+
 void MainWindow::setTrashRetentionDays(int days) {
     m_trashRetentionDays =
         std::clamp(days, AppConfig::kTrashRetentionDaysMin, AppConfig::kTrashRetentionDaysMax);
@@ -737,6 +759,9 @@ void MainWindow::closeCurrentVault() {
     m_pendingSearchTargetNodeId.reset();
     m_pendingTargetInNodeIndex = 0;
 
+    if (m_sidebarWidget != nullptr) {
+        m_sidebarWidget->clearNodeClipboard();
+    }
     if (NodeTreeModel* model = nodeTreeModel(); model != nullptr) {
         model->resetFromMetadata({});
     }

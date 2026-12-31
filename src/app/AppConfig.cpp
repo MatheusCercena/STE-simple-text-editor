@@ -14,6 +14,7 @@ const QString kKeyLastVaultPath = QStringLiteral("vault/lastDatabasePath");
 const QString kKeySpellLanguage = QStringLiteral("spell/language");
 const QString kKeySpellEnabled = QStringLiteral("spell/enabled");
 const QString kKeyPasteRichPrompt = QStringLiteral("editor/pasteRichPrompt");
+const QString kKeyDefaultPasteMode = QStringLiteral("editor/defaultPasteMode");
 const QString kKeyMaxBackups = QStringLiteral("storage/maxBackups");
 const QString kKeyTrashRetentionDays = QStringLiteral("storage/trashRetentionDays");
 const QString kKeyToolbarPinned = QStringLiteral("ui/toolbarPinned");
@@ -68,6 +69,42 @@ bool AppConfig::pasteRichPrompt() const {
 
 void AppConfig::setPasteRichPrompt(bool enabled) {
     m_settings.setValue(kKeyPasteRichPrompt, enabled);
+}
+
+PasteMode AppConfig::defaultPasteMode() const {
+    if (!m_settings.contains(kKeyDefaultPasteMode)) {
+        return pasteRichPrompt() ? PasteMode::Prompt : kDefaultPasteMode;
+    }
+
+    const QString value = m_settings.value(kKeyDefaultPasteMode).toString().trimmed().toLower();
+    if (value == QLatin1StringView("rich")) {
+        return PasteMode::RichText;
+    }
+    if (value == QLatin1StringView("prompt")) {
+        return PasteMode::Prompt;
+    }
+    if (value == QLatin1StringView("plain")) {
+        return PasteMode::PlainText;
+    }
+    return kDefaultPasteMode;
+}
+
+void AppConfig::setDefaultPasteMode(PasteMode mode) {
+    switch (mode) {
+    case PasteMode::RichText:
+        m_settings.setValue(kKeyDefaultPasteMode, QStringLiteral("rich"));
+        m_settings.setValue(kKeyPasteRichPrompt, false);
+        break;
+    case PasteMode::Prompt:
+        m_settings.setValue(kKeyDefaultPasteMode, QStringLiteral("prompt"));
+        m_settings.setValue(kKeyPasteRichPrompt, true);
+        break;
+    case PasteMode::PlainText:
+    default:
+        m_settings.setValue(kKeyDefaultPasteMode, QStringLiteral("plain"));
+        m_settings.setValue(kKeyPasteRichPrompt, false);
+        break;
+    }
 }
 
 int AppConfig::maxBackups() const {

@@ -38,6 +38,8 @@ public:
     bool canMoveLevelDown(NodeId id) const;
     std::optional<MoveTarget> moveLevelUpTarget(NodeId id) const;
     std::optional<MoveTarget> moveLevelDownTarget(NodeId id) const;
+    void setCutNodeId(NodeId id);
+    NodeId cutNodeId() const noexcept { return m_cutNodeId; }
 
     QModelIndex index(int row, int column,
                       const QModelIndex& parent = QModelIndex()) const override;
@@ -76,6 +78,7 @@ private:
     // Contiguous node pool; index 0 is always the synthetic root node.
     std::vector<TreeNode> m_nodes;
     std::unordered_map<NodeId, int> m_nodeIndexById;
+    NodeId m_cutNodeId = 0;
 };
 
 } // namespace ste

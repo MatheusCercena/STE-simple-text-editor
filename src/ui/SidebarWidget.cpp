@@ -185,6 +185,46 @@ public:
         return QSize(opt.rect.width(), metrics.height() + kHeadingRowVerticalPaddingPx);
     }
 };
+
+// Keeps cut tree nodes dimmed even while selected or hovered (QSS :selected/:hover
+// otherwise overrides Qt::ForegroundRole with pure white).
+class SidebarTreeItemDelegate final : public QStyledItemDelegate {
+public:
+    explicit SidebarTreeItemDelegate(const NodeTreeModel* model, QObject* parent = nullptr)
+        : QStyledItemDelegate(parent), m_model(model) {}
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override {
+        if (m_model == nullptr || m_model->cutNodeId() == 0 ||
+            m_model->nodeIdForIndex(index) != m_model->cutNodeId()) {
+            QStyledItemDelegate::paint(painter, option, index);
+            return;
+        }
+
+        QStyleOptionViewItem opt{option};
+        initStyleOption(&opt, index);
+
+        const QWidget* widget = opt.widget;
+        QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
+        const QRect textRect = style->subElementRect(QStyle::SE_ItemViewItemText, &opt, widget);
+        const QString text = opt.text;
+        opt.text.clear();
+
+        style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, widget);
+
+        const QFontMetrics metrics{opt.font};
+        const QString elided = metrics.elidedText(text, opt.textElideMode, textRect.width());
+
+        painter->save();
+        painter->setFont(opt.font);
+        painter->setPen(QColor{0x88, 0x88, 0x88});
+        painter->drawText(textRect, static_cast<int>(opt.displayAlignment), elided);
+        painter->restore();
+    }
+
+private:
+    const NodeTreeModel* m_model = nullptr;
+};
 } // namespace
 
 SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) {
@@ -209,6 +249,7 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) 
     m_treeView = new SidebarTreeView(this);
     m_treeView->setObjectName(QStringLiteral("sidebarTreeView"));
     m_treeView->setModel(m_nodeTreeModel);
+    m_treeView->setItemDelegate(new SidebarTreeItemDelegate(m_nodeTreeModel, m_treeView));
     m_treeView->setHeaderHidden(true);
     m_treeView->setSelectionMode(QAbstractItemView::SingleSelection);
     m_treeView->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -277,12 +318,37 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QSplitter(Qt::Vertical, parent) 
 
     m_renameShortcut =
         new QShortcut(QKeySequence(Qt::Key_F2), m_treeView, nullptr, nullptr, Qt::WidgetShortcut);
+    m_copyNodeShortcut =
+        new QShortcut(QKeySequence::Copy, m_treeView, nullptr, nullptr, Qt::WidgetShortcut);
+    m_cutNodeShortcut =
+        new QShortcut(QKeySequence::Cut, m_treeView, nullptr, nullptr, Qt::WidgetShortcut);
+    m_pasteNodeShortcut =
+        new QShortcut(QKeySequence::Paste, m_treeView, nullptr, nullptr, Qt::WidgetShortcut);
 
     connect(m_treeView, &QWidget::customContextMenuRequested, this,
             &SidebarWidget::showContextMenu);
     connect(m_treeView, &QTreeView::doubleClicked, this, &SidebarWidget::onTreeNodeDoubleClicked);
     connect(m_renameShortcut, &QShortcut::activated, this,
             &SidebarWidget::triggerRenameCurrentNode);
+    connect(m_copyNodeShortcut, &QShortcut::activated, this, [this]() {
+        const NodeId id = m_nodeTreeModel->nodeIdForIndex(m_treeView->currentIndex());
+        if (id != 0) {
+            copyNodeToClipboard(id);
+        }
+    });
+    connect(m_cutNodeShortcut, &QShortcut::activated, this, [this]() {
+        const NodeId id = m_nodeTreeModel->nodeIdForIndex(m_treeView->currentIndex());
+        if (id != 0) {
+            cutNodeToClipboard(id);
+        }
+    });
+    connect(m_pasteNodeShortcut, &QShortcut::activated, this, [this]() {
+        const QModelIndex current = m_treeView->currentIndex();
+        const std::optional<NodeId> targetParent =
+            current.isValid() ? std::optional<NodeId>{m_nodeTreeModel->nodeIdForIndex(current)}
+                              : std::nullopt;
+        pasteNodeInto(targetParent);
+    });
     connect(m_nodeTreeModel, &NodeTreeModel::nodeMoveRequested, this,
             &SidebarWidget::moveNodeRequested);
     connect(m_nodeTreeModel, &NodeTreeModel::nodeRenameRequested, this,
@@ -319,6 +385,68 @@ void SidebarWidget::setConfirmationCallback(ConfirmationCallback callback) {
     m_confirmationCallback = std::move(callback);
 }
 
+void SidebarWidget::copyNodeToClipboard(NodeId id) {
+    if (id == 0 || !m_nodeTreeModel->indexForNodeId(id).isValid()) {
+        return;
+    }
+    m_clipboardMode = NodeClipboardMode::Copy;
+    m_clipboardNodeId = id;
+    m_nodeTreeModel->setCutNodeId(0);
+}
+
+void SidebarWidget::cutNodeToClipboard(NodeId id) {
+    if (id == 0 || !m_nodeTreeModel->indexForNodeId(id).isValid()) {
+        return;
+    }
+    m_clipboardMode = NodeClipboardMode::Cut;
+    m_clipboardNodeId = id;
+    m_nodeTreeModel->setCutNodeId(id);
+}
+
+bool SidebarWidget::canPasteNodeInto(std::optional<NodeId> targetParentId) const {
+    if (m_clipboardMode == NodeClipboardMode::None || m_clipboardNodeId == 0) {
+        return false;
+    }
+    if (!m_nodeTreeModel->indexForNodeId(m_clipboardNodeId).isValid()) {
+        return false;
+    }
+    if (targetParentId.has_value() && !m_nodeTreeModel->indexForNodeId(*targetParentId).isValid()) {
+        return false;
+    }
+    if (m_clipboardMode == NodeClipboardMode::Cut &&
+        m_nodeTreeModel->wouldCreateCycle(m_clipboardNodeId, targetParentId)) {
+        return false;
+    }
+    return true;
+}
+
+void SidebarWidget::pasteNodeInto(std::optional<NodeId> targetParentId) {
+    if (!canPasteNodeInto(targetParentId)) {
+        return;
+    }
+    const NodeId sourceId = m_clipboardNodeId;
+    const NodeClipboardMode mode = m_clipboardMode;
+    const QModelIndex parentIdx = targetParentId.has_value()
+                                      ? m_nodeTreeModel->indexForNodeId(*targetParentId)
+                                      : QModelIndex{};
+    const int targetRow = m_nodeTreeModel->rowCount(parentIdx);
+
+    if (mode == NodeClipboardMode::Cut) {
+        clearNodeClipboard();
+        emit moveNodeRequested(sourceId, targetParentId, targetRow);
+    } else if (mode == NodeClipboardMode::Copy) {
+        emit copyNodeToParentRequested(sourceId, targetParentId, targetRow);
+    }
+}
+
+void SidebarWidget::clearNodeClipboard() {
+    m_clipboardMode = NodeClipboardMode::None;
+    m_clipboardNodeId = 0;
+    if (m_nodeTreeModel != nullptr) {
+        m_nodeTreeModel->setCutNodeId(0);
+    }
+}
+
 std::unique_ptr<QMenu> SidebarWidget::createContextMenu(const QModelIndex& index) {
     if (!index.isValid()) {
         auto menu = std::make_unique<QMenu>(this);
@@ -328,6 +456,14 @@ std::unique_ptr<QMenu> SidebarWidget::createContextMenu(const QModelIndex& index
         addNodeAction->setObjectName(QStringLiteral("addRootNodeAction"));
         connect(addNodeAction, &QAction::triggered, this,
                 [this]() { emit addSiblingRequested(0); });
+
+        menu->addSeparator();
+        QAction* pasteRootAction = menu->addAction(QStringLiteral("Paste node"));
+        pasteRootAction->setObjectName(QStringLiteral("pasteNodeAction"));
+        pasteRootAction->setShortcut(QKeySequence::Paste);
+        pasteRootAction->setEnabled(canPasteNodeInto(std::nullopt));
+        connect(pasteRootAction, &QAction::triggered, this,
+                [this]() { pasteNodeInto(std::nullopt); });
         return menu;
     }
 
@@ -369,6 +505,25 @@ std::unique_ptr<QMenu> SidebarWidget::createContextMenu(const QModelIndex& index
     duplicateAction->setObjectName(QStringLiteral("duplicateNodeAction"));
     connect(duplicateAction, &QAction::triggered, this,
             [this, nodeId]() { emit duplicateNodeRequested(nodeId); });
+
+    menu->addSeparator();
+
+    QAction* copyAction = menu->addAction(QStringLiteral("Copy node"));
+    copyAction->setObjectName(QStringLiteral("copyNodeAction"));
+    copyAction->setShortcut(QKeySequence::Copy);
+    connect(copyAction, &QAction::triggered, this,
+            [this, nodeId]() { copyNodeToClipboard(nodeId); });
+
+    QAction* cutAction = menu->addAction(QStringLiteral("Cut node"));
+    cutAction->setObjectName(QStringLiteral("cutNodeAction"));
+    cutAction->setShortcut(QKeySequence::Cut);
+    connect(cutAction, &QAction::triggered, this, [this, nodeId]() { cutNodeToClipboard(nodeId); });
+
+    QAction* pasteAction = menu->addAction(QStringLiteral("Paste node (as child)"));
+    pasteAction->setObjectName(QStringLiteral("pasteNodeAction"));
+    pasteAction->setShortcut(QKeySequence::Paste);
+    pasteAction->setEnabled(canPasteNodeInto(nodeId));
+    connect(pasteAction, &QAction::triggered, this, [this, nodeId]() { pasteNodeInto(nodeId); });
 
     menu->addSeparator();
 
@@ -440,6 +595,12 @@ void SidebarWidget::applyTreeNodesUpdate(std::vector<NodeMeta> activeNodes,
     const std::vector<NodeId> expandedNodeIds = collectExpandedNodeIds();
 
     m_nodeTreeModel->resetFromMetadata(std::move(activeNodes));
+
+    if (m_clipboardNodeId != 0 && !m_nodeTreeModel->indexForNodeId(m_clipboardNodeId).isValid()) {
+        clearNodeClipboard();
+    } else if (m_clipboardMode == NodeClipboardMode::Cut && m_clipboardNodeId != 0) {
+        m_nodeTreeModel->setCutNodeId(m_clipboardNodeId);
+    }
 
     for (const NodeId id : expandedNodeIds) {
         const QModelIndex idx = m_nodeTreeModel->indexForNodeId(id);

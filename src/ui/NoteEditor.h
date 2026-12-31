@@ -104,9 +104,11 @@ public:
 
     EditorFormatState currentFormatState() const;
 
+    void setPasteMode(PasteMode mode) noexcept;
+    PasteMode pasteMode() const noexcept;
     void setPromptForRichPasteEnabled(bool enabled) noexcept;
     bool promptForRichPasteEnabled() const noexcept;
-    // Optional confirmation callback invoked when promptForRichPasteEnabled() is true
+    // Optional confirmation callback invoked when pasteMode() is PasteMode::Prompt
     // and pasted MIME data contains HTML. If unset, paste falls back to plain text.
     void setRichPasteConfirmCallback(std::function<bool()> callback);
     void setImageFilePickerCallback(std::function<QString()> callback);
@@ -192,6 +194,8 @@ private:
     void rescaleDocumentFontSizes(int fromZoomPercent, int toZoomPercent);
     void applyCharFormat(const QTextCharFormat& format);
     void emitFormatStateChanged();
+    bool insertRichHtmlWithOfflineImages(const QString& rawHtml);
+    std::optional<int> endOfLinePositionForEmptyClick(const QPointF& viewportPos) const;
     void triggerInsertImageFromFile();
     void clearClipboardImageCache();
     void clearNormalizedImageCache();
@@ -224,6 +228,7 @@ private:
     int m_wheelZoomDelta = 0;
     bool m_internalFormatUpdate = false;
     bool m_updatingVisibleImages = false;
+    PasteMode m_pasteMode = PasteMode::PlainText;
     bool m_promptForRichPasteEnabled = false;
     int m_nextPendingImageToken = 1;
     QImage m_cachedClipboardImage;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "utils/Types.h"
+
 #include <QSettings>
 #include <QString>
 
@@ -21,6 +23,7 @@ public:
 
     static constexpr bool kDefaultSpellCheckEnabled = false;
     static constexpr bool kDefaultPasteRichPrompt = false;
+    static constexpr PasteMode kDefaultPasteMode = PasteMode::PlainText;
     static constexpr bool kDefaultToolbarPinned = true;
 
     explicit AppConfig(const AppPaths& paths);
@@ -45,9 +48,13 @@ public:
     bool spellCheckEnabled() const;
     void setSpellCheckEnabled(bool enabled);
 
-    // editor/pasteRichPrompt
+    // editor/pasteRichPrompt (legacy boolean kept for compatibility)
     bool pasteRichPrompt() const;
     void setPasteRichPrompt(bool enabled);
+
+    // editor/defaultPasteMode ("plain", "rich", "prompt")
+    PasteMode defaultPasteMode() const;
+    void setDefaultPasteMode(PasteMode mode);
 
     // storage/maxBackups (clamped to [0, 2])
     int maxBackups() const;
