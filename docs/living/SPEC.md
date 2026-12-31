@@ -4,7 +4,7 @@ PRE-DEVELOPMENT SPECIFICATION - ULTRA-LIGHTWEIGHT HIERARCHICAL TEXT EDITOR
 
 1. SOFTWARE OVERVIEW
 --------------------------------------------------------------------------------
-A hierarchical rich text editor (personal notebook), 100% offline with local encryption, developed in C++ with Qt 6 (Qt Widgets) and focused on Arch Linux (supporting both native distribution and portable mode). The primary goal is extreme lightness in CPU, RAM, VRAM, and disk usage, delivering instant responsiveness and zero perceptible micro-stutters.
+A hierarchical rich text editor (personal notebook), 100% offline with local encryption, developed in C++ with Qt 6 (Qt Widgets) and focused on Arch Linux. `v1.0.0` targets native Arch Linux build and installation; portable mode is deferred to post-`v1.0.0` (ADR 0008). The primary goal is extreme lightness in CPU, RAM, VRAM, and disk usage, delivering instant responsiveness and zero perceptible micro-stutters.
 
 2. PERSONAS
 --------------------------------------------------------------------------------
@@ -76,7 +76,7 @@ FR-13 - Essential text formatting:
   - Text zoom: view scale adjustment from 50% to 200%
 
 FR-14 - Limited font pack (amended by ADR 0006):
-  The font selector must offer a lean, curated set of 1 font per category across 3 categories — sans-serif (`Noto Sans`), serif (`Noto Serif`), and monospace (`Noto Sans Mono`) — with DejaVu and generic system fallbacks (`DejaVu Sans`/`sans-serif`, `DejaVu Serif`/`serif`, `DejaVu Sans Mono`/`monospace`). The `cursive` category is removed. Fonts are not embedded in the executable or committed to the repository: native Arch Linux builds resolve system fonts (declared in the future `PKGBUILD`), and portable builds load `.ttf`/`.otf` files from an adjacent `<applicationDirPath>/fonts/` folder via `QFontDatabase::addApplicationFont()`. Default new-note typography is `Noto Sans` at `11 pt` (zoom default `100%`, step `10%`, range `50%`–`200%`).
+  The font selector must offer a lean, curated set of 1 font per category across 3 categories — sans-serif (`Noto Sans`), serif (`Noto Serif`), and monospace (`Noto Sans Mono`) — with DejaVu and generic system fallbacks (`DejaVu Sans`/`sans-serif`, `DejaVu Serif`/`serif`, `DejaVu Sans Mono`/`monospace`). The `cursive` category is removed. Fonts are not embedded in the executable or committed to the repository: native Arch Linux builds (`v1.0.0`) resolve system fonts (declared in `PKGBUILD`). Portable-mode loading of `.ttf`/`.otf` files from an adjacent `<applicationDirPath>/fonts/` folder via `QFontDatabase::addApplicationFont()` is deferred to post-`v1.0.0` (ADR 0008; runtime helper already exists in `FontRegistry`). Default new-note typography is `Noto Sans` at `11 pt` (zoom default `100%`, step `10%`, range `50%`–`200%`).
 
 FR-15 - Safe paste by default (plain text):
   When pasting external text (Ctrl+V), the default behavior must be pasting without formatting (plain text). An option must exist in settings to prompt the user asking whether to paste while keeping rich formatting (sanitized so it does not break dark mode).
@@ -127,8 +127,8 @@ FR-27 - Export node to PDF:
 FR-28 - Export database:
   Must allow exporting the full database (text + images + hierarchy) packaged as a `.db` file (ensuring pending data is flushed/consolidated before export).
 
-FR-29 - Portable release mode:
-  The application must provide a self-contained portable version where the executable, required libraries, settings, dictionaries, and backups all reside inside the program root directory (for USB drives), in addition to native builds integrated into Arch Linux.
+FR-29 - Portable release mode [Deferred to post-v1.0 — see ADR 0008]:
+  Deferred from `v1.0.0` (native Arch Linux release only). When resumed post-`v1.0.0` (target: `v1.1.0`), the application will provide a self-contained portable version where the executable, required libraries, settings, dictionaries, and backups all reside inside the program root directory (for USB drives), in addition to native builds integrated into Arch Linux. See `docs/working/archive/M6_PORTABLE_HANDOFF.md`.
 
 ================================================================================
 4. NON-FUNCTIONAL REQUIREMENTS (NFR) AND ARCHITECTURE GUIDELINES
@@ -149,7 +149,8 @@ NFR-02 - Modular architecture and design patterns:
 
 NFR-03 - Lightweight dependency and resource philosophy:
   - Strict preference for lightweight native C/C++ libraries, contiguous data structures (std::vector, QHash, QCache), and minimalist SVG vector icons embedded via Qt Resource System (qrc).
-  - Portable mode detected via a local marker (e.g., `portable.flag` in the binary directory via QCoreApplication::applicationDirPath()), routing settings (INI-format QSettings) and backups to the root folder; installed mode follows Linux XDG standards.
+  - Installed mode (`v1.0.0`) follows Linux XDG standards (`QStandardPaths`) for file-backed INI settings (`QSettings::IniFormat`), default vaults, and backups.
+  - [Deferred to post-v1.0 — see ADR 0008] Portable mode detected via a local marker (`portable.flag` in the binary directory via `QCoreApplication::applicationDirPath()`), routing settings (INI-format `QSettings`) and backups to the root folder.
 
 [B. PERFORMANCE, FLUIDITY, AND MEMORY MANAGEMENT]
 
@@ -247,7 +248,7 @@ NFR-19 - Integrity checks and safe backups (without degrading performance):
 [F. AUXILIARY LIBRARIES FOR SPECIFIC FEATURES]
 
 NFR-20 - Recommended libraries per module:
-  - Spell checker: libhunspell (C++, system dictionaries under /usr/share/hunspell on Arch or bundled in portable mode), integrated via on-demand QSyntaxHighlighter.
+  - Spell checker: libhunspell (C++, system dictionaries under /usr/share/hunspell on Arch; bundled portable dictionaries deferred to post-`v1.0.0` per ADR 0008), integrated via on-demand QSyntaxHighlighter.
   - PDF export: native Qt 6 (QPdfWriter / QPrinter in PdfFormat mode + QTextDocument::print()), with no external dependencies.
   - .db export: execute PRAGMA wal_checkpoint(TRUNCATE) before packaging the .db file.
   - Image crop/aspect-ratio editor: custom modal Qt Widgets widget (QPainter + QRubberBand / custom handles over QPixmap), keeping zero heavy external dependencies (no OpenCV).

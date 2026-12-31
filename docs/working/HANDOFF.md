@@ -2,19 +2,22 @@
 
 * **Date:** 2026-12-30
 * **Status:** READY
-* **Current milestone:** M6 — Native Arch Distribution, Portable Mode & Release (`v1.0.0`)
+* **Current milestone:** M6 — Native Arch Distribution & Release (`v1.0.0`)
 * **Last green commit:** `4c232fb` (`perf(app): apply wave-2 memory optimizations (#1-#12)`)
-* **Last completed task:** `M5.5` — Milestone M5 review gate signed off (`v0.5.0-beta.1`), M5 docs archived
+* **Last completed step:** SDD scope refactor deferring portable packaging (`M6.3` / `FR-29`) to post-`v1.0.0` (`ADR 0008`)
 
 ## Build and Test Status
+* **Docs-only refactor:** No production code or CMake build files modified in this step; prior green checks remain:
 * **Format & Allocator Audit:** `clang-format --dry-run --Werror` clean; `malloc_trim`/`mallopt`/`<malloc.h>` strictly in `src/utils/MemoryTuning.cpp`
-* **Debug (`debug`):** 1 transient flake on first run (`test_exporters`: `savedSpy.wait(5000)`); immediate rerun passed (`1/1`, 2.71 s); other 32/33 passed
-* **ASan/LSan (`debug-asan`):** Passing (`33/33`, 26.37 s, 0 errors, 0 warnings, 0 ASan/UBSan/LSan errors/leaks)
-* **Release (`release`):** Passing (`33/33`, 20.46 s, 0 errors, 0 warnings; `O3 + LTO`)
+* **Debug (`debug`):** 32/33 passed first run; `test_exporters` flake passed on immediate rerun (`1/1`)
+* **ASan/LSan (`debug-asan`):** Passing (`33/33`, 0 errors/warnings/leaks)
+* **Release (`release`):** Passing (`33/33`, `O3 + LTO`)
 
 ## Current Open Items / Blockers
-* **Decision recorded:** `M6.0-refactor` skipped per user decision; proceeding directly to `M6.1a` (split from `M6.1` for component budget).
-* **Known note / untracked:** Intermittent `test_exporters` wait timeout seen once under `debug`; `ste_gui_report.txt` and `ste_gui_session.zst` remain untracked (do not commit).
+* **Decision recorded (`ADR 0008`):** `v1.0.0` targets native Arch Linux only; portable mode (`M6.3`, `portable.flag`, adjacent INI/fonts/dicts) is deferred to `v1.1.0+` — handoff saved in `docs/working/archive/M6_PORTABLE_HANDOFF.md`.
+* **Deferred cleanup / note:** `CMakeLists.txt` still has `VERSION 0.0.1` and no `install()` rules (handled in `M6.2`); `MainWindow.cpp:399` mentions portable mode in missing-dictionary dialog.
+* **Untracked:** `ste_gui_report.txt` and `ste_gui_session.zst` remain untracked (do not commit).
 
-## Next Task
-* `M6.1a`: Implement `AppPaths` and `AppConfig` (`portable.flag` detection, local INI vs. XDG paths, and unit tests)
+## Next Steps (to `v1.0.0` Native Arch Build)
+* `M6.1a` (active): Implement native XDG `AppPaths` and `AppConfig` (`QStandardPaths`, `QSettings::IniFormat`) + unit tests.
+* `M6.1b` -> `M6.2` (`install()`, `.desktop`, icons, `PKGBUILD`) -> `cmake --preset release`, `ctest --preset release --output-on-failure`, `makepkg` -> `M6.4` -> `M6.5` (`v1.0.0`).

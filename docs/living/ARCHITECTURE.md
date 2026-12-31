@@ -2,7 +2,7 @@
 
 ## 1. Architectural Vision and Non-Negotiable Constraints
 
-A 100% offline, locally encrypted hierarchical note editor focused on zero UI latency and minimal CPU, RAM, VRAM, and disk usage on Arch Linux (native install and portable mode).
+A 100% offline, locally encrypted hierarchical note editor focused on zero UI latency and minimal CPU, RAM, VRAM, and disk usage on Arch Linux. `v1.0.0` targets native installation only; portable mode is deferred to post-`v1.0.0` (ADR 0008).
 
 **Architectural invariants:**
 * **Stack:** C++20, Qt 6 **strictly Qt Widgets** (CPU-first raster rendering via `QPainter`), CMake + Ninja.
@@ -38,7 +38,7 @@ Dependencies flow strictly top-down (lower layers never include headers from `sr
 
 | Directory | Responsibility |
 | :--- | :--- |
-| `src/app/` | Bootstrap, portable mode detection (`portable.flag`), XDG/INI paths, `QLockFile`, and session orchestration (`SessionController`). |
+| `src/app/` | Bootstrap, native XDG/INI paths (`AppPaths`, `AppConfig`), `QLockFile`, and session orchestration (`SessionController`). Portable `portable.flag` detection is deferred to post-`v1.0.0` (ADR 0008). |
 | `src/ui/` | Visual widgets, single toolbar, sidebar (tree + heading index), rich text editor, and modal dialogs. |
 | `src/models/` | Qt model for the in-memory N-ary tree (metadata only) and linear heading index vector (`HeadingIndex`). |
 | `src/services/` | Domain rules decoupled from windows: WebP pipeline (`libwebp`), LRU cache, spell checker (`libhunspell`), PDF export, and database packaging. |
@@ -69,7 +69,7 @@ The application operates with exactly **3 execution domains**:
 ## 4. Critical Execution Flows
 
 ### 4.1 Database Opening and Lifecycle
-1. On startup (outside `--demo`), `MainWindow::initializeStartupVault()` checks the persisted last-used `.db` path. If present on disk, it reopens that vault automatically; otherwise it runs the new-vault wizard (encryption choice -> default `~/.local/share/<app-name>` or custom folder -> seeds `"My first note"` welcome content). `AppPaths` (M6.1) will unify `portable.flag` local INI vs. XDG paths.
+1. On startup (outside `--demo`), `MainWindow::initializeStartupVault()` checks the persisted last-used `.db` path. If present on disk, it reopens that vault automatically; otherwise it runs the new-vault wizard (encryption choice -> default `~/.local/share/<app-name>` or custom folder -> seeds `"My first note"` welcome content). `AppPaths` (`M6.1`) unifies native Linux XDG / `QStandardPaths` locations and file-backed INI config (`portable.flag` mode is deferred to post-`v1.0.0` per ADR 0008).
 2. `SingleInstanceLock` acquires a `QLockFile` bound to the canonical `.db` file path before opening or prompting for a password.
 3. For encrypted `.db` files, `PasswordDialog` reads the passphrase directly into a `SecureBuffer` (RAII + best-effort `mlock`), retrying with an `"Incorrect password"` message if unlocking fails; unencrypted `.db` files open directly via `SqliteConnection::openUnencrypted()`.
 4. `DatabaseWorker` opens SQLCipher/SQLite, applies `sqlite3_key` when encrypted (wiping `SecureBuffer` immediately afterward), executes mandatory PRAGMAs, runs `PRAGMA quick_check`, purges expired trash items (> X days), seeds the welcome note when creating a new vault, and returns only tree metadata (`nodes`) to populate `NodeTreeModel`.
