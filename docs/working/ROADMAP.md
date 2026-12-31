@@ -66,7 +66,7 @@
 - [x] **M6.1a:** Implement `AppPaths` and `AppConfig` (`src/app/AppPaths.{h,cpp}`, `src/app/AppConfig.{h,cpp}`) strictly for native Linux XDG / `QStandardPaths` resolution (`settings.ini` via `QSettings::IniFormat`, default vaults dir, backups dir) and unit tests in `QTemporaryDir`.
 - [x] **M6.1b:** Wire native `AppPaths` and `AppConfig` across `main.cpp`, `BackupService`, `SpellChecker` (system Hunspell lookup), and `MainWindow` (migrating/keeping existing `QSettings` keys compatible) with offscreen tests.
 - [x] **M6.2:** Implement native Arch Linux packaging: CMake `install()` rules (binary, `.desktop` file, icons, license) and Arch `PKGBUILD` with system dependencies including Noto fonts (`FR-14` / `ADR 0006`) and optional Hunspell dictionaries, validated via a clean native build/install (`cmake --preset release`, `ctest`, `makepkg`).
-- [ ] **M6.4:** Final native requirements review against `SPEC.md`, update `README.md` for `v1.0.0` native Arch Linux build/install/packaging/usage, and run final native release smoke check (startup time, idle RSS, `radeontop` VRAM if available, and `strace` zero-network verification per `FR-23`).
+- [x] **M6.4:** Final native requirements review against `SPEC.md`, update `README.md` for `v1.0.0` native Arch Linux build/install/packaging/usage, and run final native release smoke check (startup time, idle RSS, `radeontop` VRAM if available, and `strace` zero-network verification per `FR-23`).
 - [ ] **M6.5:** Milestone M6 review (final manual user validation on the native Arch build/package, and explicit user confirmation before tagging `v1.0.0`).
 
 ## Deferred / Post-v1.0 (`v1.1.0+`)
