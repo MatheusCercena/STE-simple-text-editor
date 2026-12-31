@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/AppPaths.h"
 #include "app/SingleInstanceLock.h"
 #include "ui/PasswordDialog.h"
 #include "utils/Types.h"
@@ -35,6 +36,7 @@ class QWidget;
 
 namespace ste {
 
+class AppConfig;
 class DatabaseWorker;
 class MainToolbar;
 class NodeTreeModel;
@@ -79,6 +81,7 @@ public:
         std::function<VaultLocationChoice(const QString& defaultDir, const QString& message)>;
 
     explicit MainWindow(QWidget* parent = nullptr);
+    explicit MainWindow(const AppPaths& paths, AppConfig* config, QWidget* parent = nullptr);
     ~MainWindow() override;
 
     MainToolbar* mainToolbar() const noexcept;
@@ -261,6 +264,8 @@ private:
     std::unique_ptr<SingleInstanceLock> m_pendingVaultLock;
     QString m_activeDbPath;
     QString m_defaultVaultDirOverride;
+    std::optional<AppPaths> m_appPaths;
+    AppConfig* m_appConfig = nullptr;
     std::optional<QString> m_pendingOpenDbPath;
     bool m_hasOpenDatabase = false;
     bool m_activeDbEncrypted = false;

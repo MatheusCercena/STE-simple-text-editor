@@ -1,3 +1,5 @@
+#include "app/AppConfig.h"
+#include "app/AppPaths.h"
 #include "app/SessionController.h"
 #include "models/NodeTreeModel.h"
 #include "persistence/DatabaseWorker.h"
@@ -17,7 +19,6 @@
 #include "utils/SecureBuffer.h"
 
 #include <QByteArray>
-#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -31,8 +32,6 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScopedValueRollback>
-#include <QSettings>
-#include <QStandardPaths>
 #include <QString>
 #include <QTextDocument>
 #include <QThreadPool>
@@ -407,12 +406,7 @@ bool MainWindow::isActiveDatabaseEncrypted() const noexcept {
 }
 
 QString MainWindow::defaultVaultDirectory() {
-    QString appName = QCoreApplication::applicationName().trimmed();
-    if (appName.isEmpty()) {
-        appName = QStringLiteral("simple-text-editor");
-    }
-    const QString dataRoot = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-    return QDir(dataRoot).filePath(appName);
+    return AppPaths::resolve().defaultVaultsDir();
 }
 
 void MainWindow::setSaveFileCallback(SaveFileCallback callback) {
@@ -444,24 +438,27 @@ void MainWindow::setDefaultVaultDirectoryOverride(const QString& dirPath) {
 }
 
 QString MainWindow::effectiveDefaultVaultDirectory() const {
-    return !m_defaultVaultDirOverride.trimmed().isEmpty() ? m_defaultVaultDirOverride
-                                                          : defaultVaultDirectory();
+    if (!m_defaultVaultDirOverride.trimmed().isEmpty()) {
+        return m_defaultVaultDirOverride;
+    }
+    if (m_appPaths.has_value() && !m_appPaths->defaultVaultsDir().isEmpty()) {
+        return m_appPaths->defaultVaultsDir();
+    }
+    return defaultVaultDirectory();
 }
 
 QString MainWindow::readLastDatabasePath() const {
-    if (!m_persistLastDatabasePath) {
+    if (!m_persistLastDatabasePath || m_appConfig == nullptr) {
         return QString{};
     }
-    QSettings settings;
-    return settings.value(QStringLiteral("vault/lastDatabasePath")).toString().trimmed();
+    return m_appConfig->lastVaultPath();
 }
 
 void MainWindow::saveLastDatabasePath(const QString& dbPath) const {
-    if (!m_persistLastDatabasePath || dbPath.trimmed().isEmpty()) {
+    if (!m_persistLastDatabasePath || m_appConfig == nullptr || dbPath.trimmed().isEmpty()) {
         return;
     }
-    QSettings settings;
-    settings.setValue(QStringLiteral("vault/lastDatabasePath"), dbPath);
+    m_appConfig->setLastVaultPath(dbPath);
 }
 
 std::shared_ptr<SecureBuffer> MainWindow::requestPassword(PasswordDialog::Mode mode,
@@ -559,20 +556,12 @@ void MainWindow::initializeStartupVault() {
 }
 
 void MainWindow::loadPersistedPreferences() {
-    if (!m_persistLastDatabasePath) {
+    if (!m_persistLastDatabasePath || m_appConfig == nullptr) {
         return;
     }
-    QSettings settings;
-    if (settings.contains(QStringLiteral("storage/trashRetentionDays"))) {
-        m_trashRetentionDays = std::clamp(
-            settings.value(QStringLiteral("storage/trashRetentionDays")).toInt(), 0, 3650);
-    }
-    if (settings.contains(QStringLiteral("storage/maxBackups"))) {
-        m_maxBackups =
-            std::clamp(settings.value(QStringLiteral("storage/maxBackups")).toInt(), 0, 2);
-    }
-    const QString savedLocale =
-        settings.value(QStringLiteral("spell/language")).toString().trimmed();
+    m_trashRetentionDays = m_appConfig->trashRetentionDays();
+    m_maxBackups = m_appConfig->maxBackups();
+    const QString savedLocale = m_appConfig->spellCheckLanguage();
     if (!savedLocale.isEmpty()) {
         m_spellLocale = savedLocale;
     }
@@ -706,9 +695,8 @@ void MainWindow::handleDatabaseRekeyed(bool ok, const QString& error) {
 void MainWindow::setSpellCheckLanguage(const QString& locale, const QString& affPath,
                                        const QString& dicPath) {
     m_spellLocale = locale;
-    if (m_persistLastDatabasePath && !locale.trimmed().isEmpty()) {
-        QSettings settings;
-        settings.setValue(QStringLiteral("spell/language"), locale);
+    if (m_persistLastDatabasePath && m_appConfig != nullptr && !locale.trimmed().isEmpty()) {
+        m_appConfig->setSpellCheckLanguage(locale);
     }
     if (m_noteEditor != nullptr && m_noteEditor->spellChecker() != nullptr && !affPath.isEmpty() &&
         !dicPath.isEmpty()) {
@@ -721,18 +709,17 @@ void MainWindow::setSpellCheckLanguage(const QString& locale, const QString& aff
 }
 
 void MainWindow::setTrashRetentionDays(int days) {
-    m_trashRetentionDays = std::clamp(days, 0, 3650);
-    if (m_persistLastDatabasePath) {
-        QSettings settings;
-        settings.setValue(QStringLiteral("storage/trashRetentionDays"), m_trashRetentionDays);
+    m_trashRetentionDays =
+        std::clamp(days, AppConfig::kTrashRetentionDaysMin, AppConfig::kTrashRetentionDaysMax);
+    if (m_persistLastDatabasePath && m_appConfig != nullptr) {
+        m_appConfig->setTrashRetentionDays(m_trashRetentionDays);
     }
 }
 
 void MainWindow::setMaxBackups(int count) {
-    m_maxBackups = std::clamp(count, 0, 2);
-    if (m_persistLastDatabasePath) {
-        QSettings settings;
-        settings.setValue(QStringLiteral("storage/maxBackups"), m_maxBackups);
+    m_maxBackups = std::clamp(count, AppConfig::kMaxBackupsMin, AppConfig::kMaxBackupsMax);
+    if (m_persistLastDatabasePath && m_appConfig != nullptr) {
+        m_appConfig->setMaxBackups(m_maxBackups);
     }
 }
 
@@ -755,9 +742,16 @@ void MainWindow::closeCurrentVault() {
     }
 
     if (m_databaseWorker && m_hasOpenDatabase) {
+        const bool createBackup =
+            m_appPaths.has_value() && !m_appPaths->backupsDir().isEmpty() && m_maxBackups > 0;
+        const int maxBackups = m_maxBackups;
+        const QString backupDir = createBackup ? m_appPaths->backupsDir() : QString{};
         DatabaseWorker* target = m_databaseWorker.data();
         QMetaObject::invokeMethod(
-            target, [target]() { target->closeDatabase(false, 0, QString{}); },
+            target,
+            [target, createBackup, maxBackups, backupDir]() {
+                target->closeDatabase(createBackup, maxBackups, backupDir);
+            },
             Qt::QueuedConnection);
     }
 

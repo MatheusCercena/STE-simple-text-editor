@@ -1,3 +1,5 @@
+#include "app/AppConfig.h"
+#include "app/AppPaths.h"
 #include "models/NodeTreeModel.h"
 #include "persistence/DatabaseRepository.h"
 #include "persistence/DatabaseWorker.h"
@@ -18,6 +20,7 @@
 #include <QThread>
 #include <QTreeView>
 #include <Qt>
+#include <QtGlobal>
 
 #include <memory>
 #include <optional>
@@ -122,7 +125,15 @@ int main(int argc, char* argv[]) {
     parser.addOption(demoOption);
     parser.process(app);
 
-    ste::MainWindow window;
+    const bool isDemoMode = parser.isSet(demoOption);
+    const ste::AppPaths appPaths = ste::AppPaths::resolve();
+    const ste::Result<bool> dirsResult = appPaths.ensureUserDirs();
+    if (!dirsResult.ok()) {
+        qWarning("Failed to prepare user directories: %s", qPrintable(dirsResult.error));
+    }
+    ste::AppConfig appConfig(appPaths);
+
+    ste::MainWindow window(appPaths, &appConfig);
 
     QTemporaryDir tempDir;
     QThread workerThread;
@@ -134,7 +145,7 @@ int main(int argc, char* argv[]) {
     workerThread.start();
     window.bindDatabaseWorker(&worker);
 
-    if (parser.isSet(demoOption) && tempDir.isValid()) {
+    if (isDemoMode && tempDir.isValid()) {
         const QString dbPath = tempDir.filePath(QStringLiteral("demo-vault.db"));
         seedDemoDatabase(dbPath);
 
@@ -169,9 +180,19 @@ int main(int argc, char* argv[]) {
     const int exitCode = app.exec();
 
     window.bindDatabaseWorker(nullptr);
+    const bool createBackupOnClose = !isDemoMode && dirsResult.ok() &&
+                                     !appPaths.backupsDir().isEmpty() && window.maxBackups() > 0;
+    const int maxBackupsOnClose = window.maxBackups();
+    const QString backupsDirOnClose = createBackupOnClose ? appPaths.backupsDir() : QString{};
     QMetaObject::invokeMethod(
-        &worker, [&worker]() { worker.closeDatabase(false, 0, QString{}); },
+        &worker,
+        [&worker, createBackupOnClose, maxBackupsOnClose, backupsDirOnClose]() {
+            worker.closeDatabase(createBackupOnClose, maxBackupsOnClose, backupsDirOnClose);
+        },
         Qt::BlockingQueuedConnection);
+    if (!isDemoMode) {
+        (void)appConfig.sync();
+    }
     workerThread.quit();
     workerThread.wait();
 

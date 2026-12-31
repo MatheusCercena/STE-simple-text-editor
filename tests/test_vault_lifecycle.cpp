@@ -1,3 +1,5 @@
+#include "app/AppConfig.h"
+#include "app/AppPaths.h"
 #include "app/SessionController.h"
 #include "app/SingleInstanceLock.h"
 #include "app/WelcomeContent.h"
@@ -12,9 +14,11 @@
 #include "utils/SecureBuffer.h"
 
 #include <QAction>
+#include <QDir>
 #include <QFileInfo>
 #include <QLockFile>
 #include <QMetaObject>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QString>
 #include <QTemporaryDir>
@@ -296,6 +300,125 @@ private slots:
         QCOMPARE(vaultSpy.at(0).at(0).toBool(), true);
         QVERIFY(passwordPrompted);
         QCOMPARE(fx.window.activeDatabasePath(), dbPath);
+    }
+
+    void testInjectedAppPathsAndConfigRoundTripAndBackupRouting() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        const ste::AppPaths nativePaths = ste::AppPaths::resolve();
+        const QFileInfo nativeConfigBefore(nativePaths.configFilePath());
+        const bool nativeConfigExisted = nativeConfigBefore.exists();
+        const QDateTime nativeConfigMtime = nativeConfigBefore.lastModified();
+        const QStringList nativeBackupsBefore =
+            QDir(nativePaths.backupsDir()).entryList(QDir::Files, QDir::Name);
+
+        const QString configDir = tempDir.filePath(QStringLiteral("xdg-config"));
+        const QString dataDir = tempDir.filePath(QStringLiteral("xdg-data"));
+        const ste::AppPaths testPaths = ste::AppPaths::resolve(configDir, dataDir);
+        QVERIFY(testPaths.ensureUserDirs().ok());
+
+        // 1. Default vault creation routes to testPaths.defaultVaultsDir().
+        {
+            ste::AppConfig config(testPaths);
+            QThread thread;
+            ste::DatabaseWorker worker;
+            worker.moveToThread(&thread);
+            thread.start();
+
+            ste::MainWindow window(testPaths, &config);
+            window.bindDatabaseWorker(&worker);
+            window.setPersistLastDatabasePath(true);
+            window.setEncryptionChoiceCallback([](const QString&, const QString&) {
+                return ste::MainWindow::EncryptionChoice::WithoutPassword;
+            });
+            QString observedDefaultDir;
+            window.setVaultLocationChoiceCallback(
+                [&observedDefaultDir](const QString& defaultDir, const QString&) {
+                    observedDefaultDir = defaultDir;
+                    return ste::MainWindow::VaultLocationChoice::DefaultFolder;
+                });
+
+            QSignalSpy vaultSpy(&window, &ste::MainWindow::vaultOpened);
+            window.initializeStartupVault();
+            QTRY_COMPARE(vaultSpy.count(), 1);
+            QCOMPARE(vaultSpy.at(0).at(0).toBool(), true);
+            QCOMPARE(observedDefaultDir, testPaths.defaultVaultsDir());
+
+            const QString expectedDbPath =
+                QDir(testPaths.defaultVaultsDir()).filePath(QStringLiteral("notebook.db"));
+            QCOMPARE(window.activeDatabasePath(), expectedDbPath);
+            QVERIFY(QFileInfo::exists(expectedDbPath));
+
+            // Persist preferences via AppConfig and verify exact INI key compatibility.
+            window.setSpellCheckLanguage(QStringLiteral("pt_BR"), QString{}, QString{});
+            window.setTrashRetentionDays(45);
+            window.setMaxBackups(1);
+            QVERIFY(config.sync());
+
+            QSettings rawIni(testPaths.configFilePath(), QSettings::IniFormat);
+            QCOMPARE(rawIni.value(QStringLiteral("vault/lastDatabasePath")).toString(),
+                     expectedDbPath);
+            QCOMPARE(rawIni.value(QStringLiteral("spell/language")).toString(),
+                     QStringLiteral("pt_BR"));
+            QCOMPARE(rawIni.value(QStringLiteral("storage/trashRetentionDays")).toInt(), 45);
+            QCOMPARE(rawIni.value(QStringLiteral("storage/maxBackups")).toInt(), 1);
+
+            // Closing/locking the vault must route atomic backups to testPaths.backupsDir().
+            window.lockSession();
+            QMetaObject::invokeMethod(&worker, []() {}, Qt::BlockingQueuedConnection);
+            const QStringList backups =
+                QDir(testPaths.backupsDir()).entryList(QDir::Files, QDir::Name);
+            QCOMPARE(backups.size(), 1);
+            QVERIFY(backups.first().contains(QStringLiteral("notebook")));
+
+            window.bindDatabaseWorker(nullptr);
+            QMetaObject::invokeMethod(
+                &worker, [&worker]() { worker.closeDatabase(false, 0, QString{}); },
+                Qt::BlockingQueuedConnection);
+            thread.quit();
+            thread.wait();
+        }
+
+        // 2. A fresh MainWindow reloads persisted preferences and last vault strictly from INI.
+        {
+            ste::AppConfig config(testPaths);
+            QThread thread;
+            ste::DatabaseWorker worker;
+            worker.moveToThread(&thread);
+            thread.start();
+
+            ste::MainWindow window(testPaths, &config);
+            window.bindDatabaseWorker(&worker);
+            window.setPersistLastDatabasePath(true);
+
+            QSignalSpy vaultSpy(&window, &ste::MainWindow::vaultOpened);
+            window.initializeStartupVault();
+            QTRY_COMPARE(vaultSpy.count(), 1);
+            QCOMPARE(vaultSpy.at(0).at(0).toBool(), true);
+            QCOMPARE(window.trashRetentionDays(), 45);
+            QCOMPARE(window.maxBackups(), 1);
+            QCOMPARE(window.selectedSpellLocale(), QStringLiteral("pt_BR"));
+            QCOMPARE(window.activeDatabasePath(),
+                     QDir(testPaths.defaultVaultsDir()).filePath(QStringLiteral("notebook.db")));
+
+            window.bindDatabaseWorker(nullptr);
+            QMetaObject::invokeMethod(
+                &worker, [&worker]() { worker.closeDatabase(false, 0, QString{}); },
+                Qt::BlockingQueuedConnection);
+            thread.quit();
+            thread.wait();
+        }
+
+        // 3. Real user config/data paths must remain untouched.
+        const QFileInfo nativeConfigAfter(nativePaths.configFilePath());
+        QCOMPARE(nativeConfigAfter.exists(), nativeConfigExisted);
+        if (nativeConfigExisted) {
+            QCOMPARE(nativeConfigAfter.lastModified(), nativeConfigMtime);
+        }
+        const QStringList nativeBackupsAfter =
+            QDir(nativePaths.backupsDir()).entryList(QDir::Files, QDir::Name);
+        QCOMPARE(nativeBackupsAfter, nativeBackupsBefore);
     }
 };
 

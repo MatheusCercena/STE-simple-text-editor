@@ -1,5 +1,6 @@
 #include "ui/MainWindow.h"
 
+#include "app/AppConfig.h"
 #include "app/SessionController.h"
 #include "persistence/DatabaseWorker.h"
 #include "services/SpellChecker.h"
@@ -51,6 +52,29 @@ constexpr int kSidebarToggleSize = 24;
 constexpr int kSidebarToggleMargin = 4;
 constexpr int kSidebarAutoHideWidthPx = 400;
 constexpr int kCloseFlushTimeoutMs = 2000;
+constexpr const char* kVerticalScrollBarStyle =
+    "QScrollBar:vertical {"
+    "  background-color: #000000;"
+    "  width: 10px;"
+    "  margin: 0px;"
+    "  border: none;"
+    "}"
+    "QScrollBar::handle:vertical {"
+    "  background-color: #484848;"
+    "  min-height: 24px;"
+    "  border: none;"
+    "  border-radius: 2px;"
+    "}"
+    "QScrollBar::handle:vertical:hover { background-color: #5A5A5A; }"
+    "QScrollBar::handle:vertical:pressed { background-color: #666666; }"
+    "QScrollBar::add-line:vertical,"
+    "QScrollBar::sub-line:vertical {"
+    "  height: 0px;"
+    "  border: none;"
+    "  background: none;"
+    "}"
+    "QScrollBar::add-page:vertical,"
+    "QScrollBar::sub-page:vertical { background-color: #000000; }";
 
 QIcon makeSidebarToggleIcon(bool pointLeft) {
     constexpr int kIconSize = 18;
@@ -140,58 +164,61 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     // Scope stylesheets to leaf containers instead of MainWindow so QStyleSheetStyle does not
     // propagate CSS rule tables across the entire widget hierarchy.
     m_sidebarWidget = new SidebarWidget(m_splitter);
-    m_sidebarWidget->setStyleSheet(QStringLiteral(
-        "QSplitter#sidebarSplitter,"
-        "QWidget#headingIndexContainer { background-color: #000000; color: #FFFFFF; border: none; }"
-        "QSplitter#sidebarSplitter::handle:vertical { background-color: #1F1F1F; height: 2px; }"
-        "QTreeView#sidebarTreeView {"
-        "  background-color: #000000;"
-        "  color: #FFFFFF;"
-        "  border: none;"
-        "  outline: 0;"
-        "}"
-        "QTreeView#sidebarTreeView::item { padding: 3px 6px; }"
-        "QTreeView#sidebarTreeView::item:hover {"
-        "  background-color: #242424;"
-        "  color: #FFFFFF;"
-        "}"
-        "QTreeView#sidebarTreeView::item:selected {"
-        "  background-color: #484848;"
-        "  color: #FFFFFF;"
-        "}"
-        "QLabel#headingIndexHeader {"
-        "  background-color: #000000;"
-        "  color: #888888;"
-        "  padding: 4px 8px;"
-        "  border-bottom: 1px solid #1F1F1F;"
-        "  font-weight: bold;"
-        "}"
-        "QLabel#headingIndexEmptyLabel {"
-        "  background-color: #000000;"
-        "  color: #666666;"
-        "  padding: 6px 8px;"
-        "}"
-        "QListWidget#headingIndexList {"
-        "  background-color: #000000;"
-        "  color: #FFFFFF;"
-        "  border: none;"
-        "  outline: 0;"
-        "}"
-        "QListWidget#headingIndexList::item:hover {"
-        "  background-color: #242424;"
-        "  color: #FFFFFF;"
-        "}"
-        "QListWidget#headingIndexList::item:selected {"
-        "  background-color: #484848;"
-        "  color: #FFFFFF;"
-        "}"
-        "QMenu {"
-        "  background-color: #0D0D0D;"
-        "  color: #FFFFFF;"
-        "  border: 1px solid #2A2A2A;"
-        "}"
-        "QMenu::item:selected { background-color: #222222; }"
-        "QMenu::item:disabled { color: #666666; }"));
+    m_sidebarWidget->setStyleSheet(
+        QStringLiteral(
+            "QSplitter#sidebarSplitter,"
+            "QWidget#headingIndexContainer { background-color: #000000; color: #FFFFFF; border: "
+            "none; }"
+            "QSplitter#sidebarSplitter::handle:vertical { background-color: #1F1F1F; height: 2px; }"
+            "QTreeView#sidebarTreeView {"
+            "  background-color: #000000;"
+            "  color: #FFFFFF;"
+            "  border: none;"
+            "  outline: 0;"
+            "}"
+            "QTreeView#sidebarTreeView::item { padding: 3px 6px; }"
+            "QTreeView#sidebarTreeView::item:hover {"
+            "  background-color: #242424;"
+            "  color: #FFFFFF;"
+            "}"
+            "QTreeView#sidebarTreeView::item:selected {"
+            "  background-color: #484848;"
+            "  color: #FFFFFF;"
+            "}"
+            "QLabel#headingIndexHeader {"
+            "  background-color: #000000;"
+            "  color: #888888;"
+            "  padding: 4px 8px;"
+            "  border-bottom: 1px solid #1F1F1F;"
+            "  font-weight: bold;"
+            "}"
+            "QLabel#headingIndexEmptyLabel {"
+            "  background-color: #000000;"
+            "  color: #666666;"
+            "  padding: 6px 8px;"
+            "}"
+            "QListWidget#headingIndexList {"
+            "  background-color: #000000;"
+            "  color: #FFFFFF;"
+            "  border: none;"
+            "  outline: 0;"
+            "}"
+            "QListWidget#headingIndexList::item:hover {"
+            "  background-color: #242424;"
+            "  color: #FFFFFF;"
+            "}"
+            "QListWidget#headingIndexList::item:selected {"
+            "  background-color: #484848;"
+            "  color: #FFFFFF;"
+            "}"
+            "QMenu {"
+            "  background-color: #0D0D0D;"
+            "  color: #FFFFFF;"
+            "  border: 1px solid #2A2A2A;"
+            "}"
+            "QMenu::item:selected { background-color: #222222; }"
+            "QMenu::item:disabled { color: #666666; }") +
+        QString::fromLatin1(kVerticalScrollBarStyle));
     connect(m_sidebarWidget, &SidebarWidget::addSiblingRequested, this,
             &MainWindow::addSiblingRequested);
     connect(m_sidebarWidget, &SidebarWidget::addChildRequested, this,
@@ -218,15 +245,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     });
 
     m_noteEditor = new NoteEditor(m_splitter);
-    m_noteEditor->setStyleSheet(QStringLiteral(
-        "QTextEdit#noteEditor { background-color: #000000; color: #FFFFFF; border: none; }"
-        "QMenu {"
-        "  background-color: #0D0D0D;"
-        "  color: #FFFFFF;"
-        "  border: 1px solid #2A2A2A;"
-        "}"
-        "QMenu::item:selected { background-color: #222222; }"
-        "QMenu::item:disabled { color: #666666; }"));
+    m_noteEditor->setStyleSheet(
+        QStringLiteral(
+            "QTextEdit#noteEditor { background-color: #000000; color: #FFFFFF; border: none; }"
+            "QMenu {"
+            "  background-color: #0D0D0D;"
+            "  color: #FFFFFF;"
+            "  border: 1px solid #2A2A2A;"
+            "}"
+            "QMenu::item:selected { background-color: #222222; }"
+            "QMenu::item:disabled { color: #666666; }") +
+        QString::fromLatin1(kVerticalScrollBarStyle));
     m_sessionController = new SessionController(nullptr, this);
 
     m_splitter->addWidget(m_sidebarWidget);
@@ -309,6 +338,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     wireToolbarToEditor();
     wireSessionController();
     m_mainToolbar->syncFormatState(m_noteEditor->currentFormatState());
+}
+
+MainWindow::MainWindow(const AppPaths& paths, AppConfig* config, QWidget* parent)
+    : MainWindow(parent) {
+    m_appPaths = paths;
+    m_appConfig = config;
 }
 
 MainWindow::~MainWindow() {
@@ -395,12 +430,8 @@ void MainWindow::notifyMissingSpellDictionary() {
         "How to install dictionaries:\n"
         "\u2022 Arch Linux / EndeavourOS:\n"
         "    sudo pacman -S hunspell-en_us\n"
-        "    (For other languages, install the matching package, e.g. hunspell-pt_br from AUR.)\n"
-        "\u2022 Portable mode / manual install:\n"
-        "    Copy a .aff and .dic pair (e.g. en_US.aff / en_US.dic) into the "
-        "'dictionaries' folder next to the executable.\n\n"
-        "Checked paths:\n"
-        "\u2022 <appDir>/dictionaries\n"
+        "    (For other languages, install the matching package, e.g. hunspell-pt_br from AUR.)\n\n"
+        "Checked system paths:\n"
         "\u2022 /usr/share/hunspell\n"
         "\u2022 /usr/share/myspell/dicts\n"
         "\u2022 /usr/share/myspell"));
@@ -519,6 +550,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
             QObject::disconnect(savedConn);
             QObject::disconnect(timerConn);
         }
+    }
+    if (m_appConfig != nullptr && m_persistLastDatabasePath) {
+        (void)m_appConfig->sync();
     }
     QMainWindow::closeEvent(event);
 }
