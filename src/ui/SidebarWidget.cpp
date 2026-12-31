@@ -70,15 +70,32 @@ protected:
         painter->setPen(guidePen);
 
         const QModelIndex parentIdx = index.parent();
+        const bool hasChildren = (model() != nullptr && model()->hasChildren(index));
         const bool isLastChild = (parentIdx.isValid() && model() != nullptr &&
                                   index.row() == model()->rowCount(parentIdx) - 1);
 
         if (parentIdx.isValid()) {
-            // Vertical stem for this branch slot (full height if more siblings follow).
-            painter->drawLine(rightCenterX, rect.top(), rightCenterX,
-                              isLastChild ? midY : rect.bottom());
-            // Horizontal tick connecting the vertical stem to this item.
-            painter->drawLine(rightCenterX, midY, rect.right() - 2, midY);
+            if (hasChildren) {
+                // Leave a clean gap around the expand/collapse chevron so guide lines never
+                // overlap or cross through the chevron glyph.
+                constexpr int kChevronClearanceY = 6;
+                const int upperEndY = midY - kChevronClearanceY;
+                if (upperEndY >= rect.top()) {
+                    painter->drawLine(rightCenterX, rect.top(), rightCenterX, upperEndY);
+                }
+                if (!isLastChild) {
+                    const int lowerStartY = midY + kChevronClearanceY;
+                    if (lowerStartY <= rect.bottom()) {
+                        painter->drawLine(rightCenterX, lowerStartY, rightCenterX, rect.bottom());
+                    }
+                }
+            } else {
+                // Vertical stem for this leaf branch slot (full height if more siblings follow).
+                painter->drawLine(rightCenterX, rect.top(), rightCenterX,
+                                  isLastChild ? midY : rect.bottom());
+                // Horizontal tick connecting the vertical stem to this leaf item.
+                painter->drawLine(rightCenterX, midY, rect.right() - 2, midY);
+            }
         }
 
         // Draw vertical continuation lines for ancestor levels that still have later siblings.
@@ -95,7 +112,7 @@ protected:
         }
 
         // White chevron indicator when the node has children.
-        if (model() != nullptr && model()->hasChildren(index)) {
+        if (hasChildren) {
             painter->setRenderHint(QPainter::Antialiasing, true);
             QPen chevronPen(QColor(Qt::white));
             chevronPen.setWidthF(1.6);
