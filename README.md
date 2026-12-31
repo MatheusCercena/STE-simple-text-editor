@@ -1,17 +1,19 @@
+<img width="1920" height="1004" alt="image" src="https://github.com/user-attachments/assets/197cabc6-50ed-42de-975d-85869aea3c8f" />
+
 # Simple Text Editor
 
 An ultra-lightweight, 100% offline, locally encrypted hierarchical rich text editor built with **C++20** and **Qt 6 Widgets** for Arch Linux.
 
-> **Status:** `v1.0.0` native Arch Linux release. Portable self-contained packaging (`FR-29`) is intentionally deferred to post-`v1.0.0` — see [ADR 0008](docs/living/adr/0008-defer-portable-packaging.md).
-
 ## Features
 
+- **Ultra-lightweight:** Installed Size of just 1,2 MB and less than 100MB of RAM usage, with no micro-stutters and fast interface. 
 - **Minimalist pure-black UI:** Fixed `#000000` dark theme with zero menu bar, a single pinnable toolbar, a hamburger menu, zero cosmetic UI animations, a left sidebar tree, and an automatic heading index.
 - **Hierarchical notes:** Multi-level N-ary tree with drag-and-drop reordering/reparenting (with cycle protection), context menu actions, and an internal trash bin with configurable retention (default `30` days).
-- **Rich text & safe editing:** Essential formatting, curated Noto typography (`Noto Sans` `11 pt` default, `Noto Serif`, `Noto Sans Mono`, `125%` line height, `50%`–`200%` zoom), plain-text paste by default (with optional sanitized rich-paste prompt), and a curated special character picker.
+- **Rich text & safe editing:** Essential formatting, curated Noto typography, plain-text paste by default (with optional sanitized rich-paste prompt), and a curated special character picker.
 - **Encrypted local storage:** Single-file SQLCipher 4.x database (4 KB pages, AES-256-CBC + HMAC-SHA512, WAL mode) with optional password protection (4–16 characters), single-instance file locking, 1-minute incremental auto-save, and up to 2 automatic rotating backups on close.
-- **Fast search, images, spell check & export:** SQLite FTS5 full-text search, asynchronous adaptive `libwebp` image pipeline with SHA-256 deduplication and viewport lazy loading (capped 15 MB decoded cache), on-demand `libhunspell` spell checking (off by default), PDF export (auto-adjusted for white paper), and consolidated `.db` export.
-- **100% offline:** Zero network APIs, telemetry, update checks, or external resource loading (`loadResource` accepts only `db://img/...`).
+- **Fast search, images, spell check & export:** SQLite FTS5 full-text search, asynchronous adaptive `libwebp` image pipeline and viewport lazy loading (capped 15 MB decoded cache), on-demand `libhunspell` spell checking (off by default), PDF export, and consolidated `.db` export.
+- **100% offline:** Zero network APIs, telemetry, accounts or update checks.
+- **Just what you need:** focused on providing only what is necessary for an everyday text editor, without useless features that we don’t actually use..
 
 ## Tech Stack
 
@@ -34,7 +36,7 @@ sudo pacman -S hunspell-en_us
 # Brazilian Portuguese dictionary is available in AUR: hunspell-pt_br
 ```
 
-> **Fonts:** Fonts are **not** bundled or embedded in the executable (`ADR 0006`). Native Arch Linux installations depend on `noto-fonts` with automatic DejaVu and generic system fallbacks.
+> **Fonts:** Fonts are **not** bundled or embedded in the executable. Native Arch Linux installations depend on `noto-fonts` with automatic DejaVu and generic system fallbacks.
 
 ## Build and Test
 
