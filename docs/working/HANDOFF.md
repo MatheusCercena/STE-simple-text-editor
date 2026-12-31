@@ -2,18 +2,19 @@
 
 * **Date:** 2026-12-30
 * **Status:** READY
-* **Current milestone:** M5 — Performance, Memory Optimization & QA Stress Testing (`v0.5.0-beta.1`)
+* **Current milestone:** M6 — Native Arch Distribution, Portable Mode & Release (`v1.0.0`)
 * **Last green commit:** `4c232fb` (`perf(app): apply wave-2 memory optimizations (#1-#12)`)
-* **Last completed task:** Pre-`M5.5` memory optimization waves (`d03c75f` P0–P3, `1c6cae5` sidebar chevron fix, `4c232fb` checklist `#1`–`#12`)
+* **Last completed task:** `M5.5` — Milestone M5 review gate signed off (`v0.5.0-beta.1`), M5 docs archived
 
 ## Build and Test Status
-* **Debug (`debug`):** Passing (`33/33` tests, 21.06 s, 0 errors, 0 warnings)
-* **ASan/LSan (`debug-asan`):** Passing (`7/7` targeted suites incl. `test_qa_soak`, 10.33 s — 0 ASan/UBSan/LSan errors or leaks; full `debug-asan` matrix still to run in `M5.5`)
-* **Profile (`test_qa_soak` + `heaptrack` + `bench_performance`):** `heaptrack` Peak Heap `23.12 MB` (`10.73 MB` app-only, `-64.8%` vs M5.4b), `FINAL Private_Dirty=14.24 MB` (`-16.8%`), `VmRSS=54.49 MB`, `startup_mainwindow_wall=54.84 ms` (`-33.8%`), `img_dec=3.77 ms` (`960x540` `Format_RGB888`), `M_MMAP_THRESHOLD=128 KiB` (A/B won `-1,108 kB`)
+* **Format & Allocator Audit:** `clang-format --dry-run --Werror` clean; `malloc_trim`/`mallopt`/`<malloc.h>` strictly in `src/utils/MemoryTuning.cpp`
+* **Debug (`debug`):** 1 transient flake on first run (`test_exporters`: `savedSpy.wait(5000)`); immediate rerun passed (`1/1`, 2.71 s); other 32/33 passed
+* **ASan/LSan (`debug-asan`):** Passing (`33/33`, 26.37 s, 0 errors, 0 warnings, 0 ASan/UBSan/LSan errors/leaks)
+* **Release (`release`):** Passing (`33/33`, 20.46 s, 0 errors, 0 warnings; `O3 + LTO`)
 
 ## Current Open Items / Blockers
-* **Next gate (`M5.5`):** Run file-size audit, full `debug` / `debug-asan` / `release` matrix, `clang-format` & `malloc` grep checks, then pause for manual KDE Plasma / Wayland validation on `release` before tagging `v0.5.0-beta.1`.
-* **Deferred / Untracked:** `M5.0-refactor` deferred (re-evaluate during `M5.5` audit); `ste_gui_report.txt` and `ste_gui_session.zst` remain untracked in repo root (do not commit).
+* **Decision recorded:** `M6.0-refactor` skipped per user decision; proceeding directly to `M6.1a` (split from `M6.1` for component budget).
+* **Known note / untracked:** Intermittent `test_exporters` wait timeout seen once under `debug`; `ste_gui_report.txt` and `ste_gui_session.zst` remain untracked (do not commit).
 
 ## Next Task
-* `M5.5`: Milestone M5 review gate (`v0.5.0-beta.1`) — file-size audit, full `debug` / `debug-asan` / `release` verification, manual KDE Plasma validation gate, and M5 doc archival
+* `M6.1a`: Implement `AppPaths` and `AppConfig` (`portable.flag` detection, local INI vs. XDG paths, and unit tests)
