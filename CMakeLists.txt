@@ -165,6 +165,10 @@ endif()
 # Internal library (segmented by architectural layer)
 # ------------------------------------------------------------------------------
 set(STE_APP_SOURCES
+        src/app/AppConfig.h
+        src/app/AppConfig.cpp
+        src/app/AppPaths.h
+        src/app/AppPaths.cpp
         src/app/SessionController.h
         src/app/SessionController.cpp
         src/app/SingleInstanceLock.h

@@ -425,6 +425,20 @@ set_tests_properties(test_qa_soak PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
 
+add_executable(test_app_paths_config
+        test_app_paths_config.cpp
+)
+
+target_link_libraries(test_app_paths_config PRIVATE
+        ste_core
+        Qt6::Test
+)
+
+add_test(NAME test_app_paths_config COMMAND test_app_paths_config)
+set_tests_properties(test_app_paths_config PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
+
 add_executable(bench_performance
         bench_performance.cpp
 )
@@ -472,6 +486,7 @@ if(STE_ENABLE_PCH)
             test_vault_lifecycle
             test_settings_dialog
             test_qa_soak
+            test_app_paths_config
             bench_performance
     )
 
