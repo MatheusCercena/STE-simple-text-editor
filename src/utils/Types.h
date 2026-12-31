@@ -19,13 +19,14 @@ template <typename T> struct Result {
 };
 
 struct NodeMeta {
-    NodeId id = 0;
-    std::optional<NodeId> parentId;
-    int sortOrder = 0;
     QString title;
-    bool isDeleted = false;
+    std::optional<NodeId> parentId;
+    NodeId id = 0;
     std::int64_t deletedAt = 0;
+    int sortOrder = 0;
+    bool isDeleted = false;
 };
+static_assert(sizeof(NodeMeta) <= 64);
 
 struct NodeContent {
     NodeId nodeId = 0;

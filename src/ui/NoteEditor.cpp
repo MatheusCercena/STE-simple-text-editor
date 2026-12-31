@@ -594,7 +594,9 @@ bool NoteEditor::previousSearchMatch() {
 
 void NoteEditor::clearSearchHighlights() {
     m_searchQuery.clear();
+    m_searchQuery.squeeze();
     m_searchMatches.clear();
+    m_searchMatches.shrink_to_fit();
     m_currentSearchMatchIndex = -1;
     setExtraSelections({});
 }

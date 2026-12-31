@@ -36,6 +36,7 @@ public:
     static const std::array<CuratedFontSpec, 3>& curatedFonts() noexcept;
     static const CuratedFontSpec& specForCategory(FontCategory category) noexcept;
     static const CuratedFontSpec& defaultSpec() noexcept;
+    static const QStringList& familyListForCategory(FontCategory category);
     static QStringList primaryFamilyNames();
 
     // Checks <applicationDirPath>/fonts/ once per application lifecycle and loads

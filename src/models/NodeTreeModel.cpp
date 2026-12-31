@@ -9,8 +9,17 @@
 
 namespace ste {
 
-NodeTreeModel::NodeTreeModel(QObject* parent)
-    : QAbstractItemModel(parent), m_root(std::make_unique<TreeNode>()) {
+namespace {
+
+const QString& nodeIdMimeTypeString() {
+    static const QString kMime = QStringLiteral("application/x-ste-node-id");
+    return kMime;
+}
+
+} // namespace
+
+NodeTreeModel::NodeTreeModel(QObject* parent) : QAbstractItemModel(parent) {
+    m_nodes.emplace_back(); // Index 0 = synthetic root.
 }
 
 NodeTreeModel::~NodeTreeModel() = default;
@@ -18,74 +27,83 @@ NodeTreeModel::~NodeTreeModel() = default;
 void NodeTreeModel::resetFromMetadata(std::vector<NodeMeta> nodes) {
     beginResetModel();
 
-    m_nodesById.clear();
-    m_root = std::make_unique<TreeNode>();
+    m_nodes.clear();
+    std::unordered_map<NodeId, int>{}.swap(m_nodeIndexById);
 
-    std::vector<std::unique_ptr<TreeNode>> pool;
-    pool.reserve(nodes.size());
-    m_nodesById.reserve(nodes.size());
+    m_nodes.reserve(nodes.size() + 1);
+    m_nodes.emplace_back(); // Index 0 = synthetic root.
+    if (!nodes.empty()) {
+        m_nodeIndexById.reserve(nodes.size());
+    }
 
     for (auto& meta : nodes) {
         if (meta.isDeleted) {
             continue;
         }
-        if (m_nodesById.contains(meta.id)) {
+        if (m_nodeIndexById.contains(meta.id)) {
             continue;
         }
-        auto treeNode = std::make_unique<TreeNode>();
-        treeNode->meta = std::move(meta);
-        m_nodesById.emplace(treeNode->meta.id, treeNode.get());
-        pool.push_back(std::move(treeNode));
+        const int idx = static_cast<int>(m_nodes.size());
+        m_nodes.emplace_back();
+        m_nodes.back().meta = std::move(meta);
+        m_nodeIndexById.emplace(m_nodes.back().meta.id, idx);
     }
 
-    auto createsLinkCycle = [](const TreeNode* child, const TreeNode* candidateParent) {
-        const TreeNode* current = candidateParent;
-        while (current != nullptr) {
-            if (current == child) {
+    auto createsLinkCycle = [this](int childIdx, int candidateParentIdx) {
+        int current = candidateParentIdx;
+        while (current > 0) {
+            if (current == childIdx) {
                 return true;
             }
-            current = current->parent;
+            current = m_nodes[static_cast<std::size_t>(current)].parentIndex;
         }
         return false;
     };
 
-    for (auto& node : pool) {
-        TreeNode* targetParent = m_root.get();
-        if (node->meta.parentId.has_value()) {
-            const auto it = m_nodesById.find(*node->meta.parentId);
-            if (it != m_nodesById.end() && !createsLinkCycle(node.get(), it->second)) {
+    const int nodeCount = static_cast<int>(m_nodes.size());
+    for (int idx = 1; idx < nodeCount; ++idx) {
+        int targetParent = 0;
+        const std::optional<NodeId> parentId = m_nodes[static_cast<std::size_t>(idx)].meta.parentId;
+        if (parentId.has_value()) {
+            const auto it = m_nodeIndexById.find(*parentId);
+            if (it != m_nodeIndexById.end() && !createsLinkCycle(idx, it->second)) {
                 targetParent = it->second;
             }
         }
-        node->parent = targetParent;
-        targetParent->children.push_back(std::move(node));
+        m_nodes[static_cast<std::size_t>(idx)].parentIndex = targetParent;
+        m_nodes[static_cast<std::size_t>(targetParent)].children.push_back(idx);
     }
 
     // Sort children iteratively (sortOrder ascending, id ascending tie-breaker)
     // and cache each child's row index for O(1) parent() and indexForNodeId().
-    std::vector<TreeNode*> stack;
-    stack.push_back(m_root.get());
+    std::vector<int> stack;
+    stack.push_back(0);
     while (!stack.empty()) {
-        TreeNode* current = stack.back();
+        const int currentIdx = stack.back();
         stack.pop_back();
 
-        auto& children = current->children;
-        std::sort(children.begin(), children.end(),
-                  [](const std::unique_ptr<TreeNode>& lhs, const std::unique_ptr<TreeNode>& rhs) {
-                      if (lhs->meta.sortOrder != rhs->meta.sortOrder) {
-                          return lhs->meta.sortOrder < rhs->meta.sortOrder;
-                      }
-                      return lhs->meta.id < rhs->meta.id;
-                  });
+        auto& children = m_nodes[static_cast<std::size_t>(currentIdx)].children;
+        std::sort(children.begin(), children.end(), [this](int lhsIdx, int rhsIdx) {
+            const NodeMeta& lhs = m_nodes[static_cast<std::size_t>(lhsIdx)].meta;
+            const NodeMeta& rhs = m_nodes[static_cast<std::size_t>(rhsIdx)].meta;
+            if (lhs.sortOrder != rhs.sortOrder) {
+                return lhs.sortOrder < rhs.sortOrder;
+            }
+            return lhs.id < rhs.id;
+        });
+        children.shrink_to_fit();
 
         for (std::size_t i = 0; i < children.size(); ++i) {
-            children[i]->row = static_cast<int>(i);
-            if (!children[i]->children.empty()) {
-                stack.push_back(children[i].get());
+            const int childIdx = children[i];
+            TreeNode& childNode = m_nodes[static_cast<std::size_t>(childIdx)];
+            childNode.row = static_cast<int>(i);
+            if (!childNode.children.empty()) {
+                stack.push_back(childIdx);
             }
         }
     }
 
+    m_nodes.shrink_to_fit();
     endResetModel();
 }
 
@@ -93,22 +111,21 @@ NodeId NodeTreeModel::nodeIdForIndex(const QModelIndex& index) const {
     if (!index.isValid() || index.model() != this) {
         return 0;
     }
-    const auto* node = static_cast<const TreeNode*>(index.internalPointer());
-    return node != nullptr ? node->meta.id : 0;
+    const int idx = nodeIndexFromIndex(index);
+    return (idx > 0) ? m_nodes[static_cast<std::size_t>(idx)].meta.id : 0;
 }
 
 QModelIndex NodeTreeModel::indexForNodeId(NodeId id) const {
-    const auto it = m_nodesById.find(id);
-    if (it == m_nodesById.end() || it->second == nullptr) {
+    const int idx = findNodeIndexById(id);
+    if (idx <= 0) {
         return {};
     }
-    TreeNode* node = it->second;
-    return createIndex(node->row, 0, node);
+    return createIndex(m_nodes[static_cast<std::size_t>(idx)].row, 0, static_cast<quintptr>(idx));
 }
 
 QString NodeTreeModel::titleForNodeId(NodeId id) const {
-    const TreeNode* node = findNodeById(id);
-    return node != nullptr ? node->meta.title : QString();
+    const int idx = findNodeIndexById(id);
+    return (idx > 0) ? m_nodes[static_cast<std::size_t>(idx)].meta.title : QString();
 }
 
 bool NodeTreeModel::wouldCreateCycle(NodeId sourceId, std::optional<NodeId> targetParentId) const {
@@ -119,95 +136,103 @@ bool NodeTreeModel::wouldCreateCycle(NodeId sourceId, std::optional<NodeId> targ
         return true;
     }
 
-    const auto sourceIt = m_nodesById.find(sourceId);
-    const auto targetIt = m_nodesById.find(*targetParentId);
-    if (sourceIt == m_nodesById.end() || targetIt == m_nodesById.end()) {
+    const int sourceIdx = findNodeIndexById(sourceId);
+    const int targetIdx = findNodeIndexById(*targetParentId);
+    if (sourceIdx <= 0 || targetIdx <= 0) {
         return false;
     }
 
-    const TreeNode* sourceNode = sourceIt->second;
-    const TreeNode* current = targetIt->second;
-    while (current != nullptr && current != m_root.get()) {
-        if (current == sourceNode) {
+    int current = targetIdx;
+    while (current > 0) {
+        if (current == sourceIdx) {
             return true;
         }
-        current = current->parent;
+        current = m_nodes[static_cast<std::size_t>(current)].parentIndex;
     }
     return false;
 }
 
 bool NodeTreeModel::canMoveLevelUp(NodeId id) const {
-    const TreeNode* node = findNodeById(id);
-    return node != nullptr && node->parent != nullptr && node->parent != m_root.get();
+    const int idx = findNodeIndexById(id);
+    return idx > 0 && m_nodes[static_cast<std::size_t>(idx)].parentIndex > 0;
 }
 
 bool NodeTreeModel::canMoveLevelDown(NodeId id) const {
-    const TreeNode* node = findNodeById(id);
-    return node != nullptr && node->parent != nullptr && node->row > 0;
+    const int idx = findNodeIndexById(id);
+    return idx > 0 && m_nodes[static_cast<std::size_t>(idx)].parentIndex >= 0 &&
+           m_nodes[static_cast<std::size_t>(idx)].row > 0;
 }
 
 std::optional<NodeTreeModel::MoveTarget> NodeTreeModel::moveLevelUpTarget(NodeId id) const {
     if (!canMoveLevelUp(id)) {
         return std::nullopt;
     }
-    const TreeNode* node = findNodeById(id);
-    const TreeNode* parentNode = node->parent;
-    const TreeNode* grandParent = parentNode->parent;
+    const int idx = findNodeIndexById(id);
+    const int parentIdx = m_nodes[static_cast<std::size_t>(idx)].parentIndex;
+    const TreeNode& parentNode = m_nodes[static_cast<std::size_t>(parentIdx)];
+    const int grandParentIdx = parentNode.parentIndex;
 
     std::optional<NodeId> targetParentId;
-    if (grandParent != nullptr && grandParent != m_root.get()) {
-        targetParentId = grandParent->meta.id;
+    if (grandParentIdx > 0) {
+        targetParentId = m_nodes[static_cast<std::size_t>(grandParentIdx)].meta.id;
     }
-    return MoveTarget{targetParentId, parentNode->row + 1};
+    return MoveTarget{targetParentId, parentNode.row + 1};
 }
 
 std::optional<NodeTreeModel::MoveTarget> NodeTreeModel::moveLevelDownTarget(NodeId id) const {
     if (!canMoveLevelDown(id)) {
         return std::nullopt;
     }
-    const TreeNode* node = findNodeById(id);
-    const auto prevIndex = static_cast<std::size_t>(node->row - 1);
-    const TreeNode* prevSibling = node->parent->children[prevIndex].get();
-    return MoveTarget{prevSibling->meta.id, static_cast<int>(prevSibling->children.size())};
+    const int idx = findNodeIndexById(id);
+    const TreeNode& node = m_nodes[static_cast<std::size_t>(idx)];
+    const TreeNode& parentNode = m_nodes[static_cast<std::size_t>(node.parentIndex)];
+    const auto prevRow = static_cast<std::size_t>(node.row - 1);
+    const TreeNode& prevSibling = m_nodes[static_cast<std::size_t>(parentNode.children[prevRow])];
+    return MoveTarget{prevSibling.meta.id, static_cast<int>(prevSibling.children.size())};
 }
 
 QModelIndex NodeTreeModel::index(int row, int column, const QModelIndex& parent) const {
     if (!hasIndex(row, column, parent)) {
         return {};
     }
-    const TreeNode* parentNode = nodeFromIndex(parent);
-    if (parentNode == nullptr) {
+    const int parentIdx = nodeIndexFromIndex(parent);
+    if (parentIdx < 0) {
         return {};
     }
-    const auto childIndex = static_cast<std::size_t>(row);
-    if (childIndex >= parentNode->children.size()) {
+    const auto& children = m_nodes[static_cast<std::size_t>(parentIdx)].children;
+    const auto childPos = static_cast<std::size_t>(row);
+    if (childPos >= children.size()) {
         return {};
     }
-    TreeNode* childNode = parentNode->children[childIndex].get();
-    return createIndex(row, column, childNode);
+    const int childIdx = children[childPos];
+    return createIndex(row, column, static_cast<quintptr>(childIdx));
 }
 
 QModelIndex NodeTreeModel::parent(const QModelIndex& child) const {
     if (!child.isValid()) {
         return {};
     }
-    const auto* childNode = static_cast<const TreeNode*>(child.internalPointer());
-    if (childNode == nullptr || childNode->parent == nullptr || childNode->parent == m_root.get()) {
+    const int childIdx = nodeIndexFromIndex(child);
+    if (childIdx <= 0) {
         return {};
     }
-    TreeNode* parentNode = childNode->parent;
-    return createIndex(parentNode->row, 0, parentNode);
+    const int parentIdx = m_nodes[static_cast<std::size_t>(childIdx)].parentIndex;
+    if (parentIdx <= 0) {
+        return {};
+    }
+    return createIndex(m_nodes[static_cast<std::size_t>(parentIdx)].row, 0,
+                       static_cast<quintptr>(parentIdx));
 }
 
 int NodeTreeModel::rowCount(const QModelIndex& parent) const {
     if (parent.isValid() && parent.column() != 0) {
         return 0;
     }
-    const TreeNode* parentNode = nodeFromIndex(parent);
-    if (parentNode == nullptr) {
+    const int parentIdx = nodeIndexFromIndex(parent);
+    if (parentIdx < 0) {
         return 0;
     }
-    return static_cast<int>(parentNode->children.size());
+    return static_cast<int>(m_nodes[static_cast<std::size_t>(parentIdx)].children.size());
 }
 
 int NodeTreeModel::columnCount(const QModelIndex& parent) const {
@@ -221,12 +246,12 @@ QVariant NodeTreeModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid() || index.column() != 0) {
         return {};
     }
-    const auto* node = static_cast<const TreeNode*>(index.internalPointer());
-    if (node == nullptr) {
+    const int idx = nodeIndexFromIndex(index);
+    if (idx <= 0) {
         return {};
     }
     if (role == Qt::DisplayRole || role == Qt::EditRole) {
-        return node->meta.title;
+        return m_nodes[static_cast<std::size_t>(idx)].meta.title;
     }
     return {};
 }
@@ -235,19 +260,23 @@ bool NodeTreeModel::setData(const QModelIndex& index, const QVariant& value, int
     if (!index.isValid() || index.column() != 0 || role != Qt::EditRole || index.model() != this) {
         return false;
     }
-    auto* node = static_cast<TreeNode*>(index.internalPointer());
-    if (node == nullptr || node->meta.id == 0) {
+    const int idx = nodeIndexFromIndex(index);
+    if (idx <= 0) {
+        return false;
+    }
+    TreeNode& node = m_nodes[static_cast<std::size_t>(idx)];
+    if (node.meta.id == 0) {
         return false;
     }
 
     const QString trimmed = value.toString().trimmed();
-    if (trimmed.isEmpty() || trimmed == node->meta.title) {
+    if (trimmed.isEmpty() || trimmed == node.meta.title) {
         return false;
     }
 
-    node->meta.title = trimmed;
+    node.meta.title = trimmed;
     emit dataChanged(index, index, {Qt::DisplayRole, Qt::EditRole});
-    emit nodeRenameRequested(node->meta.id, trimmed);
+    emit nodeRenameRequested(node.meta.id, trimmed);
     return true;
 }
 
@@ -268,7 +297,7 @@ Qt::DropActions NodeTreeModel::supportedDragActions() const {
 }
 
 QStringList NodeTreeModel::mimeTypes() const {
-    return {QString::fromLatin1(kNodeIdMimeType)};
+    return {nodeIdMimeTypeString()};
 }
 
 QMimeData* NodeTreeModel::mimeData(const QModelIndexList& indexes) const {
@@ -279,8 +308,7 @@ QMimeData* NodeTreeModel::mimeData(const QModelIndexList& indexes) const {
         const NodeId id = nodeIdForIndex(idx);
         if (id != 0) {
             auto* data = new QMimeData();
-            data->setData(QString::fromLatin1(kNodeIdMimeType),
-                          QByteArray::number(static_cast<qlonglong>(id)));
+            data->setData(nodeIdMimeTypeString(), QByteArray::number(static_cast<qlonglong>(id)));
             return data;
         }
     }
@@ -342,18 +370,21 @@ bool NodeTreeModel::dropMimeData(const QMimeData* data, Qt::DropAction action, i
     return true;
 }
 
-const NodeTreeModel::TreeNode*
-NodeTreeModel::nodeFromIndex(const QModelIndex& index) const noexcept {
+int NodeTreeModel::nodeIndexFromIndex(const QModelIndex& index) const noexcept {
     if (!index.isValid()) {
-        return m_root.get();
+        return m_nodes.empty() ? -1 : 0;
     }
-    return static_cast<const TreeNode*>(index.internalPointer());
+    const auto raw = static_cast<std::size_t>(index.internalId());
+    if (raw == 0 || raw >= m_nodes.size()) {
+        return -1;
+    }
+    return static_cast<int>(raw);
 }
 
-const NodeTreeModel::TreeNode* NodeTreeModel::findNodeById(NodeId id) const noexcept {
-    const auto it = m_nodesById.find(id);
-    if (it == m_nodesById.end()) {
-        return nullptr;
+int NodeTreeModel::findNodeIndexById(NodeId id) const noexcept {
+    const auto it = m_nodeIndexById.find(id);
+    if (it == m_nodeIndexById.end()) {
+        return -1;
     }
     return it->second;
 }
@@ -362,7 +393,7 @@ std::optional<NodeId> NodeTreeModel::decodeNodeId(const QMimeData* data) const {
     if (data == nullptr) {
         return std::nullopt;
     }
-    const QString mimeType = QString::fromLatin1(kNodeIdMimeType);
+    const QString& mimeType = nodeIdMimeTypeString();
     if (!data->hasFormat(mimeType)) {
         return std::nullopt;
     }
@@ -372,7 +403,7 @@ std::optional<NodeId> NodeTreeModel::decodeNodeId(const QMimeData* data) const {
         return std::nullopt;
     }
     const auto id = static_cast<NodeId>(parsed);
-    if (!m_nodesById.contains(id)) {
+    if (!m_nodeIndexById.contains(id)) {
         return std::nullopt;
     }
     return id;

@@ -68,13 +68,31 @@ const CuratedFontSpec& FontRegistry::defaultSpec() noexcept {
     return kCuratedFonts.front();
 }
 
-QStringList FontRegistry::primaryFamilyNames() {
-    QStringList names;
-    names.reserve(static_cast<qsizetype>(kCuratedFonts.size()));
-    for (const CuratedFontSpec& spec : kCuratedFonts) {
-        names.append(QString::fromLatin1(spec.primaryFamily));
+const QStringList& FontRegistry::familyListForCategory(FontCategory category) {
+    static const std::array<QStringList, 3> kFamilyLists = {{
+        {QStringLiteral("Noto Sans"), QStringLiteral("DejaVu Sans"), QStringLiteral("sans-serif")},
+        {QStringLiteral("Noto Serif"), QStringLiteral("DejaVu Serif"), QStringLiteral("serif")},
+        {QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono"),
+         QStringLiteral("monospace")},
+    }};
+    switch (category) {
+    case FontCategory::SansSerif:
+        return kFamilyLists[0];
+    case FontCategory::Serif:
+        return kFamilyLists[1];
+    case FontCategory::Monospace:
+        return kFamilyLists[2];
     }
-    return names;
+    return kFamilyLists[0];
+}
+
+QStringList FontRegistry::primaryFamilyNames() {
+    static const QStringList kNames = {
+        QStringLiteral("Noto Sans"),
+        QStringLiteral("Noto Serif"),
+        QStringLiteral("Noto Sans Mono"),
+    };
+    return kNames;
 }
 
 int FontRegistry::ensureInitialized() {
@@ -121,18 +139,12 @@ int FontRegistry::loadFontsFromDirectory(const QString& fontsDir) {
 }
 
 QFont FontRegistry::createFont(FontCategory category, int pointSize) {
-    const CuratedFontSpec& spec = specForCategory(category);
-
     QFont font;
     font.setStyleHint(styleHintForCategory(category));
     if (category == FontCategory::Monospace) {
         font.setFixedPitch(true);
     }
-    font.setFamilies({
-        QString::fromLatin1(spec.primaryFamily),
-        QString::fromLatin1(spec.fallbackFamily),
-        QString::fromLatin1(spec.genericFamily),
-    });
+    font.setFamilies(familyListForCategory(category));
     font.setPointSize(std::max(1, pointSize));
     return font;
 }

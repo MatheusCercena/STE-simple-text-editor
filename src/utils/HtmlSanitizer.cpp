@@ -3,6 +3,8 @@
 #include <QColor>
 #include <QRegularExpression>
 #include <QStringList>
+#include <QStringTokenizer>
+#include <QStringView>
 #include <QUrl>
 
 #include <algorithm>
@@ -109,7 +111,7 @@ QString escapeHtmlAttribute(const QString& value) {
     return out;
 }
 
-QString decodeHtmlEntities(const QString& input) {
+QString decodeHtmlEntities(QStringView input) {
     QString out;
     out.reserve(input.size());
 
@@ -129,7 +131,7 @@ QString decodeHtmlEntities(const QString& input) {
             continue;
         }
 
-        const QStringView entity = QStringView(input).sliced(i + 1, semi - i - 1);
+        const QStringView entity = input.sliced(i + 1, semi - i - 1);
         if (entity == QLatin1StringView("amp")) {
             out += QLatin1Char('&');
         } else if (entity == QLatin1StringView("lt")) {
@@ -277,26 +279,31 @@ bool isColorReadableOnPureBlack(const QString& value, QString* normalized) {
 
 QString sanitizeStyleAttribute(const QString& rawDecodedStyle) {
     if (rawDecodedStyle.contains(QLatin1Char('\\')) ||
-        rawDecodedStyle.contains(QStringLiteral("/*"))) {
+        rawDecodedStyle.contains(QLatin1StringView("/*"))) {
         return {};
     }
 
     QStringList kept;
-    const QStringList declarations = rawDecodedStyle.split(QLatin1Char(';'), Qt::SkipEmptyParts);
-    for (const QString& decl : declarations) {
+    for (const QStringView decl :
+         QStringTokenizer(QStringView(rawDecodedStyle), QLatin1Char(';'), Qt::SkipEmptyParts)) {
         const qsizetype colon = decl.indexOf(QLatin1Char(':'));
         if (colon <= 0) {
             continue;
         }
-        const QString prop = decl.left(colon).trimmed().toLower();
-        const QString value = decl.sliced(colon + 1).trimmed();
-        const QString lowerValue = value.toLower();
+        const QStringView propView = decl.sliced(0, colon).trimmed();
+        const QStringView valueView = decl.sliced(colon + 1).trimmed();
+        if (propView.isEmpty() || valueView.isEmpty()) {
+            continue;
+        }
 
-        if (prop.isEmpty() || value.isEmpty() || lowerValue.contains(QStringLiteral("url(")) ||
-            lowerValue.contains(QStringLiteral("expression(")) ||
-            lowerValue.contains(QStringLiteral("@import")) ||
-            lowerValue.contains(QStringLiteral("behavior")) ||
-            lowerValue.contains(QStringLiteral("-moz-binding"))) {
+        const QString prop = propView.toString().toLower();
+        const QString lowerValue = valueView.toString().toLower();
+
+        if (lowerValue.contains(QLatin1StringView("url(")) ||
+            lowerValue.contains(QLatin1StringView("expression(")) ||
+            lowerValue.contains(QLatin1StringView("@import")) ||
+            lowerValue.contains(QLatin1StringView("behavior")) ||
+            lowerValue.contains(QLatin1StringView("-moz-binding"))) {
             continue;
         }
 
@@ -621,8 +628,9 @@ QString HtmlSanitizer::sanitize(const QString& rawHtml) {
         }
 
         // HTML comments: <!-- ... -->
-        if (html.mid(lt, 4) == QLatin1StringView("<!--")) {
-            const qsizetype endComment = html.indexOf(QStringLiteral("-->"), lt + 4);
+        if (QStringView(html).sliced(lt, std::min<qsizetype>(4, len - lt)) ==
+            QLatin1StringView("<!--")) {
+            const qsizetype endComment = html.indexOf(QLatin1StringView("-->"), lt + 4);
             i = (endComment == -1) ? len : (endComment + 3);
             continue;
         }
@@ -693,6 +701,9 @@ QString HtmlSanitizer::sanitize(const QString& rawHtml) {
         openTags.pop_back();
     }
 
+    if (out.capacity() > out.size() + 1024) {
+        out.squeeze();
+    }
     return out;
 }
 

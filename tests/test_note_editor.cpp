@@ -414,7 +414,7 @@ void TestNoteEditor::undoRedoIsScopedToActiveDocumentAndExcludesSidebarTree() {
 
     std::vector<ste::NodeMeta> initialNodes = {
         ste::NodeMeta{
-            .id = 1, .parentId = std::nullopt, .sortOrder = 0, .title = QStringLiteral("Root")},
+            .title = QStringLiteral("Root"), .parentId = std::nullopt, .id = 1, .sortOrder = 0},
     };
     tree->resetFromMetadata(initialNodes);
     QVERIFY(!editor->document()->isUndoAvailable());
@@ -427,11 +427,11 @@ void TestNoteEditor::undoRedoIsScopedToActiveDocumentAndExcludesSidebarTree() {
 
     // Mutate the sidebar tree after typing.
     std::vector<ste::NodeMeta> updatedNodes = {
-        ste::NodeMeta{.id = 1,
+        ste::NodeMeta{.title = QStringLiteral("Renamed Root"),
                       .parentId = std::nullopt,
-                      .sortOrder = 0,
-                      .title = QStringLiteral("Renamed Root")},
-        ste::NodeMeta{.id = 2, .parentId = 1, .sortOrder = 0, .title = QStringLiteral("Child")},
+                      .id = 1,
+                      .sortOrder = 0},
+        ste::NodeMeta{.title = QStringLiteral("Child"), .parentId = 1, .id = 2, .sortOrder = 0},
     };
     tree->resetFromMetadata(updatedNodes);
 

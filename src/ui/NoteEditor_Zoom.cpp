@@ -73,20 +73,20 @@ QString NoteEditor::toLogicalHtml() const {
             break;
         }
 
-        const QString tag = html.mid(tagStart, tagEnd - tagStart + 1);
-        if (!tag.contains(QStringLiteral("font-size"), Qt::CaseInsensitive)) {
+        const QStringView tag = QStringView(html).sliced(tagStart, tagEnd - tagStart + 1);
+        if (!tag.contains(QLatin1StringView("font-size"), Qt::CaseInsensitive)) {
             out.append(tag);
         } else {
-            const bool isBodyTag = tag.startsWith(QStringLiteral("<body"), Qt::CaseInsensitive);
+            const bool isBodyTag = tag.startsWith(QLatin1StringView("<body"), Qt::CaseInsensitive);
             qsizetype tagPos = 0;
-            QRegularExpressionMatchIterator it = kFontSizePtRegex.globalMatch(tag);
+            QRegularExpressionMatchIterator it = kFontSizePtRegex.globalMatchView(tag);
             while (it.hasNext()) {
                 const QRegularExpressionMatch match = it.next();
                 if (match.capturedStart() > tagPos) {
-                    out.append(QStringView(tag).sliced(tagPos, match.capturedStart() - tagPos));
+                    out.append(tag.sliced(tagPos, match.capturedStart() - tagPos));
                 }
                 bool ok = false;
-                const qreal scaledPt = match.captured(2).toDouble(&ok);
+                const qreal scaledPt = match.capturedView(2).toDouble(&ok);
                 if (ok && scaledPt > 0.0) {
                     const qreal logicalPt =
                         isBodyTag
@@ -94,16 +94,16 @@ QString NoteEditor::toLogicalHtml() const {
                             : static_cast<qreal>(std::clamp(
                                   qRound(scaledPt * 100.0 / static_cast<qreal>(m_zoomPercent)),
                                   kMinFontPointSize, kMaxFontPointSize));
-                    out.append(match.captured(1));
+                    out.append(match.capturedView(1));
                     out.append(QString::number(logicalPt, 'g', 6));
-                    out.append(QStringLiteral("pt"));
+                    out.append(QLatin1StringView("pt"));
                 } else {
-                    out.append(match.captured(0));
+                    out.append(match.capturedView(0));
                 }
                 tagPos = match.capturedEnd();
             }
             if (tagPos < tag.size()) {
-                out.append(QStringView(tag).sliced(tagPos));
+                out.append(tag.sliced(tagPos));
             }
         }
         cursor = tagEnd + 1;

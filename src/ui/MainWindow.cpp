@@ -7,6 +7,7 @@
 #include "ui/NoteDocument.h"
 #include "ui/NoteEditor.h"
 #include "ui/SidebarWidget.h"
+#include "ui/TrashDialog.h"
 
 #include <QApplication>
 #include <QCloseEvent>
@@ -21,6 +22,7 @@
 #include <QPalette>
 #include <QPen>
 #include <QPixmap>
+#include <QPixmapCache>
 #include <QPoint>
 #include <QResizeEvent>
 #include <QScreen>
@@ -354,7 +356,7 @@ QAction* MainWindow::openTrashAction() const noexcept {
 }
 
 TrashDialog* MainWindow::trashDialog() const noexcept {
-    return m_trashDialog;
+    return m_trashDialog.data();
 }
 
 bool MainWindow::isToolbarPinned() const noexcept {
@@ -475,6 +477,9 @@ void MainWindow::changeEvent(QEvent* event) {
 
     if (isMinimized) {
         m_sessionController->handleMinimized();
+        // Flush Qt's internal widget/icon pixmap cache on minimize without touching note images
+        // (NFR-17).
+        QPixmapCache::clear();
         if (m_noteEditor != nullptr && m_noteEditor->isSpellCheckEnabled() &&
             m_spellMinimizeUnloadTimer != nullptr) {
             m_spellMinimizeUnloadTimer->start();

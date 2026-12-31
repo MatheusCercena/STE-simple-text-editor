@@ -56,7 +56,9 @@ void MainWindow::wireSessionController() {
         if (m_noteEditor != nullptr && m_noteEditor->document() != nullptr) {
             snapshot.html = m_noteEditor->toLogicalHtml();
             snapshot.plainText = m_noteEditor->toPlainText();
-            snapshot.imageIds = NoteDocument::extractImageIds(snapshot.html);
+            snapshot.imageIds = m_noteEditor->noteDocument() != nullptr
+                                    ? m_noteEditor->noteDocument()->referencedImageIds()
+                                    : NoteDocument::extractImageIds(snapshot.html);
         }
         return snapshot;
     });
@@ -337,7 +339,9 @@ void MainWindow::handleImageBlobLoadedForAction(ImageId imageId, const QByteArra
     }
 
     QPointer<MainWindow> self(this);
-    QThreadPool::globalInstance()->start([self, action, webpBlob]() {
+    QThreadPool* pool = (m_sessionController != nullptr) ? m_sessionController->imageWorkPool()
+                                                         : QThreadPool::globalInstance();
+    pool->start([self, action, webpBlob]() {
         const Result<QImage> decoded = ImagePipeline::decodeWebP(webpBlob);
         QMetaObject::invokeMethod(
             self,
@@ -575,7 +579,7 @@ void MainWindow::loadPersistedPreferences() {
 }
 
 SettingsDialog* MainWindow::settingsDialog() const noexcept {
-    return m_settingsDialog;
+    return m_settingsDialog.data();
 }
 
 int MainWindow::trashRetentionDays() const noexcept {
@@ -610,6 +614,7 @@ void MainWindow::openSettingsDialog() {
 
     if (m_settingsDialog == nullptr) {
         m_settingsDialog = new SettingsDialog(options, this);
+        m_settingsDialog->setAttribute(Qt::WA_DeleteOnClose);
         connect(m_settingsDialog, &SettingsDialog::passwordChangeRequested, this,
                 &MainWindow::requestPasswordChange);
         connect(m_settingsDialog, &SettingsDialog::lockSessionRequested, this,
@@ -639,7 +644,7 @@ void MainWindow::lockSession() {
 
     if (m_trashDialog != nullptr) {
         m_trashDialog->setTrashNodes({});
-        m_trashDialog->hide();
+        m_trashDialog->close();
     }
     if (m_settingsDialog != nullptr) {
         m_settingsDialog->setDatabaseState(false, false, QString{});
@@ -740,6 +745,7 @@ void MainWindow::closeCurrentVault() {
     clearCachedDocuments();
     clearEditorContent();
     m_globalSearchHits.clear();
+    m_globalSearchHits.shrink_to_fit();
     m_currentGlobalHitIndex = -1;
     m_pendingSearchTargetNodeId.reset();
     m_pendingTargetInNodeIndex = 0;

@@ -40,14 +40,14 @@ namespace {
 
 std::vector<NodeMeta> makeSampleNodes() {
     return {
-        NodeMeta{.id = 1,
+        NodeMeta{.title = QStringLiteral("First Note"),
                  .parentId = std::nullopt,
-                 .sortOrder = 0,
-                 .title = QStringLiteral("First Note")},
-        NodeMeta{.id = 2,
+                 .id = 1,
+                 .sortOrder = 0},
+        NodeMeta{.title = QStringLiteral("Second Note"),
                  .parentId = std::nullopt,
-                 .sortOrder = 1,
-                 .title = QStringLiteral("Second Note")},
+                 .id = 2,
+                 .sortOrder = 1},
     };
 }
 

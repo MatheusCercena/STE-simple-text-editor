@@ -83,6 +83,7 @@ private slots:
         QVERIFY2(decodedWide.ok(), qPrintable(decodedWide.error));
         QCOMPARE(decodedWide.value->width(), 960);
         QCOMPARE(decodedWide.value->height(), 480);
+        QCOMPARE(decodedWide.value->format(), QImage::Format_RGB888);
 
         // Tall image exceeding 540px height must also downscale within 960x540 keeping aspect.
         const QImage tall = makeGradientPhoto(800, 1080);
@@ -91,11 +92,12 @@ private slots:
         QCOMPARE(tallRes.value->width, 400);
         QCOMPARE(tallRes.value->height, 540);
 
-        // Display-scaled decode must scale down without upscaling.
+        // Display-scaled decode must scale down without upscaling, preserving RGB888 for opaque.
         const auto decodedScaled =
             ste::ImagePipeline::decodeWebP(wideRes.value->webpBlob, QSize(320, 160));
         QVERIFY2(decodedScaled.ok(), qPrintable(decodedScaled.error));
         QCOMPARE(decodedScaled.value->size(), QSize(320, 160));
+        QCOMPARE(decodedScaled.value->format(), QImage::Format_RGB888);
         const auto decodedNoUpscale =
             ste::ImagePipeline::decodeWebP(wideRes.value->webpBlob, QSize(1600, 800));
         QVERIFY2(decodedNoUpscale.ok(), qPrintable(decodedNoUpscale.error));
@@ -178,6 +180,7 @@ private slots:
 
         const auto decoded = ste::ImagePipeline::decodeWebP(encoded.value->webpBlob);
         QVERIFY2(decoded.ok(), qPrintable(decoded.error));
+        QCOMPARE(decoded.value->format(), QImage::Format_RGB888);
 
         // Corner was originally transparent; after compositing it must be opaque white.
         const QColor corner = decoded.value->pixelColor(2, 2);
@@ -201,6 +204,12 @@ private slots:
 
         const auto decoded = ste::ImagePipeline::decodeWebP(encoded.value->webpBlob);
         QVERIFY2(decoded.ok(), qPrintable(decoded.error));
+        QCOMPARE(decoded.value->format(), QImage::Format_RGBA8888);
+
+        const auto decodedScaled =
+            ste::ImagePipeline::decodeWebP(encoded.value->webpBlob, QSize(60, 60));
+        QVERIFY2(decodedScaled.ok(), qPrintable(decodedScaled.error));
+        QCOMPARE(decodedScaled.value->format(), QImage::Format_RGBA8888);
 
         const QColor corner = decoded.value->pixelColor(2, 2);
         QCOMPARE(corner.alpha(), 0);

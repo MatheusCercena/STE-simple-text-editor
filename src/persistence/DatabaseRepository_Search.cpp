@@ -1,7 +1,8 @@
 #include "persistence/DatabaseRepository.h"
 #include "persistence/DatabaseRepository_Internal.h"
 
-#include <QStringList>
+#include <QStringTokenizer>
+#include <QStringView>
 
 #include <utility>
 
@@ -9,34 +10,45 @@ namespace ste {
 
 namespace {
 
-QString sanitizeFtsQuery(const QString& rawQuery) {
-    const QString trimmed = rawQuery.trimmed();
+QString sanitizeFtsQuery(QStringView rawQuery) {
+    const QStringView trimmed = rawQuery.trimmed();
     if (trimmed.isEmpty()) {
         return {};
     }
 
-    const QStringList terms = trimmed.split(QChar::Space, Qt::SkipEmptyParts);
-    QStringList quoted;
-    quoted.reserve(terms.size());
-    for (const QString& rawTerm : terms) {
-        QString term;
+    QString out;
+    out.reserve(trimmed.size() + 8);
+    for (const QStringView rawTerm :
+         QStringTokenizer(trimmed, QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        const qsizetype startLen = out.size();
+        bool wroteAny = false;
         for (const QChar ch : rawTerm) {
-            if (!ch.isSpace()) {
-                if (ch == QLatin1Char('"')) {
-                    term += QStringLiteral("\"\"");
-                } else {
-                    term += ch;
+            if (ch.isSpace()) {
+                continue;
+            }
+            if (!wroteAny) {
+                if (!out.isEmpty()) {
+                    out += QLatin1Char(' ');
                 }
+                out += QLatin1Char('"');
+                wroteAny = true;
+            }
+            if (ch == QLatin1Char('"')) {
+                out += QLatin1StringView("\"\"");
+            } else {
+                out += ch;
             }
         }
-        if (!term.isEmpty()) {
-            quoted.push_back(QLatin1Char('"') + term + QLatin1Char('"'));
+        if (wroteAny) {
+            out += QLatin1Char('"');
+        } else {
+            out.truncate(startLen);
         }
     }
-    return quoted.join(QLatin1Char(' '));
+    return out;
 }
 
-int countOccurrencesCaseInsensitive(const QString& haystack, const QString& needle) {
+int countOccurrencesCaseInsensitive(QStringView haystack, QStringView needle) noexcept {
     if (haystack.isEmpty() || needle.isEmpty()) {
         return 0;
     }

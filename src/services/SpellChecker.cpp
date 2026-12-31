@@ -62,6 +62,14 @@ SpellChecker::SpellChecker(QTextDocument* parent)
     m_misspelledFormat.setUnderlineStyle(QTextCharFormat::SpellCheckUnderline);
     m_misspelledFormat.setUnderlineColor(kMisspelledUnderlineColor);
 
+    m_loadPool.setMaxThreadCount(1);
+    m_loadPool.setExpiryTimeout(5'000);
+    if constexpr (!isAddressSanitizerBuild()) {
+        // 2 MiB stack gives Hunspell comfortable recursion/buffer headroom while avoiding 8 MiB
+        // default virtual stacks and QThreadPool::globalInstance() thread proliferation.
+        m_loadPool.setStackSize(2U * 1024U * 1024U);
+    }
+
     m_loadWatcher = new QFutureWatcher<AsyncLoadResult>(this);
     connect(m_loadWatcher, &QFutureWatcher<AsyncLoadResult>::finished, this,
             &SpellChecker::onAsyncLoadFinished);
@@ -82,7 +90,11 @@ SpellChecker::~SpellChecker() {
     ++m_loadGeneration;
     if (m_loadWatcher != nullptr) {
         m_loadWatcher->disconnect(this);
+        if (m_loadWatcher->isRunning()) {
+            m_loadWatcher->waitForFinished();
+        }
     }
+    m_loadPool.waitForDone();
 }
 
 void SpellChecker::setTargetDocument(QTextDocument* doc) {
@@ -348,7 +360,7 @@ void SpellChecker::startAsyncReload() const {
     const QString dic = m_dicPath;
     const std::uint64_t gen = ++m_loadGeneration;
 
-    m_loadWatcher->setFuture(QtConcurrent::run([aff, dic, gen]() -> AsyncLoadResult {
+    m_loadWatcher->setFuture(QtConcurrent::run(&m_loadPool, [aff, dic, gen]() -> AsyncLoadResult {
         AsyncLoadResult result;
         result.affPath = aff;
         result.dicPath = dic;

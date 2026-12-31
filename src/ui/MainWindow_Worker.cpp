@@ -41,6 +41,7 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
     }
     clearCachedDocuments();
     m_globalSearchHits.clear();
+    m_globalSearchHits.shrink_to_fit();
     m_currentGlobalHitIndex = -1;
     m_pendingSearchTargetNodeId.reset();
     m_pendingTargetInNodeIndex = 0;
@@ -207,6 +208,7 @@ void MainWindow::collapseAllNodes() {
 void MainWindow::openTrashDialog() {
     if (m_trashDialog == nullptr) {
         m_trashDialog = new TrashDialog(this);
+        m_trashDialog->setAttribute(Qt::WA_DeleteOnClose);
         connect(m_trashDialog, &TrashDialog::restoreRequested, this, [this](NodeId id) {
             if (!m_databaseWorker) {
                 return;
@@ -259,6 +261,7 @@ void MainWindow::handleSearchQueryChanged(const QString& query, SearchScope scop
     m_pendingTargetInNodeIndex = 0;
 
     if (query.isEmpty()) {
+        m_globalSearchHits.shrink_to_fit();
         if (m_noteEditor != nullptr) {
             m_noteEditor->clearSearchHighlights();
         }
@@ -415,7 +418,9 @@ void MainWindow::handleEditorSearchMatchFocusChanged(int) {
 
 void MainWindow::handleSearchCleared() {
     m_activeSearchQuery.clear();
+    m_activeSearchQuery.squeeze();
     m_globalSearchHits.clear();
+    m_globalSearchHits.shrink_to_fit();
     m_currentGlobalHitIndex = -1;
     m_pendingSearchTargetNodeId.reset();
     m_pendingTargetInNodeIndex = 0;

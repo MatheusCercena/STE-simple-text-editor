@@ -64,17 +64,18 @@ signals:
 private:
     struct TreeNode {
         NodeMeta meta;
-        TreeNode* parent = nullptr;
+        std::vector<int> children;
+        int parentIndex = -1;
         int row = 0;
-        std::vector<std::unique_ptr<TreeNode>> children;
     };
 
-    const TreeNode* nodeFromIndex(const QModelIndex& index) const noexcept;
-    const TreeNode* findNodeById(NodeId id) const noexcept;
+    int nodeIndexFromIndex(const QModelIndex& index) const noexcept;
+    int findNodeIndexById(NodeId id) const noexcept;
     std::optional<NodeId> decodeNodeId(const QMimeData* data) const;
 
-    std::unique_ptr<TreeNode> m_root;
-    std::unordered_map<NodeId, TreeNode*> m_nodesById;
+    // Contiguous node pool; index 0 is always the synthetic root node.
+    std::vector<TreeNode> m_nodes;
+    std::unordered_map<NodeId, int> m_nodeIndexById;
 };
 
 } // namespace ste

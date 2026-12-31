@@ -108,7 +108,9 @@ struct ScopedWebPMemoryWriter {
 };
 
 QImage compositeOnWhite(const QImage& rgbaImage) {
-    QImage composited(rgbaImage.size(), QImage::Format_RGBA8888);
+    // Format_RGBX8888 has no alpha channel, so WebPPictureImportRGBX omits the alpha plane
+    // during encode and decodeWebP() decodes the result directly into 3-byte Format_RGB888.
+    QImage composited(rgbaImage.size(), QImage::Format_RGBX8888);
     composited.fill(Qt::white);
     {
         QPainter painter(&composited);
@@ -368,12 +370,15 @@ Result<QImage> ImagePipeline::decodeWebP(const QByteArray& webpBlob, const QSize
     const auto* data = reinterpret_cast<const std::uint8_t*>(webpBlob.constData());
     const auto dataSize = static_cast<std::size_t>(webpBlob.size());
 
-    int srcWidth = 0;
-    int srcHeight = 0;
-    if (WebPGetInfo(data, dataSize, &srcWidth, &srcHeight) == 0 || srcWidth <= 0 ||
-        srcHeight <= 0) {
+    WebPBitstreamFeatures features{};
+    if (WebPGetFeatures(data, dataSize, &features) != VP8_STATUS_OK || features.width <= 0 ||
+        features.height <= 0) {
         return {std::nullopt, QStringLiteral("Invalid or corrupt WebP header")};
     }
+
+    const int srcWidth = features.width;
+    const int srcHeight = features.height;
+    const bool hasAlpha = (features.has_alpha != 0);
 
     int decodeWidth = srcWidth;
     int decodeHeight = srcHeight;
@@ -385,7 +390,10 @@ Result<QImage> ImagePipeline::decodeWebP(const QByteArray& webpBlob, const QSize
         useScaling = (decodeWidth < srcWidth || decodeHeight < srcHeight);
     }
 
-    QImage image(decodeWidth, decodeHeight, QImage::Format_RGBA8888);
+    // Decode opaque WebP images directly into 24-bit Format_RGB888 (3 bytes/px) to save 25% RAM
+    // in NoteDocument::m_decodedImages compared to Format_RGBA8888 (4 bytes/px).
+    const QImage::Format decodeFormat = hasAlpha ? QImage::Format_RGBA8888 : QImage::Format_RGB888;
+    QImage image(decodeWidth, decodeHeight, decodeFormat);
     if (image.isNull()) {
         return {std::nullopt, QStringLiteral("Failed to allocate QImage for WebP decode")};
     }
@@ -404,7 +412,7 @@ Result<QImage> ImagePipeline::decodeWebP(const QByteArray& webpBlob, const QSize
         config.options.use_scaling = 1;
         config.options.scaled_width = decodeWidth;
         config.options.scaled_height = decodeHeight;
-        config.output.colorspace = MODE_RGBA;
+        config.output.colorspace = hasAlpha ? MODE_RGBA : MODE_RGB;
         config.output.is_external_memory = 1;
         config.output.u.RGBA.rgba = image.bits();
         config.output.u.RGBA.size = static_cast<std::size_t>(bufferSize);
@@ -419,8 +427,11 @@ Result<QImage> ImagePipeline::decodeWebP(const QByteArray& webpBlob, const QSize
     }
 
     std::uint8_t* decoded =
-        WebPDecodeRGBAInto(data, dataSize, image.bits(), static_cast<std::size_t>(bufferSize),
-                           static_cast<int>(stride));
+        hasAlpha
+            ? WebPDecodeRGBAInto(data, dataSize, image.bits(), static_cast<std::size_t>(bufferSize),
+                                 static_cast<int>(stride))
+            : WebPDecodeRGBInto(data, dataSize, image.bits(), static_cast<std::size_t>(bufferSize),
+                                static_cast<int>(stride));
     if (decoded == nullptr) {
         return {std::nullopt, QStringLiteral("Failed to decode WebP image data")};
     }

@@ -26,10 +26,11 @@ void HeadingIndex::rebuildFromDocument(const QTextDocument& doc) {
             .text = text,
         });
     }
+    m_entries.shrink_to_fit();
 }
 
 void HeadingIndex::clear() noexcept {
-    m_entries.clear();
+    std::vector<HeadingEntry>{}.swap(m_entries);
 }
 
 const std::vector<HeadingEntry>& HeadingIndex::entries() const noexcept {

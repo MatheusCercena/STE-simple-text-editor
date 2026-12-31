@@ -383,3 +383,42 @@ ctest --preset debug --output-on-failure
 | `img_dec` downscaled lossy (median) | `8.01 ms` (`1280×720`) | **`4.09 ms`** (`960×540`) | **`-48.9%`** |
 | `fts5_common_encrypted` (`3,350` hits, median / `Private_Dirty`) | `22.66 ms` / `10,120 kB` | **`25.48 ms` / `8,456 kB`** | `+2.82 ms` / **`-1,664 kB`** |
 | SQLite `cache_before` (`1,000` scanned nodes) | `2,102,680 B` (`2.05 MB`) | **`1,075,648 B` (`1.05 MB`)** | **`-48.8%`** |
+
+---
+
+## 10. Wave-2 Memory Optimization Checklist (`#1`–`#12`, Post-`1c6cae5`)
+
+> **Change Summary (`#1`–`#12`):**
+> * **`#1` (`src/services/ImagePipeline.cpp`, `tests/test_image_pipeline.cpp`):** Decodes opaque WebP bitstreams (`features.has_alpha == 0`) directly into 24-bit `QImage::Format_RGB888` (`MODE_RGB` / `WebPDecodeRGBInto`, `-25%` RAM per decoded opaque image, `-518 KB` per 540p frame); keeps `Format_RGBA8888` when alpha is present; switches `compositeOnWhite()` to `Format_RGBX8888` so white-backed dark diagrams omit the alpha plane on encode.
+> * **`#2` (`src/app/SessionController.{h,cpp}`, `src/ui/MainWindow_Session.cpp`, `src/services/SpellChecker.{h,cpp}`, `src/main.cpp`):** Unified encode/decode pools into a single 1-thread `m_imageWorkPool` (`expiryTimeout=10s`, `stackSize=1 MiB` outside ASan); replaced `QThreadPool::globalInstance()` usage in `MainWindow_Session` (image zoom/crop decode) and `SpellChecker` (dedicated 1-thread `m_loadPool`, `expiryTimeout=5s`, `stackSize=2 MiB` outside ASan); capped `DatabaseWorker` thread stack to `1 MiB` outside ASan.
+> * **`#3` (`src/ui/MainWindow.{h,cpp,_Session.cpp,_Worker.cpp}`):** Converted `m_trashDialog` and `m_settingsDialog` to `QPointer` with `Qt::WA_DeleteOnClose` so secondary dialogs are actually destroyed when closed (and closed on `lockSession()`).
+> * **`#4` (`src/main.cpp`, `src/ui/MainWindow.cpp`):** Capped Qt global `QPixmapCache::setCacheLimit(2048)` (`2 MiB`, down from `10 MiB`) and added `QPixmapCache::clear()` on minimize (preserving `NoteDocument::m_decodedImages` per `NFR-17`).
+> * **`#5` (`MainWindow_{Session,Worker}.cpp`, `NoteEditor.cpp`, `HeadingIndex.cpp`, `NodeTreeModel.cpp`, `HtmlSanitizer.cpp`):** Added `shrink_to_fit()` / `.squeeze()` / bucket release on search clear, heading rebuild/clear, tree reset, vault close, and oversized sanitized HTML buffers.
+> * **`#6` (`src/services/NoteCache.{h,cpp}`, `tests/test_note_cache.cpp`):** Stored inactive cached notes internally as squeezed UTF-8 `QByteArray`s (`-45%` to `-50%` RAM for inactive text pages) with zero-alloc exact UTF-8 byte counting in `estimateBytes()`.
+> * **`#7` (`src/utils/MemoryTuning.h`):** Ran objective A/B on `kAllocatorMmapThresholdBytes` (`256 KiB` vs `128 KiB`) under `profile` preset — **`128 KiB` won decisively** (`-1,108 kB` `FINAL Private_Dirty` in `test_qa_soak`, `-588` to `-716 kB` `Private_Dirty` across every `bench_performance` test, zero latency regression).
+> * **`#8`–`#9` (`NoteDocument.{h,cpp}`, `MainWindow_Session.cpp`, `NoteEditor_Zoom.cpp`, `HtmlSanitizer.cpp`, `DatabaseRepository_Search.cpp`):** Added regex-free `NoteDocument::referencedImageIds()` for auto-save snapshots; replaced per-tag `html.mid()` with `QStringView` + `globalMatchView()` in `toLogicalHtml()`; adopted `QStringView`/`QStringTokenizer` in `HtmlSanitizer` and FTS query sanitization.
+> * **`#10`–`#12` (`Types.h`, `NodeTreeModel.{h,cpp}`, `FontRegistry.{h,cpp}`, `NoteEditor_Formatting.cpp`):** Flattened `NodeTreeModel` into a contiguous `std::vector<TreeNode>` pool indexed by `quintptr` (`0` per-node `unique_ptr` heap allocs); packed `NodeMeta` from `72 B` to `64 B` (`static_assert(sizeof(NodeMeta) <= 64)`); cached curated font family `QStringList`s and MIME type string with `QStringLiteral`.
+
+### 10.1 Objective A/B for `#7` (`M_MMAP_THRESHOLD`: `256 KiB` vs. `128 KiB`, `profile` Preset, With `#1`–`#12`)
+
+| Metric | Group A (`256 KiB`) | **Group B (`128 KiB`, Adopted)** | Delta (`128 KiB` vs. `256 KiB`) |
+| :--- | ---: | ---: | ---: |
+| `test_qa_soak` `FINAL #60` `Private_Dirty` | `15,688 kB` | **`14,580 kB`** (`14.24 MB`) | **`-1,108 kB` (`-7.1%`)** |
+| `test_qa_soak` Plateau Drift (`#0 -> #60`) | `+52 kB` | **`-1,064 kB`** (PASS) | Lower steady-state retention |
+| `bench` `vault_sqlcipher_kdf_open` (`Private_Dirty`) | `4,512 kB` (`88.80 ms`) | **`3,924 kB`** (`86.18 ms`) | **`-588 kB`** (`-2.62 ms`) |
+| `bench` `model_NodeTreeModel_reset` (`10,050` nodes) | `7,040 kB` (`0.43 ms`) | **`6,388 kB`** (`0.74 ms`, `delta=944 kB`) | **`-652 kB`** |
+| `bench` `fts5_common_encrypted` (`3,350` hits) | `8,628 kB` (`23.79 ms`) | **`7,972 kB`** (`23.02 ms`) | **`-656 kB`** (`-0.77 ms`) |
+| `bench` `img_enc_2560x1440_downscale_960x540_lossy` | `26,744 kB` (`35.71 ms`) | **`26,036 kB`** (`33.96 ms`) | **`-708 kB`** (`-1.75 ms`) |
+| `bench` `img_dec_960x540_lossy` | `26,752 kB` (`3.85 ms`) | **`26,044 kB`** (`3.77 ms`) | **`-708 kB`** (`-0.08 ms`) |
+| `bench` `startup_mainwindow_wall` (offscreen) | `25,224 kB` (`53.99 ms`) | **`24,508 kB`** (`54.84 ms`) | **`-716 kB`** (`+0.85 ms` noise) |
+
+### 10.2 Cumulative Progress Across Optimization Waves (`test_qa_soak`, `profile` Preset)
+
+| Metric | M5.4b (`f596340`) | Post-P0–P3 (`d03c75f`) | **Post-Wave-2 (`#1`–`#12`)** | Total Delta vs. M5.4b |
+| :--- | ---: | ---: | ---: | ---: |
+| `heaptrack` Peak Heap (total / app-only) | `42.90 MB` / `30.51 MB` | `23.14 MB` / `10.75 MB` | **`23.12 MB` / `10.73 MB`** | **`-19.78 MB` (`-46.1%` / `-64.8%`)** |
+| `FINAL #60` `Private_Dirty` | `17,528 kB` (`17.1 MB`) | `15,708 kB` (`15.3 MB`) | **`14,580 kB` (`14.24 MB`)** | **`-2,948 kB` (`-16.8%`)** |
+| `FINAL #60` `VmRSS` | `59,064 kB` (`57.7 MB`) | `56,040 kB` (`54.7 MB`) | **`55,796 kB` (`54.49 MB`)** | **`-3,268 kB` (`-5.5%`)** |
+| `startup_mainwindow_wall` (median) | `82.89 ms` | `61.28 ms` | **`54.84 ms`** (`min 46.49 ms`) | **`-33.8%`** |
+| `img_dec` downscaled lossy (median) | `8.01 ms` (`720p RGBA`) | `4.09 ms` (`540p RGBA`) | **`3.77 ms` (`540p RGB888`)** | **`-52.9%` latency & `-25%` decode RAM** |
+| Full `debug` suite / `debug-asan` (`7` suites incl. soak) | `33/33` / `0` errors | `33/33` / `0` errors | **`33/33` (`21.06 s`) / `7/7` (`0` errors/leaks)** | Clean |

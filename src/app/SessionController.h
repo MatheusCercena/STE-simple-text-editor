@@ -71,6 +71,7 @@ public:
     void handleMinimized();
     void handleRestored();
     void clearSession();
+    [[nodiscard]] QThreadPool* imageWorkPool() noexcept;
 
     [[nodiscard]] std::optional<NodeId> activeNodeId() const noexcept;
     [[nodiscard]] bool isDirty() const noexcept;
@@ -124,8 +125,7 @@ private:
     DatabaseWorker* m_worker = nullptr;
     NoteCache m_cache;
     QTimer m_autoSaveTimer;
-    QThreadPool m_imageThreadPool;
-    QThreadPool m_decodeThreadPool;
+    QThreadPool m_imageWorkPool;
     SnapshotProvider m_snapshotProvider;
 
     struct InFlightImageJob {

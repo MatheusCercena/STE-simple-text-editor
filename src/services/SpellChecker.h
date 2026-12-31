@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <QSyntaxHighlighter>
 #include <QTextCharFormat>
+#include <QThreadPool>
 
 #include <cstdint>
 #include <memory>
@@ -98,6 +99,7 @@ private:
     mutable QString m_lowerScratch;
     mutable QSet<int> m_pendingBlocks;
     mutable std::uint64_t m_loadGeneration = 0;
+    mutable QThreadPool m_loadPool;
     mutable QFutureWatcher<AsyncLoadResult>* m_loadWatcher = nullptr;
     QPointer<QTextDocument> m_targetDocument;
     QTimer* m_idleUnloadTimer = nullptr;

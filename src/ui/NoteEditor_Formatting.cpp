@@ -152,15 +152,8 @@ void NoteEditor::setCuratedFontCategory(FontCategory category) {
 }
 
 void NoteEditor::applyFontCategory(FontCategory category) {
-    const CuratedFontSpec& spec = FontRegistry::specForCategory(category);
-    const QStringList families{
-        QString::fromLatin1(spec.primaryFamily),
-        QString::fromLatin1(spec.fallbackFamily),
-        QString::fromLatin1(spec.genericFamily),
-    };
-
     QTextCharFormat fmt;
-    fmt.setFontFamilies(families);
+    fmt.setFontFamilies(FontRegistry::familyListForCategory(category));
     applyCharFormat(fmt);
     emitFormatStateChanged();
 }

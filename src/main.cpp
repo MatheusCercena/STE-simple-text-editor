@@ -13,6 +13,7 @@
 #include <QItemSelectionModel>
 #include <QMetaObject>
 #include <QPalette>
+#include <QPixmapCache>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTreeView>
@@ -79,6 +80,10 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setOrganizationName(QStringLiteral("simple-text-editor"));
     QCoreApplication::setApplicationName(QStringLiteral("simple-text-editor"));
 
+    // Cap Qt's global internal QPixmapCache at 2 MiB (default 10 MiB); note images reside in
+    // NoteDocument::m_decodedImages (QImage), not in QPixmapCache.
+    QPixmapCache::setCacheLimit(2048);
+
     // Apply pure-black dark palette globally so Fusion menus/dialogs stay consistent with FR-04.
     QPalette appPalette;
     appPalette.setColor(QPalette::Window, QColor(Qt::black));
@@ -121,6 +126,9 @@ int main(int argc, char* argv[]) {
 
     QTemporaryDir tempDir;
     QThread workerThread;
+    if constexpr (!ste::isAddressSanitizerBuild()) {
+        workerThread.setStackSize(1024U * 1024U);
+    }
     ste::DatabaseWorker worker;
     worker.moveToThread(&workerThread);
     workerThread.start();

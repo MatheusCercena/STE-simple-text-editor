@@ -47,6 +47,7 @@ public:
 
     bool containsImageId(ImageId id) const;
     QSize imageDimensionsForId(ImageId id) const;
+    std::vector<ImageId> referencedImageIds() const;
 
     // Parses a strict db://img/<positive-id> URL; returns std::nullopt for pending_* or external
     // schemes (NFR-18).
@@ -79,6 +80,7 @@ private:
     QSet<int> m_attachedPendingTokens;
     mutable QCache<std::uint64_t, QImage> m_placeholderCache;
     mutable QHash<ImageId, QSize> m_imageDimensions;
+    mutable std::vector<ImageId> m_orderedImageIds;
     mutable bool m_imageDimensionsIndexed = false;
     QHash<int, QImage> m_pendingImages;
     bool m_applyingLineSpacing = false;

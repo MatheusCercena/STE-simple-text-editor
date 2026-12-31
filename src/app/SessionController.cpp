@@ -2,6 +2,7 @@
 
 #include "persistence/DatabaseWorker.h"
 #include "services/ImagePipeline.h"
+#include "utils/MemoryTuning.h"
 
 #include <QMetaObject>
 #include <QMetaType>
@@ -89,10 +90,14 @@ SessionController::SessionController(DatabaseWorker* worker, QObject* parent,
     qRegisterMetaType<std::vector<ImageId>>("std::vector<ste::ImageId>");
     qRegisterMetaType<SaveState>("ste::SessionController::SaveState");
 
-    // Serialize WebP encode/decode workers to 1 thread each to halve concurrent peak RAM
-    // while keeping all compression/decoding strictly off the UI thread (NFR-11, NFR-12).
-    m_imageThreadPool.setMaxThreadCount(1);
-    m_decodeThreadPool.setMaxThreadCount(1);
+    // Use a single serialized background pool (1 thread, 10s idle expiry, 1 MiB stack outside ASan)
+    // for all WebP encode/decode tasks so encode and decode buffers never overlap in RAM and the
+    // thread exits cleanly during text-only editing (NFR-11, NFR-12).
+    m_imageWorkPool.setMaxThreadCount(1);
+    m_imageWorkPool.setExpiryTimeout(10'000);
+    if constexpr (!isAddressSanitizerBuild()) {
+        m_imageWorkPool.setStackSize(1024U * 1024U);
+    }
 
     m_autoSaveTimer.setSingleShot(false);
     m_autoSaveTimer.setInterval(autoSaveIntervalMs > 0 ? autoSaveIntervalMs
@@ -120,8 +125,11 @@ SessionController::SessionController(DatabaseWorker* worker, QObject* parent,
 }
 
 SessionController::~SessionController() {
-    m_imageThreadPool.waitForDone();
-    m_decodeThreadPool.waitForDone();
+    m_imageWorkPool.waitForDone();
+}
+
+QThreadPool* SessionController::imageWorkPool() noexcept {
+    return &m_imageWorkPool;
 }
 
 void SessionController::setSnapshotProvider(SnapshotProvider provider) {
@@ -300,7 +308,7 @@ void SessionController::submitPendingImage(int tempToken, const QImage& image) {
     const QPointer<SessionController> self(this);
     const QImage imageCopy = image;
 
-    (void)QtConcurrent::run(&m_imageThreadPool, [self, nodeId, tempToken, dedup, imageCopy]() {
+    (void)QtConcurrent::run(&m_imageWorkPool, [self, nodeId, tempToken, dedup, imageCopy]() {
         Result<EncodedImage> encoded = ImagePipeline::processAndEncode(imageCopy);
         if (!self) {
             return;
@@ -570,30 +578,29 @@ void SessionController::onImageBlobLoaded(ImageId imageId, const QByteArray& web
     const QPointer<SessionController> self(this);
     const std::uint64_t generation = m_imageLoadGeneration;
 
-    (void)QtConcurrent::run(
-        &m_decodeThreadPool, [self, imageId, generation, targetSize, webpBlob]() {
-            Result<QImage> decoded = ImagePipeline::decodeWebP(webpBlob, targetSize);
-            if (!self) {
-                return;
-            }
-            QMetaObject::invokeMethod(
-                self.data(),
-                [self, imageId, generation, decoded = std::move(decoded)]() {
-                    if (!self || self->m_imageLoadGeneration != generation) {
-                        return;
-                    }
-                    self->m_inFlightImageLoads.erase(imageId);
-                    if (!decoded.ok() || decoded.value->isNull()) {
-                        const QString err = decoded.error.isEmpty()
-                                                ? QStringLiteral("Failed to decode WebP image")
-                                                : decoded.error;
-                        emit self->imageLoadFailed(imageId, err);
-                        return;
-                    }
-                    emit self->imageDecoded(imageId, *decoded.value);
-                },
-                Qt::QueuedConnection);
-        });
+    (void)QtConcurrent::run(&m_imageWorkPool, [self, imageId, generation, targetSize, webpBlob]() {
+        Result<QImage> decoded = ImagePipeline::decodeWebP(webpBlob, targetSize);
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, imageId, generation, decoded = std::move(decoded)]() {
+                if (!self || self->m_imageLoadGeneration != generation) {
+                    return;
+                }
+                self->m_inFlightImageLoads.erase(imageId);
+                if (!decoded.ok() || decoded.value->isNull()) {
+                    const QString err = decoded.error.isEmpty()
+                                            ? QStringLiteral("Failed to decode WebP image")
+                                            : decoded.error;
+                    emit self->imageLoadFailed(imageId, err);
+                    return;
+                }
+                emit self->imageDecoded(imageId, *decoded.value);
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void SessionController::onAutoSaveTimeout() {

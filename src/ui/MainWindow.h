@@ -231,8 +231,8 @@ private:
     QSplitter* m_splitter = nullptr;
     SidebarWidget* m_sidebarWidget = nullptr;
     NoteEditor* m_noteEditor = nullptr;
-    TrashDialog* m_trashDialog = nullptr;
-    SettingsDialog* m_settingsDialog = nullptr;
+    QPointer<TrashDialog> m_trashDialog;
+    QPointer<SettingsDialog> m_settingsDialog;
     SessionController* m_sessionController = nullptr;
     QPointer<DatabaseWorker> m_databaseWorker;
     std::vector<QMetaObject::Connection> m_workerConnections;

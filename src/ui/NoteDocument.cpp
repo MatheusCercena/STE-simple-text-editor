@@ -245,6 +245,11 @@ QSize NoteDocument::imageDimensionsForId(ImageId id) const {
     return m_imageDimensions.value(id);
 }
 
+std::vector<ImageId> NoteDocument::referencedImageIds() const {
+    ensureImageDimensionsIndexed();
+    return m_orderedImageIds;
+}
+
 std::optional<ImageId> NoteDocument::parseImageId(const QUrl& url) {
     if (!url.isValid() || url.scheme().compare(kInternalScheme, Qt::CaseInsensitive) != 0 ||
         url.host().compare(kImageHost, Qt::CaseInsensitive) != 0) {
@@ -476,6 +481,7 @@ void NoteDocument::ensureImageDimensionsIndexed() const {
     }
 
     m_imageDimensions.clear();
+    m_orderedImageIds.clear();
     for (QTextBlock block = begin(); block.isValid(); block = block.next()) {
         for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
             const QTextFragment fragment = it.fragment();
@@ -494,14 +500,18 @@ void NoteDocument::ensureImageDimensionsIndexed() const {
                              std::max(1, static_cast<int>(std::lround(imgFmt.height()))));
             }
             auto existing = m_imageDimensions.find(*id);
-            if (existing == m_imageDimensions.end() || !existing.value().isValid()) {
+            if (existing == m_imageDimensions.end()) {
                 m_imageDimensions.insert(*id, dims);
+                m_orderedImageIds.push_back(*id);
+            } else if (!existing.value().isValid()) {
+                existing.value() = dims;
             } else if (dims.isValid()) {
                 existing.value() = QSize(std::max(existing.value().width(), dims.width()),
                                          std::max(existing.value().height(), dims.height()));
             }
         }
     }
+    m_orderedImageIds.shrink_to_fit();
     m_imageDimensionsIndexed = true;
 }
 

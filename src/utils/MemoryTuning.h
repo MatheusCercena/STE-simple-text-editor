@@ -5,9 +5,10 @@ namespace ste {
 // Maximum number of glibc malloc arenas to cap multi-thread fragmentation (NFR-12, NFR-17).
 inline constexpr int kAllocatorMaxArenas = 2;
 
-// Fixed glibc mmap threshold (256 KiB) to disable dynamic ramp-up so large transient
-// allocations (QImage bitmaps, libwebp buffers) return to the OS via munmap() on free().
-inline constexpr int kAllocatorMmapThresholdBytes = 256 * 1024;
+// Fixed glibc mmap threshold (128 KiB) to disable dynamic ramp-up so large transient
+// allocations (QImage bitmaps, libwebp buffers, medium HTML snapshots) return to the OS via
+// munmap() on free().
+inline constexpr int kAllocatorMmapThresholdBytes = 128 * 1024;
 
 // Environment variable that disables configureProcessAllocator() when set to a truthy value
 // (non-empty and not "0") for A/B allocator benchmarking.

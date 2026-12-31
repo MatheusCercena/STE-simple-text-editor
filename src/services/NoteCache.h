@@ -2,6 +2,8 @@
 
 #include "utils/Types.h"
 
+#include <QByteArray>
+
 #include <cstddef>
 #include <list>
 #include <optional>
@@ -34,7 +36,9 @@ public:
 
 private:
     struct Entry {
-        NodeContent content;
+        NodeId nodeId = 0;
+        QByteArray htmlUtf8;
+        QByteArray plainTextUtf8;
         std::size_t bytes = 0;
     };
 
