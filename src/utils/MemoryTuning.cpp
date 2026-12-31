@@ -5,6 +5,9 @@
 
 #if defined(__GLIBC__)
 #include <malloc.h>
+#elif defined(_WIN32)
+#include <malloc.h>
+#include <windows.h>
 #endif
 
 namespace ste {
@@ -44,6 +47,14 @@ bool trimProcessHeap() noexcept {
         return false;
     } else {
         return ::malloc_trim(0) != 0;
+    }
+#elif defined(_WIN32)
+    if constexpr (isAddressSanitizerBuild()) {
+        return false;
+    } else {
+        const bool crtTrimmed = ::_heapmin() == 0;
+        const bool winCompacted = ::HeapCompact(::GetProcessHeap(), 0) != 0;
+        return crtTrimmed || winCompacted;
     }
 #else
     return false;

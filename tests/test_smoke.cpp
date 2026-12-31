@@ -1,10 +1,13 @@
+#include "persistence/SqlCipherHeader.h"
+#include "services/HunspellHeader.h"
+
 #include <QByteArrayView>
+#include <QFile>
 #include <QObject>
+#include <QTemporaryDir>
 #include <QtTest>
 
-#include <hunspell/hunspell.hxx>
 #include <openssl/crypto.h>
-#include <sqlcipher/sqlite3.h>
 #include <webp/encode.h>
 
 #include <array>
@@ -57,9 +60,24 @@ private slots:
     void libwebpLinked() { QVERIFY(WebPGetEncoderVersion() != 0); }
 
     void libhunspellLinked() {
-        Hunspell spell("/dev/null", "/dev/null");
+        QTemporaryDir tmpDir;
+        QVERIFY(tmpDir.isValid());
+        const QString affPath = tmpDir.filePath(QStringLiteral("empty.aff"));
+        const QString dicPath = tmpDir.filePath(QStringLiteral("empty.dic"));
+        {
+            QFile aff(affPath);
+            QVERIFY(aff.open(QIODevice::WriteOnly));
+            aff.write("SET UTF-8\n");
+            QFile dic(dicPath);
+            QVERIFY(dic.open(QIODevice::WriteOnly));
+            dic.write("1\nhello\n");
+        }
+        const QByteArray affBytes = affPath.toUtf8();
+        const QByteArray dicBytes = dicPath.toUtf8();
+        Hunspell spell(affBytes.constData(), dicBytes.constData());
         const std::string encoding = spell.get_dic_encoding();
-        Q_UNUSED(encoding);
+        QVERIFY(!encoding.empty());
+        QVERIFY(spell.spell(std::string("hello")));
     }
 };
 

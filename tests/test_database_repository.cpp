@@ -1,4 +1,5 @@
 #include "persistence/DatabaseRepository.h"
+#include "persistence/SqlCipherHeader.h"
 #include "persistence/SqliteConnection.h"
 #include "utils/SecureBuffer.h"
 
@@ -8,8 +9,6 @@
 #include <QString>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
-
-#include <sqlite3.h>
 
 #include <algorithm>
 #include <cstdint>

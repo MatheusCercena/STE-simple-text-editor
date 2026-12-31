@@ -8,6 +8,7 @@
 #include "ui/MainWindow.h"
 #include "ui/NoteDocument.h"
 #include "ui/NoteEditor.h"
+#include "utils/PlatformFs.h"
 #include "utils/SecureBuffer.h"
 
 #include <QAction>
@@ -30,7 +31,6 @@
 
 #include <cmath>
 #include <memory>
-#include <sys/stat.h>
 
 namespace {
 
@@ -210,11 +210,25 @@ void TestExporters::databaseExporterRejectsSelfOverwriteAndCopiesAtomically() {
     QCOMPARE(dstFile.readAll(), QByteArray("encrypted-db-payload-1234567890"));
     dstFile.close();
 
-    // Verify owner-only permissions (0600).
-    struct stat st{};
-    const QByteArray nativeDst = QFile::encodeName(dstPath);
-    QCOMPARE(::stat(nativeDst.constData(), &st), 0);
-    QCOMPARE(static_cast<unsigned int>(st.st_mode & 0777), 0600U);
+    // Verify owner-only permissions (0600 on POSIX / protected owner-only DACL on Windows).
+    QVERIFY(ste::platform_fs::isOwnerOnlyRestricted(dstPath));
+
+    // Verify atomic overwrite when destination already exists (critical for Windows MoveFileExW).
+    {
+        QFile f(srcPath);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("encrypted-db-payload-updated-v2");
+        f.close();
+    }
+    const ste::Result<bool> overwriteRes = ste::DatabaseExporter::exportDatabase(srcPath, dstPath);
+    QVERIFY2(overwriteRes.ok(), qPrintable(overwriteRes.error));
+    QVERIFY(!QFile::exists(dstPath + QStringLiteral(".tmp")));
+    {
+        QFile dstCheck(dstPath);
+        QVERIFY(dstCheck.open(QIODevice::ReadOnly));
+        QCOMPARE(dstCheck.readAll(), QByteArray("encrypted-db-payload-updated-v2"));
+    }
+    QVERIFY(ste::platform_fs::isOwnerOnlyRestricted(dstPath));
 }
 
 void TestExporters::databaseWorkerCheckpointsWalAndExportsEncryptedDb() {

@@ -1,3 +1,4 @@
+#include "persistence/SqlCipherHeader.h"
 #include "persistence/SqliteConnection.h"
 #include "utils/SecureBuffer.h"
 
@@ -5,8 +6,6 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
-
-#include <sqlite3.h>
 
 namespace {
 

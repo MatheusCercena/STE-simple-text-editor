@@ -1,0 +1,11 @@
+{
+  "name": "simple-text-editor",
+  "version-semver": "1.0.0",
+  "description": "Ultra-lightweight offline encrypted hierarchical rich text editor",
+  "dependencies": [
+    "openssl",
+    "sqlcipher",
+    "libwebp",
+    "hunspell"
+  ]
+}

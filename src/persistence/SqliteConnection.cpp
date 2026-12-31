@@ -1,13 +1,12 @@
 #include "persistence/SqliteConnection.h"
 
+#include "persistence/SqlCipherHeader.h"
 #include "utils/SecureBuffer.h"
 
 #include <QByteArray>
 #include <QFile>
 #include <QLatin1StringView>
 #include <QStringList>
-
-#include <sqlite3.h>
 
 #include <limits>
 #include <memory>

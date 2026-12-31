@@ -83,11 +83,113 @@ if(STE_BUILD_TESTS)
 endif()
 
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-find_package(PkgConfig REQUIRED)
+find_package(PkgConfig QUIET)
 
-pkg_check_modules(SQLCIPHER REQUIRED IMPORTED_TARGET sqlcipher)
-pkg_check_modules(LIBWEBP REQUIRED IMPORTED_TARGET libwebp)
-pkg_check_modules(HUNSPELL REQUIRED IMPORTED_TARGET hunspell)
+# Resolve SQLCipher (vcpkg CONFIG -> PkgConfig -> manual find)
+set(STE_SQLCIPHER_TARGET "")
+find_package(unofficial-sqlcipher CONFIG QUIET)
+if(TARGET unofficial::sqlcipher::sqlcipher)
+    set(STE_SQLCIPHER_TARGET unofficial::sqlcipher::sqlcipher)
+else()
+    find_package(sqlcipher CONFIG QUIET)
+    if(TARGET sqlcipher::sqlcipher)
+        set(STE_SQLCIPHER_TARGET sqlcipher::sqlcipher)
+    endif()
+endif()
+if(NOT STE_SQLCIPHER_TARGET AND PkgConfig_FOUND)
+    pkg_check_modules(SQLCIPHER QUIET IMPORTED_TARGET sqlcipher)
+    if(TARGET PkgConfig::SQLCIPHER)
+        set(STE_SQLCIPHER_TARGET PkgConfig::SQLCIPHER)
+    endif()
+endif()
+if(NOT STE_SQLCIPHER_TARGET)
+    find_path(STE_SQLCIPHER_INCLUDE_DIR
+            NAMES sqlcipher/sqlite3.h sqlite3.h
+            PATH_SUFFIXES sqlcipher
+    )
+    find_library(STE_SQLCIPHER_LIBRARY NAMES sqlcipher libsqlcipher)
+    if(STE_SQLCIPHER_INCLUDE_DIR AND STE_SQLCIPHER_LIBRARY)
+        add_library(ste_sqlcipher UNKNOWN IMPORTED)
+        set_target_properties(ste_sqlcipher PROPERTIES
+                IMPORTED_LOCATION "${STE_SQLCIPHER_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${STE_SQLCIPHER_INCLUDE_DIR}"
+        )
+        set(STE_SQLCIPHER_TARGET ste_sqlcipher)
+    else()
+        message(FATAL_ERROR "SQLCipher library not found via CONFIG, PkgConfig, or library search.")
+    endif()
+endif()
+
+# Resolve libwebp (vcpkg CONFIG -> PkgConfig -> manual find)
+set(STE_LIBWEBP_TARGET "")
+find_package(WebP CONFIG QUIET)
+if(TARGET WebP::webp)
+    set(STE_LIBWEBP_TARGET WebP::webp)
+endif()
+if(NOT STE_LIBWEBP_TARGET AND PkgConfig_FOUND)
+    pkg_check_modules(LIBWEBP QUIET IMPORTED_TARGET libwebp)
+    if(TARGET PkgConfig::LIBWEBP)
+        set(STE_LIBWEBP_TARGET PkgConfig::LIBWEBP)
+    endif()
+endif()
+if(NOT STE_LIBWEBP_TARGET)
+    find_path(STE_LIBWEBP_INCLUDE_DIR NAMES webp/encode.h)
+    find_library(STE_LIBWEBP_LIBRARY NAMES webp libwebp)
+    if(STE_LIBWEBP_INCLUDE_DIR AND STE_LIBWEBP_LIBRARY)
+        add_library(ste_libwebp UNKNOWN IMPORTED)
+        set_target_properties(ste_libwebp PROPERTIES
+                IMPORTED_LOCATION "${STE_LIBWEBP_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${STE_LIBWEBP_INCLUDE_DIR}"
+        )
+        set(STE_LIBWEBP_TARGET ste_libwebp)
+    else()
+        message(FATAL_ERROR "libwebp library not found via CONFIG, PkgConfig, or library search.")
+    endif()
+endif()
+
+# Resolve Hunspell (vcpkg CONFIG -> PkgConfig -> manual find)
+set(STE_HUNSPELL_TARGET "")
+find_package(unofficial-hunspell CONFIG QUIET)
+if(TARGET unofficial::hunspell::hunspell)
+    set(STE_HUNSPELL_TARGET unofficial::hunspell::hunspell)
+endif()
+if(NOT STE_HUNSPELL_TARGET)
+    find_package(hunspell CONFIG QUIET)
+    if(TARGET Hunspell::hunspell)
+        set(STE_HUNSPELL_TARGET Hunspell::hunspell)
+    elseif(TARGET hunspell::hunspell)
+        set(STE_HUNSPELL_TARGET hunspell::hunspell)
+    endif()
+endif()
+if(NOT STE_HUNSPELL_TARGET AND PkgConfig_FOUND)
+    pkg_check_modules(HUNSPELL QUIET IMPORTED_TARGET hunspell)
+    if(TARGET PkgConfig::HUNSPELL)
+        set(STE_HUNSPELL_TARGET PkgConfig::HUNSPELL)
+    endif()
+endif()
+if(NOT STE_HUNSPELL_TARGET)
+    find_path(STE_HUNSPELL_INCLUDE_DIR
+            NAMES hunspell/hunspell.hxx hunspell.hxx
+            PATH_SUFFIXES hunspell
+    )
+    find_library(STE_HUNSPELL_LIBRARY
+            NAMES hunspell hunspell-1.7 hunspell-1.8 libhunspell
+    )
+    if(STE_HUNSPELL_INCLUDE_DIR AND STE_HUNSPELL_LIBRARY)
+        add_library(ste_hunspell UNKNOWN IMPORTED)
+        set_target_properties(ste_hunspell PROPERTIES
+                IMPORTED_LOCATION "${STE_HUNSPELL_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${STE_HUNSPELL_INCLUDE_DIR}"
+        )
+        set(STE_HUNSPELL_TARGET ste_hunspell)
+    else()
+        message(FATAL_ERROR "Hunspell library not found via CONFIG, PkgConfig, or library search.")
+    endif()
+endif()
+
+message(STATUS "Resolved SQLCipher target: ${STE_SQLCIPHER_TARGET}")
+message(STATUS "Resolved libwebp target: ${STE_LIBWEBP_TARGET}")
+message(STATUS "Resolved Hunspell target: ${STE_HUNSPELL_TARGET}")
 
 # ------------------------------------------------------------------------------
 # Shared dependencies and compiler flags target (app + lib + tests)
@@ -106,10 +208,17 @@ target_link_libraries(ste_deps INTERFACE
         Qt6::Concurrent
         Qt6::Svg
         OpenSSL::Crypto
-        PkgConfig::SQLCIPHER
-        PkgConfig::LIBWEBP
-        PkgConfig::HUNSPELL
+        ${STE_SQLCIPHER_TARGET}
+        ${STE_LIBWEBP_TARGET}
+        ${STE_HUNSPELL_TARGET}
 )
+
+if(WIN32)
+    target_link_libraries(ste_deps INTERFACE
+            advapi32
+            dwmapi
+    )
+endif()
 
 target_compile_definitions(ste_deps INTERFACE
         SQLITE_HAS_CODEC=1
@@ -121,44 +230,72 @@ target_compile_definitions(ste_deps INTERFACE
         $<$<BOOL:${STE_PORTABLE_BUILD}>:STE_PORTABLE_BUILD=1>
 )
 
-target_compile_options(ste_deps INTERFACE
-        -Wall
-        -Wextra
-        -Wpedantic
-        -Wshadow
-        -Wnon-virtual-dtor
-        -Woverloaded-virtual
-        -Wconversion
-        -Wsign-conversion
-        $<$<CONFIG:Release>:-O3>
-        $<$<CONFIG:RelWithDebInfo>:-O2;-g;-fno-omit-frame-pointer>
-)
-
-if(STE_ENABLE_PCH AND STE_USE_CCACHE AND STE_CCACHE_PROGRAM AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(ste_deps INTERFACE -fpch-preprocess)
+if(WIN32)
+    target_compile_definitions(ste_deps INTERFACE
+            WIN32_LEAN_AND_MEAN
+            NOMINMAX
+            UNICODE
+            _UNICODE
+            _CRT_SECURE_NO_WARNINGS
+    )
 endif()
 
-if(STE_ENABLE_SANITIZERS)
+if(MSVC)
     target_compile_options(ste_deps INTERFACE
-            -O1
-            -g
-            -fno-omit-frame-pointer
-            -fsanitize=address,undefined
+            /W4
+            /permissive-
+            /utf-8
+            /Zc:__cplusplus
+            /EHsc
+            $<$<CONFIG:Release>:/O2>
+            $<$<CONFIG:RelWithDebInfo>:/O2;/Zi>
     )
-    target_link_options(ste_deps INTERFACE
-            -fsanitize=address,undefined
+    if(STE_ENABLE_SANITIZERS)
+        target_compile_options(ste_deps INTERFACE
+                /fsanitize=address
+                /Zi
+        )
+    endif()
+else()
+    target_compile_options(ste_deps INTERFACE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Wshadow
+            -Wnon-virtual-dtor
+            -Woverloaded-virtual
+            -Wconversion
+            -Wsign-conversion
+            $<$<CONFIG:Release>:-O3>
+            $<$<CONFIG:RelWithDebInfo>:-O2;-g;-fno-omit-frame-pointer>
     )
-endif()
 
-if(STE_USE_FAST_LINKER AND NOT STE_ENABLE_LTO)
-    find_program(STE_LINKER_MOLD mold)
-    find_program(STE_LINKER_LLD ld.lld)
-    if(STE_LINKER_MOLD)
-        target_link_options(ste_deps INTERFACE -fuse-ld=mold)
-        message(STATUS "Using fast linker: mold")
-    elseif(STE_LINKER_LLD)
-        target_link_options(ste_deps INTERFACE -fuse-ld=lld)
-        message(STATUS "Using fast linker: lld")
+    if(STE_ENABLE_PCH AND STE_USE_CCACHE AND STE_CCACHE_PROGRAM AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(ste_deps INTERFACE -fpch-preprocess)
+    endif()
+
+    if(STE_ENABLE_SANITIZERS)
+        target_compile_options(ste_deps INTERFACE
+                -O1
+                -g
+                -fno-omit-frame-pointer
+                -fsanitize=address,undefined
+        )
+        target_link_options(ste_deps INTERFACE
+                -fsanitize=address,undefined
+        )
+    endif()
+
+    if(STE_USE_FAST_LINKER AND NOT STE_ENABLE_LTO)
+        find_program(STE_LINKER_MOLD mold)
+        find_program(STE_LINKER_LLD ld.lld)
+        if(STE_LINKER_MOLD)
+            target_link_options(ste_deps INTERFACE -fuse-ld=mold)
+            message(STATUS "Using fast linker: mold")
+        elseif(STE_LINKER_LLD)
+            target_link_options(ste_deps INTERFACE -fuse-ld=lld)
+            message(STATUS "Using fast linker: lld")
+        endif()
     endif()
 endif()
 
@@ -209,6 +346,8 @@ set(STE_UI_SOURCES
         src/ui/SpecialCharPicker.cpp
         src/ui/TrashDialog.h
         src/ui/TrashDialog.cpp
+        src/ui/WindowAppearance.h
+        src/ui/WindowAppearance.cpp
 )
 
 set(STE_MODEL_SOURCES
@@ -250,6 +389,8 @@ set(STE_PERSISTENCE_SOURCES
 set(STE_UTIL_SOURCES
         src/utils/MemoryTuning.h
         src/utils/MemoryTuning.cpp
+        src/utils/PlatformFs.h
+        src/utils/PlatformFs.cpp
         src/utils/SecureBuffer.h
         src/utils/SecureBuffer.cpp
         src/utils/FontRegistry.h
@@ -308,7 +449,17 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/resources.qrc")
     list(APPEND STE_EXECUTABLE_SOURCES resources/resources.qrc)
 endif()
 
-add_executable(simple-text-editor ${STE_EXECUTABLE_SOURCES})
+if(WIN32)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/app.rc")
+        list(APPEND STE_EXECUTABLE_SOURCES packaging/windows/app.rc)
+    endif()
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/app.manifest")
+        list(APPEND STE_EXECUTABLE_SOURCES packaging/windows/app.manifest)
+    endif()
+    add_executable(simple-text-editor WIN32 ${STE_EXECUTABLE_SOURCES})
+else()
+    add_executable(simple-text-editor ${STE_EXECUTABLE_SOURCES})
+endif()
 
 if(TARGET ste_core)
     target_link_libraries(simple-text-editor PRIVATE ste_core)
@@ -332,7 +483,7 @@ if(STE_ENABLE_LTO)
     endif()
 endif()
 
-if(STE_PORTABLE_BUILD)
+if(STE_PORTABLE_BUILD AND UNIX AND NOT APPLE)
     set_target_properties(simple-text-editor PROPERTIES
             BUILD_RPATH "$ORIGIN/lib"
             INSTALL_RPATH "$ORIGIN/lib"
@@ -349,13 +500,15 @@ install(TARGETS simple-text-editor
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
 )
 
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/simple-text-editor.desktop"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
-)
+if(UNIX AND NOT APPLE)
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/simple-text-editor.desktop"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+    )
 
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/simple-text-editor.svg"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
-)
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/simple-text-editor.svg"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
+    )
+endif()
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/simple-text-editor"

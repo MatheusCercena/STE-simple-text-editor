@@ -1,3 +1,4 @@
+#include "ProcessMetrics.h"
 #include "app/SessionController.h"
 #include "models/HeadingIndex.h"
 #include "models/NodeTreeModel.h"
@@ -102,60 +103,16 @@ struct MemorySnapshot {
     int noteEditorQObjects = 0;
 };
 
-bool isRunningUnderHeaptrack() {
-    if (qgetenv("LD_PRELOAD").contains("heaptrack")) {
-        return true;
-    }
-    QFile maps(QStringLiteral("/proc/self/maps"));
-    if (maps.open(QIODevice::ReadOnly)) {
-        return maps.readAll().contains("libheaptrack");
-    }
-    return false;
-}
-
-std::int64_t parseProcIntField(const QString& path, const QByteArray& prefix) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return -1;
-    }
-    const QByteArray content = file.readAll();
-    const QList<QByteArray> lines = content.split('\n');
-    for (const QByteArray& line : lines) {
-        if (!line.startsWith(prefix)) {
-            continue;
-        }
-        const QByteArray rest = line.mid(prefix.size()).simplified();
-        const QList<QByteArray> parts = rest.split(' ');
-        for (const QByteArray& part : parts) {
-            bool ok = false;
-            const std::int64_t value = part.toLongLong(&ok);
-            if (ok) {
-                return value;
-            }
-        }
-    }
-    return -1;
-}
-
-int countOpenFileDescriptors() {
-    const QDir fdDir(QStringLiteral("/proc/self/fd"));
-    if (!fdDir.exists()) {
-        return -1;
-    }
-    return static_cast<int>(fdDir.entryList(QDir::NoDotAndDotDot | QDir::AllEntries).size());
-}
-
 // Captures raw process metrics without invoking malloc_trim (avoids observer effect during soak).
 MemorySnapshot captureMetrics(int checkpoint, const ste::MainWindow& window) {
     MemorySnapshot snap;
     snap.checkpoint = checkpoint;
-    snap.vmRssKb = parseProcIntField(QStringLiteral("/proc/self/status"), "VmRSS:");
-    snap.vmHwmKb = parseProcIntField(QStringLiteral("/proc/self/status"), "VmHWM:");
-    snap.privateDirtyKb =
-        parseProcIntField(QStringLiteral("/proc/self/smaps_rollup"), "Private_Dirty:");
-    snap.openFds = countOpenFileDescriptors();
-    snap.threadCount =
-        static_cast<int>(parseProcIntField(QStringLiteral("/proc/self/status"), "Threads:"));
+    const auto mem = ste::test_metrics::readProcessMemory();
+    snap.vmRssKb = mem.vmRssKb;
+    snap.vmHwmKb = mem.vmHwmKb;
+    snap.privateDirtyKb = mem.privateDirtyKb;
+    snap.openFds = ste::test_metrics::countOpenHandles();
+    snap.threadCount = ste::test_metrics::countProcessThreads();
     snap.mainWindowQObjects = static_cast<int>(window.findChildren<QObject*>().size());
     snap.noteEditorQObjects =
         static_cast<int>(window.noteEditor()->findChildren<QObject*>().size());
@@ -1367,10 +1324,9 @@ private slots:
             // glibc allocator arena retention without causing any observer effect during the soak.
             if constexpr (!kRunningUnderAsan) {
                 ste::trimProcessHeap();
-                const std::int64_t trimmedDirtyKb =
-                    parseProcIntField(QStringLiteral("/proc/self/smaps_rollup"), "Private_Dirty:");
-                const std::int64_t trimmedRssKb =
-                    parseProcIntField(QStringLiteral("/proc/self/status"), "VmRSS:");
+                const auto trimmedMem = ste::test_metrics::readProcessMemory();
+                const std::int64_t trimmedDirtyKb = trimmedMem.privateDirtyKb;
+                const std::int64_t trimmedRssKb = trimmedMem.vmRssKb;
                 const std::int64_t glibcRetainedKb =
                     (finalSnap.privateDirtyKb > 0 && trimmedDirtyKb > 0)
                         ? std::max<std::int64_t>(0, finalSnap.privateDirtyKb - trimmedDirtyKb)
@@ -1431,18 +1387,25 @@ private slots:
                                     .arg(warmupBaseline.noteEditorQObjects)
                                     .arg(finalSnap.noteEditorQObjects)));
 
-            // Check 3: Open File Descriptors and Thread count must not leak or grow.
+            // Check 3: Open File Descriptors / Handles and Thread count must not leak or grow.
+#if defined(_WIN32)
+            constexpr int kMaxHandleDrift = 16;
+            constexpr int kMaxThreadDrift = 4;
+#else
+            constexpr int kMaxHandleDrift = 0;
+            constexpr int kMaxThreadDrift = 0;
+#endif
             QVERIFY2(warmupBaseline.openFds > 0 && finalSnap.openFds > 0,
-                     "Failed to read open file descriptor count from /proc/self/fd");
+                     "Failed to read open handle/FD count for current process");
             QVERIFY2(warmupBaseline.threadCount > 0 && finalSnap.threadCount > 0,
-                     "Failed to read thread count from /proc/self/status");
+                     "Failed to read thread count for current process");
+            QVERIFY2(finalSnap.openFds <= warmupBaseline.openFds + kMaxHandleDrift,
+                     qPrintable(QStringLiteral(
+                                    "File descriptor/handle leak detected: baseline=%1 final=%2")
+                                    .arg(warmupBaseline.openFds)
+                                    .arg(finalSnap.openFds)));
             QVERIFY2(
-                finalSnap.openFds <= warmupBaseline.openFds,
-                qPrintable(QStringLiteral("File descriptor leak detected: baseline=%1 final=%2")
-                               .arg(warmupBaseline.openFds)
-                               .arg(finalSnap.openFds)));
-            QVERIFY2(
-                finalSnap.threadCount <= warmupBaseline.threadCount,
+                finalSnap.threadCount <= warmupBaseline.threadCount + kMaxThreadDrift,
                 qPrintable(QStringLiteral("Thread count grew across soak: baseline=%1 final=%2")
                                .arg(warmupBaseline.threadCount)
                                .arg(finalSnap.threadCount)));
@@ -1451,9 +1414,9 @@ private slots:
             // skipped under ASan quarantine and heaptrack LD_PRELOAD, which maintain their own
             // internal process-resident buffers while verifying leaks/peaks directly).
             if constexpr (!kRunningUnderAsan) {
-                if (!isRunningUnderHeaptrack()) {
+                if (!ste::test_metrics::isRunningUnderHeaptrack()) {
                     QVERIFY2(warmupBaseline.vmRssKb > 0 && finalSnap.vmRssKb > 0,
-                             "Failed to read VmRSS from /proc/self/status");
+                             "Failed to read process RSS / Working Set");
                     const std::int64_t totalRssDriftKb = finalSnap.vmRssKb - warmupBaseline.vmRssKb;
                     const std::int64_t totalDirtyDriftKb =
                         (warmupBaseline.privateDirtyKb > 0 && finalSnap.privateDirtyKb > 0)

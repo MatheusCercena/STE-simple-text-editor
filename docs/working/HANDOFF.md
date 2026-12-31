@@ -1,20 +1,20 @@
 # HANDOFF — Current Session State
 
-* **Date:** 2026-12-30
-* **Status:** DONE
-* **Current milestone:** M6 — Native Arch Distribution & Release (`v1.0.0`)
-* **Last green commit:** `3e34d63` (`docs(readme): document v1.0.0 native Arch Linux release`)
-* **Last completed task:** `M6.5` — Aligned `NFR-22` (`Qt6::Test`, ADR 0010), passed `debug-asan` + manual UI validation, tagged `v1.0.0`
+* **Date:** 2026-12-31
+* **Status:** DONE (Arch Linux verified; awaiting first GitHub Actions `windows-latest` CI run)
+* **Current milestone:** M7 — Native Windows x64 Port (`M7.0`–`M7.5` implemented)
+* **Last green commit:** `M7` (`feat(windows): implement native Windows x64 port, packaging, and CI (M7)`)
+* **Last completed work:** `M7.0`–`M7.5` — Windows x64 port preparation (`ADR 0011`, MSVC 2022 + Qt 6 + `vcpkg.json`, `PlatformFs`, Win32 `VirtualLock`/DWM dark title bar/UTF-8 manifest/ICO, 34-test Windows port, Portable ZIP + Inno Setup per-user installer + GitHub Actions `ci-windows.yml`)
 
 ## Build and Test Status
-* **`debug-asan` (ASan + UBSan, `CCACHE_DISABLE=1`):** 0 warnings/errors; `ctest` **34/34 passed** (`26.16s`), 0 sanitizer/leak findings.
-* **Release & package (unchanged code since `bf1785c`):** `release` 34/34 (`21.67s`), `debug` 34/34 (`21.37s`), startup `103.1 ms`, idle RSS `~43.9 MiB`, 0 network syscalls; `packaging/arch/simple-text-editor-1.0.0-1-x86_64.pkg.tar.zst` (`479 KB`) valid.
-* **Manual validation:** GUI validated by user; `v1.0.0` annotated tag approved.
-* **File-size audit (post-`v1.0.0` refactor candidates):** `test_qa_soak.cpp` (1560), `MainWindow_Session.cpp` (1214), `bench_performance.cpp` (1087), `MainToolbar.cpp` (1039), `NoteEditor_Images.cpp` (892), `NoteEditor.cpp` (836), `MainWindow.cpp` (827), `DatabaseWorker.cpp` (811), `MainToolbar_Sections.cpp` (802).
+* **`debug` (Arch Linux):** 0 warnings/errors; `ctest` **34/34 passed** (`20.81s`).
+* **`debug-asan` (ASan + UBSan + LSan, `CCACHE_DISABLE=1`):** 0 warnings/errors; `ctest` **34/34 passed** (`26.87s`), 0 sanitizer/leak findings.
+* **Windows x64 (`win-release`):** Automated build, sequential `ctest`, and packaging configured via `.github/workflows/ci-windows.yml` on `windows-latest`.
+* **File-size audit (post-`v1.0.0` refactor candidates):** `test_qa_soak.cpp` (1530), `MainWindow_Session.cpp` (1214), `bench_performance.cpp` (1056), `MainToolbar.cpp` (1039), `NoteEditor_Images.cpp` (892), `NoteEditor.cpp` (836), `MainWindow.cpp` (839), `DatabaseWorker.cpp` (811), `MainToolbar_Sections.cpp` (802).
 
 ## Current Open Items / Blockers
-* None for `v1.0.0`.
-* **Deferred (`v1.1.0+`):** `M6.3` portable packaging (`ADR 0008`), welcome content / quick-guide review (`ADR 0009`).
+* Inspect the GitHub Actions `.github/workflows/ci-windows.yml` run on `windows-latest` to verify MSVC 2022 compilation, `34/34` Windows CTest run, Portable ZIP, and Inno Setup installer.
+* **Deferred (`v1.1.0+`):** `M6.3` Linux portable packaging (`ADR 0008`), welcome content / quick-guide review (`ADR 0009`).
 
 ## Next Task
-* None (`v1.0.0` roadmap complete)
+* Monitor `ci-windows.yml` on GitHub Actions and perform manual Windows 10/11 GUI validation on the generated Portable ZIP and Installer artifacts.

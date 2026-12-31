@@ -112,8 +112,13 @@ void TestAppPathsConfig::resolveNativeXdgPathsRespectEnv() {
     QCoreApplication::setApplicationName(QStringLiteral("ste-test-app"));
 
     {
+#if !defined(Q_OS_WIN)
         const ScopedEnvVar cfgEnv("XDG_CONFIG_HOME", xdgConfig.toUtf8());
         const ScopedEnvVar dataEnv("XDG_DATA_HOME", xdgData.toUtf8());
+#else
+        Q_UNUSED(xdgConfig);
+        Q_UNUSED(xdgData);
+#endif
 
         const QString expectedCfg =
             QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation));
@@ -131,6 +136,7 @@ void TestAppPathsConfig::resolveNativeXdgPathsRespectEnv() {
         QCOMPARE(paths.backupsDir(),
                  QDir::cleanPath(QDir(expectedData).filePath(QStringLiteral("backups"))));
 
+#if !defined(Q_OS_WIN)
         QVERIFY(paths.configDir().startsWith(QDir::cleanPath(xdgConfig)));
         QVERIFY(paths.dataDir().startsWith(QDir::cleanPath(xdgData)));
 
@@ -140,6 +146,10 @@ void TestAppPathsConfig::resolveNativeXdgPathsRespectEnv() {
         QVERIFY(QFileInfo(paths.dataDir()).isDir());
         QVERIFY(QFileInfo(paths.defaultVaultsDir()).isDir());
         QVERIFY(QFileInfo(paths.backupsDir()).isDir());
+#else
+        QVERIFY(!paths.configDir().isEmpty());
+        QVERIFY(!paths.dataDir().isEmpty());
+#endif
     }
 
     QCoreApplication::setOrganizationName(prevOrg);

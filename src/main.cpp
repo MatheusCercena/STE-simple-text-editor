@@ -5,6 +5,7 @@
 #include "persistence/DatabaseWorker.h"
 #include "persistence/SqliteConnection.h"
 #include "ui/MainWindow.h"
+#include "ui/WindowAppearance.h"
 #include "utils/MemoryTuning.h"
 #include "utils/SecureBuffer.h"
 
@@ -80,8 +81,11 @@ int main(int argc, char* argv[]) {
     QApplication::setStyle(QStringLiteral("Fusion"));
 
     QApplication app(argc, argv);
+#if !defined(Q_OS_WIN)
     QCoreApplication::setOrganizationName(QStringLiteral("simple-text-editor"));
+#endif
     QCoreApplication::setApplicationName(QStringLiteral("simple-text-editor"));
+    ste::installDarkTitleBarFilter(app);
 
     // Cap Qt's global internal QPixmapCache at 2 MiB (default 10 MiB); note images reside in
     // NoteDocument::m_decodedImages (QImage), not in QPixmapCache.

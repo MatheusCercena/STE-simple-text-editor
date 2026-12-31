@@ -1,0 +1,157 @@
+name: Windows x64 (MSVC 2022 + Qt6 + vcpkg)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  STE_VERSION: "1.0.0"
+  QT_VERSION: "6.8.3"
+  VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-cache,readwrite"
+
+jobs:
+  build-test-package:
+    name: Build, Test & Package (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC 2022 x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Qt 6 (MSVC 2022 x64 + qtsvg)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtsvg
+          cache: true
+
+      - name: Cache vcpkg binary artifacts
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.vcpkg-cache
+          key: vcpkg-win64-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-win64-
+
+      - name: Configure (win-release)
+        shell: pwsh
+        env:
+          VCPKG_ROOT: ${{ env.VCPKG_INSTALLATION_ROOT }}
+        run: |
+          New-Item -ItemType Directory -Path "${{ github.workspace }}/.vcpkg-cache" -Force | Out-Null
+          cmake --preset win-release -DCMAKE_PREFIX_PATH="$env:Qt6_DIR"
+
+      - name: Build (win-release)
+        shell: pwsh
+        run: |
+          cmake --build --preset win-release
+
+      - name: Run full CTest suite (sequential)
+        shell: pwsh
+        run: |
+          ctest --preset win-release --output-on-failure
+
+      - name: Fetch curated Noto fonts and base Hunspell dictionaries (en_US, pt_BR)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ResRoot = Join-Path $PWD "build/win-bundle-resources"
+          $FontsDir = Join-Path $ResRoot "fonts"
+          $DictsDir = Join-Path $ResRoot "dictionaries"
+          New-Item -ItemType Directory -Path $FontsDir, $DictsDir -Force | Out-Null
+
+          $NotoBase = "https://raw.githubusercontent.com/notofonts/noto-fonts/main"
+          $FontFiles = @(
+            @{ Url = "$NotoBase/hinted/ttf/NotoSans/NotoSans-Regular.ttf"; Out = "NotoSans-Regular.ttf" },
+            @{ Url = "$NotoBase/hinted/ttf/NotoSans/NotoSans-Bold.ttf"; Out = "NotoSans-Bold.ttf" },
+            @{ Url = "$NotoBase/hinted/ttf/NotoSans/NotoSans-Italic.ttf"; Out = "NotoSans-Italic.ttf" },
+            @{ Url = "$NotoBase/hinted/ttf/NotoSans/NotoSans-BoldItalic.ttf"; Out = "NotoSans-BoldItalic.ttf" },
+            @{ Url = "$NotoBase/hinted/ttf/NotoSerif/NotoSerif-Regular.ttf"; Out = "NotoSerif-Regular.ttf" },
+            @{ Url = "$NotoBase/hinted/ttf/NotoSerif/NotoSerif-Bold.ttf"; Out = "NotoSerif-Bold.ttf" },
+            @{ Url = "$NotoBase/hinted/ttf/NotoSerif/NotoSerif-Italic.ttf"; Out = "NotoSerif-Italic.ttf" },
+            @{ Url = "$NotoBase/hinted/ttf/NotoSerif/NotoSerif-BoldItalic.ttf"; Out = "NotoSerif-BoldItalic.ttf" },
+            @{ Url = "$NotoBase/hinted/ttf/NotoSansMono/NotoSansMono-Regular.ttf"; Out = "NotoSansMono-Regular.ttf" },
+            @{ Url = "$NotoBase/hinted/ttf/NotoSansMono/NotoSansMono-Bold.ttf"; Out = "NotoSansMono-Bold.ttf" },
+            @{ Url = "$NotoBase/LICENSE"; Out = "OFL.txt" }
+          )
+          foreach ($Item in $FontFiles) {
+            Invoke-WebRequest -Uri $Item.Url -OutFile (Join-Path $FontsDir $Item.Out) -UseBasicParsing
+          }
+
+          $DictBase = "https://raw.githubusercontent.com/LibreOffice/dictionaries/master"
+          $DictFiles = @(
+            @{ Url = "$DictBase/en/en_US.aff"; Out = "en_US.aff" },
+            @{ Url = "$DictBase/en/en_US.dic"; Out = "en_US.dic" },
+            @{ Url = "$DictBase/en/license.txt"; Out = "en_US-LICENSE.txt" },
+            @{ Url = "$DictBase/pt_BR/pt_BR.aff"; Out = "pt_BR.aff" },
+            @{ Url = "$DictBase/pt_BR/pt_BR.dic"; Out = "pt_BR.dic" },
+            @{ Url = "$DictBase/pt_BR/README_pt_BR.txt"; Out = "pt_BR-README.txt" }
+          )
+          foreach ($Item in $DictFiles) {
+            Invoke-WebRequest -Uri $Item.Url -OutFile (Join-Path $DictsDir $Item.Out) -UseBasicParsing
+          }
+
+      - name: Build Portable ZIP package
+        shell: pwsh
+        run: |
+          .\packaging\windows\package_windows.ps1 `
+            -BuildDir "build/win-release" `
+            -OutDir "dist/windows" `
+            -Version "${{ env.STE_VERSION }}" `
+            -QtBinDir "$env:Qt6_DIR\bin" `
+            -FontsDir "build/win-bundle-resources/fonts" `
+            -DictionariesDir "build/win-bundle-resources/dictionaries"
+
+      - name: Build Inno Setup per-user Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Iscc = (Get-Command "iscc.exe" -ErrorAction SilentlyContinue)?.Source
+          if (-not $Iscc) {
+            $Iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path -LiteralPath $Iscc)) {
+            throw "Inno Setup compiler (ISCC.exe) not found."
+          }
+
+          $StageDir = (Resolve-Path "dist/windows/simple-text-editor-${{ env.STE_VERSION }}-win64-portable").Path
+          $OutDir = (Resolve-Path "dist/windows").Path
+
+          & $Iscc `
+            "/DAppVersion=${{ env.STE_VERSION }}" `
+            "/DStageDir=$StageDir" `
+            "/DOutDir=$OutDir" `
+            "packaging/windows/installer.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC.exe failed with exit code $LASTEXITCODE"
+          }
+
+          $InstallerPath = Join-Path $OutDir "simple-text-editor-${{ env.STE_VERSION }}-win64-setup.exe"
+          $Hash = (Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$Hash  $(Split-Path -Leaf $InstallerPath)" | Add-Content -LiteralPath (Join-Path $OutDir "SHA256SUMS.txt") -Encoding Ascii
+
+      - name: Upload Windows Portable ZIP & Installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: simple-text-editor-win64-${{ env.STE_VERSION }}
+          path: |
+            dist/windows/simple-text-editor-${{ env.STE_VERSION }}-win64-portable.zip
+            dist/windows/simple-text-editor-${{ env.STE_VERSION }}-win64-setup.exe
+            dist/windows/SHA256SUMS.txt
+          if-no-files-found: error

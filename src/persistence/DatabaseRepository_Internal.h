@@ -1,13 +1,12 @@
 #pragma once
 
+#include "persistence/SqlCipherHeader.h"
 #include "persistence/SqliteConnection.h"
 #include "utils/Types.h"
 
 #include <QByteArray>
 #include <QDateTime>
 #include <QString>
-
-#include <sqlite3.h>
 
 #include <cstdint>
 #include <limits>

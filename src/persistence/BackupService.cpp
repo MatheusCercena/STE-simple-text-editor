@@ -1,21 +1,15 @@
 #include "persistence/BackupService.h"
 
+#include "persistence/SqlCipherHeader.h"
 #include "persistence/SqliteConnection.h"
+#include "utils/PlatformFs.h"
 
 #include <QByteArray>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 
-#include <sqlcipher/sqlite3.h>
-
 #include <algorithm>
-#include <cerrno>
-#include <cstdio>
-#include <cstring>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace ste {
 
@@ -36,54 +30,16 @@ struct StmtGuard {
     }
 };
 
-struct FdGuard {
-    int fd = -1;
-
-    ~FdGuard() noexcept { reset(); }
-
-    void reset() noexcept {
-        if (fd >= 0) {
-            ::close(fd);
-            fd = -1;
-        }
-    }
-};
-
 struct TempFileGuard {
-    QByteArray pathUtf8;
+    QString path;
     bool committed = false;
 
     ~TempFileGuard() noexcept {
-        if (!committed && !pathUtf8.isEmpty()) {
-            ::unlink(pathUtf8.constData());
+        if (!committed && !path.isEmpty()) {
+            QFile::remove(path);
         }
     }
 };
-
-Result<bool> fsyncFile(const QByteArray& filePathUtf8) {
-    FdGuard guard{::open(filePathUtf8.constData(), O_RDONLY)};
-    if (guard.fd < 0) {
-        return {{},
-                QStringLiteral("Failed to open temporary backup for fsync: ") +
-                    QString::fromLocal8Bit(std::strerror(errno))};
-    }
-
-    if (::fsync(guard.fd) != 0) {
-        return {{},
-                QStringLiteral("Failed to fsync temporary backup: ") +
-                    QString::fromLocal8Bit(std::strerror(errno))};
-    }
-
-    guard.reset();
-    return {true, {}};
-}
-
-void fsyncDirectoryBestEffort(const QByteArray& dirPathUtf8) noexcept {
-    FdGuard guard{::open(dirPathUtf8.constData(), O_RDONLY | O_DIRECTORY)};
-    if (guard.fd >= 0) {
-        (void)::fsync(guard.fd);
-    }
-}
 
 bool isValidBaseName(const QString& baseName) {
     if (baseName.isEmpty()) {
@@ -134,24 +90,18 @@ Result<QString> BackupService::createAtomicBackup(SqliteConnection& source,
     const QString bak2Path = dir.filePath(trimmedBaseName + QStringLiteral(".bak2.db"));
     const QString tmpPath = bak1Path + QStringLiteral(".tmp");
 
-    const QByteArray bak1Utf8 = QFile::encodeName(bak1Path);
-    const QByteArray bak2Utf8 = QFile::encodeName(bak2Path);
-    const QByteArray tmpUtf8 = QFile::encodeName(tmpPath);
-    const QByteArray dirUtf8 = QFile::encodeName(dir.absolutePath());
-
     // Remove any stale temporary file from an interrupted prior run; VACUUM INTO requires the
     // output file not to exist yet.
-    if (::access(tmpUtf8.constData(), F_OK) == 0 && ::unlink(tmpUtf8.constData()) != 0) {
-        return {{},
-                QStringLiteral("Failed to remove stale temporary backup file: ") +
-                    QString::fromLocal8Bit(std::strerror(errno))};
+    if (QFile::exists(tmpPath) && !QFile::remove(tmpPath)) {
+        return {{}, QStringLiteral("Failed to remove stale temporary backup file: ") + tmpPath};
     }
 
-    TempFileGuard tempGuard{tmpUtf8, false};
+    TempFileGuard tempGuard{tmpPath, false};
 
     // VACUUM INTO creates a consistent snapshot from a live WAL-mode database while inheriting
     // the active SQLCipher encryption context (key and cipher settings) without needing the
-    // wiped user passphrase in memory (NFR-16, NFR-19).
+    // wiped user passphrase in memory (NFR-16, NFR-19). SQLite/SQLCipher expects UTF-8 paths on
+    // all platforms, including Windows.
     StmtGuard stmtGuard;
     const int prepRc =
         sqlite3_prepare_v2(source.raw(), "VACUUM INTO ?1;", -1, &stmtGuard.stmt, nullptr);
@@ -161,8 +111,9 @@ Result<QString> BackupService::createAtomicBackup(SqliteConnection& source,
                     QString::fromUtf8(sqlite3_errmsg(source.raw()))};
     }
 
-    const int bindRc = sqlite3_bind_text(stmtGuard.stmt, 1, tmpUtf8.constData(),
-                                         static_cast<int>(tmpUtf8.size()), SQLITE_TRANSIENT);
+    const QByteArray tmpPathUtf8 = tmpPath.toUtf8();
+    const int bindRc = sqlite3_bind_text(stmtGuard.stmt, 1, tmpPathUtf8.constData(),
+                                         static_cast<int>(tmpPathUtf8.size()), SQLITE_TRANSIENT);
     if (bindRc != SQLITE_OK) {
         return {{},
                 QStringLiteral("Failed to bind backup destination path: ") +
@@ -178,30 +129,28 @@ Result<QString> BackupService::createAtomicBackup(SqliteConnection& source,
     stmtGuard.reset();
 
     // Restrict backup file permissions to owner-only before promoting it.
-    (void)::chmod(tmpUtf8.constData(), S_IRUSR | S_IWUSR);
+    (void)platform_fs::restrictToOwnerOnly(tmpPath);
 
-    const auto syncRes = fsyncFile(tmpUtf8);
+    const auto syncRes = platform_fs::syncFile(tmpPath);
     if (!syncRes.ok()) {
-        return {{}, syncRes.error};
+        return {{}, QStringLiteral("Failed to fsync temporary backup: ") + syncRes.error};
     }
 
-    // Rotate bak1 -> bak2 only after the new temporary backup is fully written and fsynced.
-    if (clampedMax >= 2 && ::access(bak1Utf8.constData(), F_OK) == 0) {
-        if (::rename(bak1Utf8.constData(), bak2Utf8.constData()) != 0) {
-            return {{},
-                    QStringLiteral("Failed to rotate previous backup: ") +
-                        QString::fromLocal8Bit(std::strerror(errno))};
+    // Rotate bak1 -> bak2 only after the new temporary backup is fully written and synced.
+    if (clampedMax >= 2 && QFile::exists(bak1Path)) {
+        const auto rotateRes = platform_fs::atomicReplaceFile(bak1Path, bak2Path);
+        if (!rotateRes.ok()) {
+            return {{}, QStringLiteral("Failed to rotate previous backup: ") + rotateRes.error};
         }
     }
 
-    if (::rename(tmpUtf8.constData(), bak1Utf8.constData()) != 0) {
-        return {{},
-                QStringLiteral("Failed to promote temporary backup: ") +
-                    QString::fromLocal8Bit(std::strerror(errno))};
+    const auto promoteRes = platform_fs::atomicReplaceFile(tmpPath, bak1Path);
+    if (!promoteRes.ok()) {
+        return {{}, QStringLiteral("Failed to promote temporary backup: ") + promoteRes.error};
     }
 
     tempGuard.committed = true;
-    fsyncDirectoryBestEffort(dirUtf8);
+    platform_fs::syncDirectoryBestEffort(dir.absolutePath());
 
     return {bak1Path, {}};
 }

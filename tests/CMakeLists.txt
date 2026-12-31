@@ -517,3 +517,74 @@ if(STE_ENABLE_PCH)
     endforeach()
     unset(_ste_test_target)
 endif()
+
+if(WIN32)
+    target_link_libraries(test_memory_tuning PRIVATE psapi)
+    target_link_libraries(test_qa_soak PRIVATE psapi)
+    target_link_libraries(bench_performance PRIVATE psapi)
+
+    set(_ste_all_ctest_names
+            test_smoke
+            test_memory_tuning
+            test_secure_buffer
+            test_single_instance_lock
+            test_sqlite_connection
+            test_database_repository
+            test_database_worker
+            test_password_dialog
+            test_node_tree_model
+            test_main_layout
+            test_sidebar_tree
+            test_trash_dialog
+            test_note_editor
+            test_html_sanitizer
+            test_toolbar_formatting
+            test_note_cache
+            test_session_controller
+            test_session_wiring
+            test_heading_index
+            test_special_char_picker
+            test_image_pipeline
+            test_image_insertion
+            test_image_lazy_loading
+            test_image_resize
+            test_image_dialogs
+            test_search
+            test_spell_checker
+            test_backup_service
+            test_exporters
+            test_vault_lifecycle
+            test_settings_dialog
+            test_qa_soak
+            test_app_paths_config
+            bench_performance_smoke
+    )
+
+    set(_ste_win_dll_dirs "")
+    if(DEFINED Qt6_DIR)
+        get_filename_component(_ste_qt_bin_dir "${Qt6_DIR}/../../../bin" ABSOLUTE)
+        if(EXISTS "${_ste_qt_bin_dir}")
+            list(APPEND _ste_win_dll_dirs "${_ste_qt_bin_dir}")
+        endif()
+        unset(_ste_qt_bin_dir)
+    endif()
+    if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
+        if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/bin")
+            list(APPEND _ste_win_dll_dirs "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/bin")
+        elseif(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin")
+            list(APPEND _ste_win_dll_dirs "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin")
+        endif()
+    endif()
+
+    foreach(_ste_test_name IN LISTS _ste_all_ctest_names)
+        foreach(_ste_dll_dir IN LISTS _ste_win_dll_dirs)
+            set_property(TEST ${_ste_test_name} APPEND PROPERTY
+                    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_ste_dll_dir}"
+            )
+        endforeach()
+    endforeach()
+    unset(_ste_all_ctest_names)
+    unset(_ste_win_dll_dirs)
+    unset(_ste_test_name)
+    unset(_ste_dll_dir)
+endif()

@@ -1,5 +1,7 @@
 #include "services/PdfExporter.h"
 
+#include "utils/PlatformFs.h"
+
 #include <QAbstractTextDocumentLayout>
 #include <QByteArray>
 #include <QDir>
@@ -20,10 +22,7 @@
 #include <QUrl>
 
 #include <algorithm>
-#include <cerrno>
 #include <cmath>
-#include <cstdio>
-#include <cstring>
 
 namespace ste {
 
@@ -289,13 +288,10 @@ Result<bool> PdfExporter::exportNodeToPdf(const QTextDocument& sourceDoc,
         return {std::nullopt, QStringLiteral("Generated PDF output is invalid.")};
     }
 
-    const QByteArray tmpNative = QFile::encodeName(tmpPath);
-    const QByteArray outNative = QFile::encodeName(outputPath);
-    if (::rename(tmpNative.constData(), outNative.constData()) != 0) {
-        const int err = errno;
+    if (const auto replaceRes = platform_fs::atomicReplaceFile(tmpPath, outputPath);
+        !replaceRes.ok()) {
         QFile::remove(tmpPath);
-        return {std::nullopt, QStringLiteral("Failed to finalize PDF export: ") +
-                                  QString::fromLocal8Bit(std::strerror(err))};
+        return {std::nullopt, QStringLiteral("Failed to finalize PDF export: ") + replaceRes.error};
     }
 
     return {true, QString{}};

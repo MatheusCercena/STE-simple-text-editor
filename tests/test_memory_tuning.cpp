@@ -1,3 +1,4 @@
+#include "ProcessMetrics.h"
 #include "persistence/DatabaseWorker.h"
 #include "services/SpellChecker.h"
 #include "utils/MemoryTuning.h"
@@ -16,28 +17,6 @@
 #include <vector>
 
 namespace {
-
-std::int64_t parseProcKbField(const QString& path, const QByteArray& prefix) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return -1;
-    }
-    const QList<QByteArray> lines = file.readAll().split('\n');
-    for (const QByteArray& line : lines) {
-        if (!line.startsWith(prefix)) {
-            continue;
-        }
-        const QList<QByteArray> parts = line.mid(prefix.size()).simplified().split(' ');
-        for (const QByteArray& part : parts) {
-            bool ok = false;
-            const std::int64_t val = part.toLongLong(&ok);
-            if (ok) {
-                return val;
-            }
-        }
-    }
-    return -1;
-}
 
 class EnvVarGuard {
 public:
@@ -194,38 +173,29 @@ private slots:
             QVERIFY(waitForSignal(fetchSpy));
         }
 
-        const std::int64_t dirtyBeforeKb =
-            parseProcKbField(QStringLiteral("/proc/self/smaps_rollup"), "Private_Dirty:");
-        const std::int64_t rssBeforeKb =
-            parseProcKbField(QStringLiteral("/proc/self/status"), "VmRSS:");
+        const auto memBefore = ste::test_metrics::readProcessMemory();
 
         QMetaObject::invokeMethod(
             &worker, [&worker]() { worker.releaseMemory(); }, Qt::BlockingQueuedConnection);
 
-        const std::int64_t dirtyAfterReleaseKb =
-            parseProcKbField(QStringLiteral("/proc/self/smaps_rollup"), "Private_Dirty:");
-        const std::int64_t rssAfterReleaseKb =
-            parseProcKbField(QStringLiteral("/proc/self/status"), "VmRSS:");
+        const auto memAfterRelease = ste::test_metrics::readProcessMemory();
 
         QMetaObject::invokeMethod(
             &worker, [&worker]() { worker.closeDatabase(false, 0, QString{}); },
             Qt::BlockingQueuedConnection);
 
-        const std::int64_t dirtyAfterCloseKb =
-            parseProcKbField(QStringLiteral("/proc/self/smaps_rollup"), "Private_Dirty:");
-        const std::int64_t rssAfterCloseKb =
-            parseProcKbField(QStringLiteral("/proc/self/status"), "VmRSS:");
+        const auto memAfterClose = ste::test_metrics::readProcessMemory();
 
         qInfo().noquote() << QStringLiteral(
                                  "[MEMORY_TUNING WORKER] Private_Dirty: before=%1 kB -> "
                                  "after_release=%2 kB -> after_close=%3 kB | "
                                  "VmRSS: before=%4 kB -> after_release=%5 kB -> after_close=%6 kB")
-                                 .arg(dirtyBeforeKb)
-                                 .arg(dirtyAfterReleaseKb)
-                                 .arg(dirtyAfterCloseKb)
-                                 .arg(rssBeforeKb)
-                                 .arg(rssAfterReleaseKb)
-                                 .arg(rssAfterCloseKb);
+                                 .arg(memBefore.privateDirtyKb)
+                                 .arg(memAfterRelease.privateDirtyKb)
+                                 .arg(memAfterClose.privateDirtyKb)
+                                 .arg(memBefore.vmRssKb)
+                                 .arg(memAfterRelease.vmRssKb)
+                                 .arg(memAfterClose.vmRssKb);
 
         workerThread.quit();
         workerThread.wait();

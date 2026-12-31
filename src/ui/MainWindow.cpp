@@ -443,15 +443,26 @@ void MainWindow::notifyMissingSpellDictionary() {
     box.setIcon(QMessageBox::Warning);
     box.setWindowTitle(QStringLiteral("No Spell-Check Dictionary Found"));
     box.setText(QStringLiteral("No Hunspell dictionary (.aff / .dic) was found on this system."));
+#if defined(Q_OS_WIN)
+    box.setInformativeText(
+        QStringLiteral("How to install dictionaries:\n"
+                       "Copy matching Hunspell .aff and .dic files (e.g. en_US.aff / en_US.dic or "
+                       "pt_BR.aff / pt_BR.dic) into either folder:\n"
+                       "\u2022 <application folder>\\dictionaries\n"
+                       "\u2022 %LOCALAPPDATA%\\simple-text-editor\\dictionaries"));
+#else
     box.setInformativeText(QStringLiteral(
         "How to install dictionaries:\n"
         "\u2022 Arch Linux / EndeavourOS:\n"
         "    sudo pacman -S hunspell-en_us\n"
         "    (For other languages, install the matching package, e.g. hunspell-pt_br from AUR.)\n\n"
-        "Checked system paths:\n"
+        "Checked paths:\n"
+        "\u2022 <application folder>/dictionaries\n"
+        "\u2022 ~/.local/share/simple-text-editor/dictionaries\n"
         "\u2022 /usr/share/hunspell\n"
         "\u2022 /usr/share/myspell/dicts\n"
         "\u2022 /usr/share/myspell"));
+#endif
     box.setStandardButtons(QMessageBox::Ok);
     box.setTextInteractionFlags(Qt::TextSelectableByMouse);
     box.exec();

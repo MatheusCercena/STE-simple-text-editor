@@ -5,7 +5,9 @@
 #include <cstring>
 #include <utility>
 
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32)
+#include <windows.h>
+#elif defined(__unix__) || defined(__APPLE__)
 #include <sys/mman.h>
 #endif
 
@@ -71,7 +73,11 @@ void SecureBuffer::lockMemory() noexcept {
     if (m_locked || m_storage.empty()) {
         return;
     }
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32)
+    if (::VirtualLock(m_storage.data(), m_storage.size()) != 0) {
+        m_locked = true;
+    }
+#elif defined(__unix__) || defined(__APPLE__)
     if (::mlock(m_storage.data(), m_storage.size()) == 0) {
         m_locked = true;
     }
@@ -82,7 +88,9 @@ void SecureBuffer::unlockMemory() noexcept {
     if (!m_locked || m_storage.empty()) {
         return;
     }
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32)
+    ::VirtualUnlock(m_storage.data(), m_storage.size());
+#elif defined(__unix__) || defined(__APPLE__)
     ::munlock(m_storage.data(), m_storage.size());
 #endif
     m_locked = false;

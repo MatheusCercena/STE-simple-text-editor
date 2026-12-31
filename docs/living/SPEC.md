@@ -4,7 +4,7 @@ PRE-DEVELOPMENT SPECIFICATION - ULTRA-LIGHTWEIGHT HIERARCHICAL TEXT EDITOR
 
 1. SOFTWARE OVERVIEW
 --------------------------------------------------------------------------------
-A hierarchical rich text editor (personal notebook), 100% offline with local encryption, developed in C++ with Qt 6 (Qt Widgets) and focused on Arch Linux. `v1.0.0` targets native Arch Linux build and installation; portable mode is deferred to post-`v1.0.0` (ADR 0008). The primary goal is extreme lightness in CPU, RAM, VRAM, and disk usage, delivering instant responsiveness and zero perceptible micro-stutters.
+A hierarchical rich text editor (personal notebook), 100% offline with local encryption, developed in C++ with Qt 6 (Qt Widgets) targeting native Arch Linux and native Windows x64 (`ADR 0011`). `v1.0.0` delivered the native Arch Linux release; Linux portable packaging remains deferred to post-`v1.0.0` (ADR 0008), while Windows x64 ships both a self-contained portable `.zip` and a per-user installer (ADR 0011). The primary goal is extreme lightness in CPU, RAM, VRAM, and disk usage, delivering instant responsiveness and zero perceptible micro-stutters.
 
 2. PERSONAS
 --------------------------------------------------------------------------------
@@ -137,9 +137,9 @@ FR-29 - Portable release mode [Deferred to post-v1.0 — see ADR 0008]:
 [A. TECHNOLOGY STACK, BUILD, AND ARCHITECTURE]
 
 NFR-01 - Language, graphics toolkit, and rendering engine:
-  - Language: C++20 (or C++17), compiled with GCC or Clang with optimizations (-O2/-O3 and LTO in release).
+  - Language: C++20 (or C++17), compiled with GCC, Clang, or MSVC 2022 (`ADR 0011`) with optimizations (-O2/-O3 and LTO in release).
   - UI: Qt 6 strictly using the Qt Widgets module (CPU-first raster engine via QPainter), avoiding Qt Quick/QML and Qt WebEngine to keep RAM usage minimal and 3D/VRAM context initialization near zero.
-  - Build system: CMake + Ninja.
+  - Build system: CMake + Ninja (with `vcpkg` manifest dependencies on Windows MSVC).
 
 NFR-02 - Modular architecture and design patterns:
   - Layered separation: UI (Qt Widgets) -> Model/View -> Services (Editor, Images, Backup, Export) -> Persistence (C++ SQLCipher wrapper).
@@ -226,7 +226,7 @@ NFR-15 - Single-instance file lock:
 
 NFR-16 - Secret hygiene in RAM:
   - Store passwords and derived keys only in mutable buffers wrapped in RAII classes (e.g., dedicated std::vector<char>/QByteArray), zeroing memory immediately after use with OPENSSL_cleanse() or explicit_bzero().
-  - Use mlock() when permitted by the OS on key buffers to reduce the risk of leaking secrets to swap space.
+  - Use mlock() on POSIX or VirtualLock() on Windows (`ADR 0011`) when permitted by the OS on key buffers to reduce the risk of leaking secrets to swap space.
 
 NFR-17 - Resource optimization on minimize (light hibernation):
   - When detecting window minimization (QEvent::WindowStateChange), do not close the SQLCipher connection or discard page/image caches, preserving instant return on Alt+Tab.
@@ -243,12 +243,12 @@ NFR-19 - Integrity checks and safe backups (without degrading performance):
   - On each save: verify the COMMIT return code and rely on SQLCipher's per-page cryptographic authentication (HMAC-SHA512), avoiding a full PRAGMA integrity_check every minute (which would cause stutters).
   - On open/close (or periodically): run PRAGMA quick_check (lightweight) and provide full verification on demand (PRAGMA integrity_check).
   - Automatic backups (max 2) generated via the SQLite Online Backup API (sqlite3_backup_init/step) or VACUUM INTO, ensuring a consistent encrypted copy even with WAL active.
-  - Always write the new backup to a temporary file (.tmp) and replace the old backup only via atomic rename() after the copy finishes successfully, so a power outage mid-backup never destroys the previous copy.
+  - Always write the new backup to a temporary file (.tmp) and replace the old backup only via atomic file replacement (`rename()` on POSIX, `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` on Windows per `ADR 0011`) after flushing to disk, so a power outage mid-backup never destroys the previous copy.
 
 [F. AUXILIARY LIBRARIES FOR SPECIFIC FEATURES]
 
 NFR-20 - Recommended libraries per module:
-  - Spell checker: libhunspell (C++, system dictionaries under /usr/share/hunspell on Arch; bundled portable dictionaries deferred to post-`v1.0.0` per ADR 0008), integrated via on-demand QSyntaxHighlighter.
+  - Spell checker: libhunspell (C++, system dictionaries under `/usr/share/hunspell` on Arch, `<appDir>/dictionaries` and `<AppDataLocation>/dictionaries` on all platforms; bundled dictionaries included in Windows distributions per `ADR 0011`), integrated via on-demand QSyntaxHighlighter.
   - PDF export: native Qt 6 (QPdfWriter / QPrinter in PdfFormat mode + QTextDocument::print()), with no external dependencies.
   - .db export: execute PRAGMA wal_checkpoint(TRUNCATE) before packaging the .db file.
   - Image crop/aspect-ratio editor: custom modal Qt Widgets widget (QPainter + QRubberBand / custom handles over QPixmap), keeping zero heavy external dependencies (no OpenCV).

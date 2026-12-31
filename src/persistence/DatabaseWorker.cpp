@@ -4,6 +4,7 @@
 #include "persistence/BackupService.h"
 #include "services/DatabaseExporter.h"
 #include "utils/MemoryTuning.h"
+#include "utils/PlatformFs.h"
 #include "utils/SecureBuffer.h"
 
 #include <QDateTime>
@@ -389,9 +390,8 @@ void DatabaseWorker::rekeyDatabase(std::shared_ptr<SecureBuffer> newPassphrase) 
         auto restoreUnencrypted = [this, &backupPath, &tempPath, &removeDbSidecars]() {
             m_connection.close();
             if (QFileInfo::exists(backupPath)) {
-                QFile::remove(m_dbPath);
                 removeDbSidecars(m_dbPath);
-                QFile::rename(backupPath, m_dbPath);
+                (void)platform_fs::atomicReplaceFile(backupPath, m_dbPath);
                 removeDbSidecars(backupPath);
             }
             QFile::remove(tempPath);
@@ -402,7 +402,7 @@ void DatabaseWorker::rekeyDatabase(std::shared_ptr<SecureBuffer> newPassphrase) 
         (void)m_connection.checkpointTruncate();
         m_connection.close();
 
-        if (!QFile::rename(m_dbPath, backupPath)) {
+        if (!platform_fs::atomicReplaceFile(m_dbPath, backupPath).ok()) {
             QFile::remove(tempPath);
             removeDbSidecars(tempPath);
             (void)m_connection.openUnencrypted(m_dbPath);
@@ -411,7 +411,7 @@ void DatabaseWorker::rekeyDatabase(std::shared_ptr<SecureBuffer> newPassphrase) 
         }
         removeDbSidecars(backupPath);
 
-        if (!QFile::rename(tempPath, m_dbPath)) {
+        if (!platform_fs::atomicReplaceFile(tempPath, m_dbPath).ok()) {
             restoreUnencrypted();
             emit databaseRekeyed(false,
                                  QStringLiteral("Failed to replace vault with encrypted copy."));

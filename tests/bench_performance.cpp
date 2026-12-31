@@ -1,3 +1,4 @@
+#include "ProcessMetrics.h"
 #include "app/SessionController.h"
 #include "models/NodeTreeModel.h"
 #include "persistence/DatabaseRepository.h"
@@ -102,43 +103,10 @@ BenchStats computeStats(std::vector<double> values) {
     return s;
 }
 
-std::int64_t parseProcIntField(const QString& path, const QByteArray& prefix) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return -1;
-    }
-    const QByteArray content = file.readAll();
-    const QList<QByteArray> lines = content.split('\n');
-    for (const QByteArray& line : lines) {
-        if (!line.startsWith(prefix)) {
-            continue;
-        }
-        const QByteArray rest = line.mid(prefix.size()).simplified();
-        const QList<QByteArray> parts = rest.split(' ');
-        for (const QByteArray& part : parts) {
-            bool ok = false;
-            const std::int64_t value = part.toLongLong(&ok);
-            if (ok) {
-                return value;
-            }
-        }
-    }
-    return -1;
-}
-
-struct ProcMem {
-    std::int64_t privateDirtyKb = -1;
-    std::int64_t vmRssKb = -1;
-    std::int64_t vmHwmKb = -1;
-};
+using ProcMem = ste::test_metrics::ProcessMemory;
 
 ProcMem readProcMem() {
-    ProcMem m;
-    m.privateDirtyKb =
-        parseProcIntField(QStringLiteral("/proc/self/smaps_rollup"), "Private_Dirty:");
-    m.vmRssKb = parseProcIntField(QStringLiteral("/proc/self/status"), "VmRSS:");
-    m.vmHwmKb = parseProcIntField(QStringLiteral("/proc/self/status"), "VmHWM:");
-    return m;
+    return ste::test_metrics::readProcessMemory();
 }
 
 void printStatsRow(const char* name, const BenchStats& st, const ProcMem& mem,

@@ -1,5 +1,6 @@
 #include "services/SpellChecker.h"
 
+#include "services/HunspellHeader.h"
 #include "utils/MemoryTuning.h"
 
 #include <QColor>
@@ -8,14 +9,13 @@
 #include <QFileInfo>
 #include <QLocale>
 #include <QSet>
+#include <QStandardPaths>
 #include <QString>
 #include <QStringList>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
-
-#include <hunspell.hxx>
 
 #include <memory>
 #include <string>
@@ -53,6 +53,24 @@ bool isUtf8EncodingName(const char* encoding) noexcept {
     }
     const QString name = QString::fromLatin1(encoding).trimmed().toUpper();
     return name.isEmpty() || name == QStringLiteral("UTF-8") || name == QStringLiteral("UTF8");
+}
+
+// Encodes an absolute dictionary path for Hunspell's constructor. On Windows, Hunspell's internal
+// FileMgr recognizes UTF-8 paths prefixed with "\\\\?\\" (converting them via MultiByteToWideChar).
+QByteArray encodeHunspellPath(const QString& absPath) {
+#if defined(Q_OS_WIN)
+    QString native = QDir::toNativeSeparators(absPath);
+    if (!native.startsWith(QStringLiteral("\\\\?\\"))) {
+        if (native.startsWith(QStringLiteral("\\\\"))) {
+            native = QStringLiteral("\\\\?\\UNC\\") + native.mid(2);
+        } else {
+            native = QStringLiteral("\\\\?\\") + native;
+        }
+    }
+    return native.toUtf8();
+#else
+    return absPath.toUtf8();
+#endif
 }
 
 } // namespace
@@ -120,8 +138,8 @@ bool SpellChecker::loadHunspellHandle(const QString& affPath, const QString& dic
 
     const QFileInfo affInfo(affPath);
     const QFileInfo dicInfo(dicPath);
-    const QByteArray affBytes = affInfo.absoluteFilePath().toUtf8();
-    const QByteArray dicBytes = dicInfo.absoluteFilePath().toUtf8();
+    const QByteArray affBytes = encodeHunspellPath(affInfo.absoluteFilePath());
+    const QByteArray dicBytes = encodeHunspellPath(dicInfo.absoluteFilePath());
     auto hunspell = std::make_unique<Hunspell>(affBytes.constData(), dicBytes.constData());
     if (!hunspell) {
         return false;
@@ -366,8 +384,8 @@ void SpellChecker::startAsyncReload() const {
         result.dicPath = dic;
         result.generation = gen;
 
-        const QByteArray affBytes = aff.toUtf8();
-        const QByteArray dicBytes = dic.toUtf8();
+        const QByteArray affBytes = encodeHunspellPath(aff);
+        const QByteArray dicBytes = encodeHunspellPath(dic);
         auto handle = std::make_unique<Hunspell>(affBytes.constData(), dicBytes.constData());
         if (handle) {
             result.isUtf8 = isUtf8EncodingName(handle->get_dic_encoding());
@@ -505,10 +523,17 @@ SpellChecker::discoverSystemDictionaries(const QStringList& extraSearchDirs) {
         if (!appDir.isEmpty()) {
             searchDirs.append(QDir(appDir).filePath(QStringLiteral("dictionaries")));
         }
+        const QString appDataDir =
+            QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        if (!appDataDir.isEmpty()) {
+            searchDirs.append(QDir(appDataDir).filePath(QStringLiteral("dictionaries")));
+        }
     }
+#if !defined(Q_OS_WIN)
     searchDirs.append(QStringLiteral("/usr/share/hunspell"));
     searchDirs.append(QStringLiteral("/usr/share/myspell/dicts"));
     searchDirs.append(QStringLiteral("/usr/share/myspell"));
+#endif
 
     std::vector<DictionaryInfo> results;
     QSet<QString> seenLocales;

@@ -67,6 +67,54 @@
         "STE_BUILD_TESTS": "OFF",
         "STE_PORTABLE_BUILD": "ON"
       }
+    },
+    {
+      "name": "win-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "VCPKG_MANIFEST_MODE": "ON",
+        "STE_USE_FAST_LINKER": "OFF"
+      }
+    },
+    {
+      "name": "win-debug",
+      "displayName": "Windows MSVC Debug (vcpkg + Qt6)",
+      "inherits": "win-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "STE_BUILD_TESTS": "ON",
+        "STE_ENABLE_SANITIZERS": "OFF",
+        "STE_ENABLE_LTO": "OFF"
+      }
+    },
+    {
+      "name": "win-asan",
+      "displayName": "Windows MSVC Debug (ASan)",
+      "inherits": "win-debug",
+      "cacheVariables": {
+        "STE_ENABLE_SANITIZERS": "ON"
+      }
+    },
+    {
+      "name": "win-release",
+      "displayName": "Windows MSVC Release (O2 + LTO + vcpkg + Qt6)",
+      "inherits": "win-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "STE_BUILD_TESTS": "ON",
+        "STE_ENABLE_SANITIZERS": "OFF",
+        "STE_ENABLE_LTO": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -89,6 +137,18 @@
     {
       "name": "portable",
       "configurePreset": "portable"
+    },
+    {
+      "name": "win-debug",
+      "configurePreset": "win-debug"
+    },
+    {
+      "name": "win-asan",
+      "configurePreset": "win-asan"
+    },
+    {
+      "name": "win-release",
+      "configurePreset": "win-release"
     }
   ],
   "testPresets": [
@@ -116,6 +176,27 @@
     {
       "name": "release",
       "configurePreset": "release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "win-debug",
+      "configurePreset": "win-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "win-asan",
+      "configurePreset": "win-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "win-release",
+      "configurePreset": "win-release",
       "output": {
         "outputOnFailure": true
       }
