@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(simple-text-editor
-        VERSION 0.0.1
+        VERSION 1.0.0
         DESCRIPTION "Ultra-lightweight encrypted hierarchical rich text editor (Qt 6 Widgets)"
         LANGUAGES CXX
 )
@@ -339,6 +339,27 @@ if(STE_PORTABLE_BUILD)
             INSTALL_RPATH_USE_LINK_PATH FALSE
     )
 endif()
+
+# ------------------------------------------------------------------------------
+# Native install rules (GNUInstallDirs)
+# ------------------------------------------------------------------------------
+include(GNUInstallDirs)
+
+install(TARGETS simple-text-editor
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+)
+
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/simple-text-editor.desktop"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+)
+
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/simple-text-editor.svg"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
+)
+
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/simple-text-editor"
+)
 
 # ------------------------------------------------------------------------------
 # Unit tests (CTest)

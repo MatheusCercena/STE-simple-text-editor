@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Simple Text Editor
+GenericName=Encrypted Rich Text Editor
+Comment=Ultra-lightweight offline encrypted hierarchical rich text editor
+Exec=simple-text-editor
+Icon=simple-text-editor
+Terminal=false
+Categories=Office;TextEditor;
+Keywords=notes;editor;encrypted;rich text;outline;offline;
+StartupWMClass=simple-text-editor

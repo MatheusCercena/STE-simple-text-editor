@@ -1,0 +1,51 @@
+# Maintainer: Matheus Cercena do Nascimento
+# Offline-safe local-source PKGBUILD for native Arch Linux packaging.
+# Build from this directory without network access:
+#   cd packaging/arch && makepkg -f
+
+pkgname=simple-text-editor
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Ultra-lightweight offline encrypted hierarchical rich text editor (Qt 6 Widgets)'
+arch=('x86_64')
+license=('MIT')
+depends=(
+  'qt6-base'
+  'qt6-svg'
+  'sqlcipher'
+  'openssl'
+  'libwebp'
+  'hunspell'
+  'noto-fonts'
+)
+makedepends=(
+  'cmake'
+  'ninja'
+  'pkgconf'
+)
+optdepends=(
+  'hunspell-en_us: US English spell checking dictionary'
+  'hunspell-pt_br: Brazilian Portuguese spell checking dictionary (AUR)'
+)
+source=()
+sha256sums=()
+
+build() {
+  local _src_dir="${startdir}/../.."
+  cmake -B "${srcdir}/build" -S "${_src_dir}" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DSTE_BUILD_TESTS=ON \
+    -DSTE_ENABLE_LTO=ON \
+    -DSTE_PORTABLE_BUILD=OFF \
+    -Wno-dev
+  cmake --build "${srcdir}/build"
+}
+
+check() {
+  QT_QPA_PLATFORM=offscreen ctest --test-dir "${srcdir}/build" --output-on-failure
+}
+
+package() {
+  DESTDIR="${pkgdir}" cmake --install "${srcdir}/build"
+}
