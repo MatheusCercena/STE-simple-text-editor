@@ -3,40 +3,47 @@
 > **Agent Instruction:** Execute strictly the scope below. Do not edit files outside the allowed list and do not read documents outside the `Allowed Reading` section.
 
 ## Identification
-- **ID:** `M6.1b`
-- **Title:** Wire native `AppPaths` and `AppConfig` across `main.cpp` and `MainWindow` with offscreen tests
+- **ID:** `M6.2`
+- **Title:** Implement native Arch Linux packaging (CMake `install()`, `.desktop`, SVG icon, `PKGBUILD`)
 
-> **Scope note (ADR 0008):** Portable mode (`portable.flag`, adjacent local INI, portable `fonts/`/`dictionaries/`, and `M6.3`) is **deferred to post-`v1.0.0`**. See `docs/living/adr/0008-defer-portable-packaging.md`.
+> **Scope note (ADR 0008):** Packaging is strictly native Arch Linux (`v1.0.0`). Do NOT bundle Qt 6 libraries/plugins, fonts, or dictionaries, and do NOT modify `STE_PORTABLE_BUILD` or `portable` preset.
 
 ## Allowed Reading (Strict)
-- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `src/app/AppPaths.h`, `src/app/AppConfig.h`, `src/main.cpp`, `src/ui/MainWindow.h`, `src/ui/MainWindow.cpp`, `src/ui/MainWindow_Session.cpp`
-- **Header only (API contract — do NOT read `.cpp`):** `src/persistence/BackupService.h`, `src/services/SpellChecker.h`
-- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/living/SPEC.md` (`NFR-03`, `FR-14`, `FR-26`), `docs/living/adr/0008-defer-portable-packaging.md`, `tests/test_vault_lifecycle.cpp` (`QSettings` / backup / vault dir assertions), `tests/CMakeLists.txt` (`test_vault_lifecycle`)
+- **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `LICENSE`, `CMakePresets.json`
+- **Header only (API contract — do NOT read `.cpp`):** None
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `CMakeLists.txt` (`project(`, `add_executable(simple-text-editor`, `STE_PORTABLE_BUILD`, end of file), `docs/living/SPEC.md` (`FR-14`, `FR-23`, `NFR-03`), `docs/living/adr/0006-curated-noto-fonts-external-loading.md`, `docs/living/adr/0008-defer-portable-packaging.md`
 
 ## Scope and Deliverables
-1. **Bootstrap native paths and config in `src/main.cpp`:**
-   - After configuring `QApplication` metadata, call `ste::AppPaths::resolve()` and `ensureUserDirs()` (logging/handling failure cleanly without crashing or throwing).
-   - Instantiate `ste::AppConfig` backed by `paths.configFilePath()` (`QSettings::IniFormat`) and pass/inject `AppPaths` and `AppConfig` into `MainWindow` (preserving testability without touching real `~/.config` or `~/.local`).
-2. **Wire `AppPaths` and `AppConfig` in `MainWindow` (`MainWindow.h`, `MainWindow.cpp`, `MainWindow_Session.cpp`):**
-   - Replace raw `QSettings` usage in `MainWindow_Session.cpp` (`readLastDatabasePath`, `saveLastDatabasePath`, `loadPersistedPreferences`, `setSpellCheckLanguage`, `setTrashRetentionDays`, `setMaxBackups`) with `ste::AppConfig`, keeping exact key compatibility (`vault/lastDatabasePath`, `spell/language`, `storage/maxBackups`, `storage/trashRetentionDays`).
-   - Route default vault directory (`paths.defaultVaultsDir()`) and backup directory (`paths.backupsDir()` passed to `BackupService::createAtomicBackup`) through `ste::AppPaths`.
-   - Confirm `SpellChecker` uses native system Hunspell dictionary discovery (no portable directory assumption), and update the missing-dictionary dialog text around `MainWindow.cpp:399` to remove the outdated portable-mode reference (`ADR 0008`).
-   - Check `AppConfig` default constants (`kDefaultSpellCheckEnabled`, `kDefaultPasteRichPrompt`, `kDefaultToolbarPinned`, `kDefaultTrashRetentionDays`) against `MainWindow`'s actual initial values and align them if needed. Keep edits in `MainWindow_Session.cpp` tightly scoped (file is 1,217 lines).
-3. **Verify with offscreen tests:**
-   - Add/extend offscreen tests (in `tests/test_vault_lifecycle.cpp` or a focused test) verifying that `MainWindow` reads/writes persisted preferences strictly via injected `AppPaths`/`AppConfig` inside `QTemporaryDir`, routes backups to `paths.backupsDir()`, and never mutates real `~/.config` or `~/.local`.
+1. **CMake version and `install()` rules (`CMakeLists.txt`):**
+   - Bump `project(simple-text-editor VERSION ...)` from `0.0.1` to `1.0.0`.
+   - Use `include(GNUInstallDirs)` and add native install rules for:
+     - Binary `simple-text-editor` -> `${CMAKE_INSTALL_BINDIR}`
+     - Desktop entry `packaging/simple-text-editor.desktop` -> `${CMAKE_INSTALL_DATADIR}/applications`
+     - Scalable SVG icon `packaging/simple-text-editor.svg` -> `${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps`
+     - License `LICENSE` -> `${CMAKE_INSTALL_DATADIR}/licenses/simple-text-editor`
+2. **Desktop metadata and minimalist SVG icon:**
+   - Create `packaging/simple-text-editor.desktop` (standard FreeDesktop entry: `Name`, `Comment`, `Exec=simple-text-editor`, `Icon=simple-text-editor`, `Categories=Office;TextEditor;`, `Terminal=false`).
+   - Create `packaging/simple-text-editor.svg` (clean, minimalist monochrome/dark vector icon matching the `#000000` aesthetic).
+3. **Arch Linux `PKGBUILD` (`packaging/arch/PKGBUILD`):**
+   - Package metadata: `pkgname=simple-text-editor`, `pkgver=1.0.0`, `pkgrel=1`, `arch=('x86_64')`, `license=('MIT')`, offline-safe local-source layout (or standard `PKGBUILD` ready for Arch).
+   - Runtime `depends`: `qt6-base`, `qt6-svg`, `sqlcipher`, `openssl`, `libwebp`, `hunspell`, `noto-fonts` (per `FR-14` / `ADR 0006`).
+   - `makedepends`: `cmake`, `ninja`, `pkgconf` (and `qt6-tools` only if actually required).
+   - `optdepends`: Hunspell dictionary packages (e.g., `hunspell-en_us`, `hunspell-pt_br` / AUR hint).
+   - `build()`, `check()`, and `package()` invoking CMake with `Release`, `DESTDIR="$pkgdir"`, and `ctest --output-on-failure` (`QT_QPA_PLATFORM=offscreen`).
+4. **Verification:**
+   - Run `cmake --preset release`, `cmake --build --preset release`, and `ctest --preset release --output-on-failure`.
+   - Validate staged install via `cmake --install build/release --prefix <temp_dir>/usr` and verify all 4 installed paths (binary, `.desktop`, `.svg`, `LICENSE`).
+   - Validate `packaging/arch/PKGBUILD` syntax (`bash -n packaging/arch/PKGBUILD` and `namcap` if installed, or `makepkg --printsrcinfo` / local `makepkg` if possible without network/sudo).
 
 ## Files Allowed to Create/Edit
-- `src/main.cpp`
-- `src/app/AppConfig.h` *(only if aligning default constants with `MainWindow`)*
-- `src/ui/MainWindow.h`
-- `src/ui/MainWindow.cpp`
-- `src/ui/MainWindow_Session.cpp`
-- `tests/test_vault_lifecycle.cpp`
-- `tests/CMakeLists.txt` *(only if registering a new test target)*
+- `CMakeLists.txt`
+- `packaging/simple-text-editor.desktop`
+- `packaging/simple-text-editor.svg`
+- `packaging/arch/PKGBUILD`
 
 ## Acceptance Criteria (Definition of Done)
-- [ ] `src/main.cpp` resolves native XDG `AppPaths`, calls `ensureUserDirs()`, and injects `AppPaths`/`AppConfig` (`settings.ini`) into `MainWindow`.
-- [ ] No raw `QSettings` calls remain in `MainWindow_Session.cpp`; existing key names remain compatible.
-- [ ] Default vault and backup directories route through `AppPaths`; `MainWindow.cpp` missing-dictionary dialog no longer references portable mode.
-- [ ] Offscreen tests confirm persistence round-trip and backup path routing in `QTemporaryDir` with zero mutation of user home directories.
-- [ ] Build has 0 errors and 0 warnings; all tests pass.
+- [ ] `CMakeLists.txt` reports `VERSION 1.0.0` and installs binary, `.desktop`, SVG icon, and `LICENSE` under standard `GNUInstallDirs` paths.
+- [ ] `packaging/simple-text-editor.desktop` and `packaging/simple-text-editor.svg` exist and pass syntax/sanity checks (`desktop-file-validate` if installed).
+- [ ] `packaging/arch/PKGBUILD` declares MIT license, required system deps including `noto-fonts`, and optional Hunspell dictionaries, with clean `build()`/`check()`/`package()`.
+- [ ] `release` preset builds with 0 errors and 0 warnings; all `ctest --preset release` tests pass; staged `cmake --install` contains expected files.
+- [ ] `debug` preset build/tests stay green if any CMake logic affects both configs.
