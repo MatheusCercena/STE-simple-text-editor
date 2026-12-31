@@ -10,7 +10,7 @@
 ## Allowed Reading (Strict)
 - **Read full (edit / deep logic):** `docs/living/CONVENTIONS.md`, `docs/working/ROADMAP.md`, `CMakePresets.json`
 - **Header only (API contract — do NOT read `.cpp`):** None
-- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/working/M5_PERF_PLAYBOOK.md` (`Global Invariants` and `## M5.5`), `docs/working/PERF_BASELINE.md` (`## 8.`), `docs/living/SPEC.md` (`NFR-01`, `NFR-12`, `NFR-17`, `NFR-22`)
+- **Targeted search only (`rg -n` / `grep` — do NOT read full file):** `docs/working/M5_PERF_PLAYBOOK.md` (`Global Invariants` and `## M5.5`), `docs/working/PERF_BASELINE.md` (`## 8.`–`## 10.`), `docs/living/SPEC.md` (`NFR-01`, `NFR-12`, `NFR-17`, `NFR-22`)
 
 ## Scope and Deliverables
 1. **File-size & modularity audit (`wc -l src/*/*.h src/*/*.cpp tests/*.cpp | sort -nr | head -n 15`):**
