@@ -1,20 +1,26 @@
 # HANDOFF — Current Session State
 
 * **Date:** 2026-12-31
-* **Status:** DONE (Arch Linux verified; awaiting first GitHub Actions `windows-latest` CI run)
-* **Current milestone:** M7 — Native Windows x64 Port (`M7.0`–`M7.5` implemented)
-* **Last green commit:** `M7` (`feat(windows): implement native Windows x64 port, packaging, and CI (M7)`)
-* **Last completed work:** `M7.0`–`M7.5` — Windows x64 port preparation (`ADR 0011`, MSVC 2022 + Qt 6 + `vcpkg.json`, `PlatformFs`, Win32 `VirtualLock`/DWM dark title bar/UTF-8 manifest/ICO, 34-test Windows port, Portable ZIP + Inno Setup per-user installer + GitHub Actions `ci-windows.yml`)
+* **Status:** PAUSED (deferred to native Windows PC for fast local MSVC iteration)
+* **Current milestone:** M7 — Native Windows x64 Port (`M7.0`–`M7.5` implemented and pushed; `M7.6` MSVC compile polish & Windows validation paused)
+* **Last pushed commit:** `27309cd` (`fix(ci): resolve VCPKG_ROOT from runner env and ensure Ninja is on PATH`)
+* **Last Linux-verified green code commit:** `e5a9917` (`feat(windows): implement native Windows x64 port, packaging, and CI (M7)`)
 
 ## Build and Test Status
-* **`debug` (Arch Linux):** 0 warnings/errors; `ctest` **34/34 passed** (`20.81s`).
-* **`debug-asan` (ASan + UBSan + LSan, `CCACHE_DISABLE=1`):** 0 warnings/errors; `ctest` **34/34 passed** (`26.87s`), 0 sanitizer/leak findings.
-* **Windows x64 (`win-release`):** Automated build, sequential `ctest`, and packaging configured via `.github/workflows/ci-windows.yml` on `windows-latest`.
-* **File-size audit (post-`v1.0.0` refactor candidates):** `test_qa_soak.cpp` (1530), `MainWindow_Session.cpp` (1214), `bench_performance.cpp` (1056), `MainToolbar.cpp` (1039), `NoteEditor_Images.cpp` (892), `NoteEditor.cpp` (836), `MainWindow.cpp` (839), `DatabaseWorker.cpp` (811), `MainToolbar_Sections.cpp` (802).
+* **Arch Linux `debug`:** 0 warnings/errors; `ctest` **34/34 passed** (`20.81s`).
+* **Arch Linux `debug-asan` (ASan + UBSan + LSan, `CCACHE_DISABLE=1`):** 0 warnings/errors; `ctest` **34/34 passed** (`26.87s`), 0 sanitizer/leak findings.
+* **Windows x64 GitHub Actions (`.github/workflows/ci-windows.yml`, commit `27309cd`):**
+  * **Install Qt 6.8.3 (`win64_msvc2022_64`):** PASSED (`1m 25s`).
+  * **Ensure Ninja & vcpkg environment (`VCPKG_ROOT` + `ninja.exe` + `cl.exe`):** PASSED.
+  * **Configure (`win-release` with MSVC 2022 + Qt 6.8.3 + `vcpkg` manifest for `openssl`, `sqlcipher`, `libwebp`, `hunspell`):** PASSED.
+  * **Build (`win-release`):** FAILED at target `[15/190]` in `src/ui/MainToolbar_Icons.cpp` (lines 37–41):
+    * Exact MSVC error: `MainToolbar_Icons.cpp(41): cannot convert from 'QPen (__cdecl *)(QColor)' to 'QPen'` (MSVC parsed `QPen pen(QColor(Qt::white));` on line 37 as a function declaration / most vexing parse, causing `return pen;` on line 41 to fail).
+    * Expected fix for this site: change `QPen pen(QColor(Qt::white));` to `QPen pen{QColor(Qt::white)};` (and check the remaining ~175 translation units locally on Windows MSVC for any similar `/permissive-` or `/W4` issues).
 
 ## Current Open Items / Blockers
-* Inspect the GitHub Actions `.github/workflows/ci-windows.yml` run on `windows-latest` to verify MSVC 2022 compilation, `34/34` Windows CTest run, Portable ZIP, and Inno Setup installer.
+* Iterating on remaining MSVC 2022 compile diagnostics via GitHub Actions is slow due to runner queue/startup overhead; user decided to pause and finish `M7.6` locally on a Windows PC.
+* Note: `.github/workflows/ci-windows.yml` triggers on pushes to `main` (and `workflow_dispatch`); if desired while iterating locally, either work on a feature branch or keep pushes to `main` after local MSVC build passes.
 * **Deferred (`v1.1.0+`):** `M6.3` Linux portable packaging (`ADR 0008`), welcome content / quick-guide review (`ADR 0009`).
 
 ## Next Task
-* Monitor `ci-windows.yml` on GitHub Actions and perform manual Windows 10/11 GUI validation on the generated Portable ZIP and Installer artifacts.
+* Resume **`M7.6`** (see `docs/working/CURRENT_TASK.md`) on a Windows x64 machine with Visual Studio 2022 (Desktop development with C++), Qt 6.8.3 (`msvc2022_64`), Ninja, and `vcpkg`.
