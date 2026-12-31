@@ -244,7 +244,7 @@ SpecialCharPicker::SpecialCharPicker(QWidget* parent) : QWidget(parent) {
                                  "  background-color: #000000;"
                                  "  border-bottom: 1px solid #1F1F1F;"
                                  "}"
-                                 "QToolButton[specialCharCategory=\"true\"] {"
+                                 "QWidget#specialCharCategoryBar QToolButton {"
                                  "  background-color: #000000;"
                                  "  color: #AAAAAA;"
                                  "  border: 1px solid transparent;"
@@ -252,27 +252,27 @@ SpecialCharPicker::SpecialCharPicker(QWidget* parent) : QWidget(parent) {
                                  "  padding: 2px 6px;"
                                  "  font-size: 11px;"
                                  "}"
-                                 "QToolButton[specialCharCategory=\"true\"]:hover {"
+                                 "QWidget#specialCharCategoryBar QToolButton:hover {"
                                  "  background-color: #1A1A1A;"
                                  "  color: #FFFFFF;"
                                  "}"
-                                 "QToolButton[specialCharCategory=\"true\"]:checked {"
+                                 "QWidget#specialCharCategoryBar QToolButton:checked {"
                                  "  background-color: #222222;"
                                  "  color: #FFFFFF;"
                                  "  border-color: #3A3A3A;"
                                  "}"
-                                 "QToolButton[specialCharButton=\"true\"] {"
+                                 "QStackedWidget#specialCharPages QToolButton {"
                                  "  background-color: #000000;"
                                  "  color: #FFFFFF;"
                                  "  border: 1px solid transparent;"
                                  "  border-radius: 3px;"
                                  "  font-size: 14px;"
                                  "}"
-                                 "QToolButton[specialCharButton=\"true\"]:hover {"
+                                 "QStackedWidget#specialCharPages QToolButton:hover {"
                                  "  background-color: #222222;"
                                  "  border-color: #3A3A3A;"
                                  "}"
-                                 "QToolButton[specialCharButton=\"true\"]:pressed {"
+                                 "QStackedWidget#specialCharPages QToolButton:pressed {"
                                  "  background-color: #333333;"
                                  "}"));
 
@@ -295,7 +295,6 @@ SpecialCharPicker::SpecialCharPicker(QWidget* parent) : QWidget(parent) {
 
         auto* catButton = new QToolButton(categoryBar);
         catButton->setObjectName(QStringLiteral("specialCharCategory_%1").arg(catIndex));
-        catButton->setProperty("specialCharCategory", true);
         catButton->setProperty("categoryName", catName);
         catButton->setText(catName);
         catButton->setAccessibleName(QStringLiteral("Category: %1").arg(catName));
@@ -326,7 +325,6 @@ SpecialCharPicker::SpecialCharPicker(QWidget* parent) : QWidget(parent) {
             const QString name = QString::fromUtf8(entry.name);
 
             auto* btn = new QToolButton(page);
-            btn->setProperty("specialCharButton", true);
             btn->setProperty("specialChar", symbol);
             btn->setText(symbol);
             btn->setToolTip(QStringLiteral("%1 (%2)").arg(name, symbol));

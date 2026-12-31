@@ -135,6 +135,10 @@ void DatabaseWorker::openDatabase(const QString& path, std::shared_ptr<SecureBuf
             }
         }
 
+        // Return cold B-tree pages scanned by PRAGMA quick_check during startup back to the OS.
+        m_connection.releaseMemory();
+        trimProcessHeap();
+
         m_dbPath = path;
         emit databaseOpened(true, QString{}, std::move(*nodesRes.value));
     } catch (const std::exception& ex) {

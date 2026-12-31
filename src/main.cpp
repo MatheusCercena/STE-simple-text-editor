@@ -7,10 +7,12 @@
 #include "utils/SecureBuffer.h"
 
 #include <QApplication>
+#include <QColor>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QItemSelectionModel>
 #include <QMetaObject>
+#include <QPalette>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTreeView>
@@ -68,9 +70,34 @@ void seedDemoDatabase(const QString& dbPath) {
 int main(int argc, char* argv[]) {
     ste::configureProcessAllocator();
 
+    // Force Qt's lightweight CPU-first Fusion style before QApplication initializes so desktop
+    // theme plugins (e.g., KDE breeze6.so + KF6ConfigCore + per-widget QPropertyAnimation) are
+    // never loaded (NFR-04, FR-04).
+    QApplication::setStyle(QStringLiteral("Fusion"));
+
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("simple-text-editor"));
     QCoreApplication::setApplicationName(QStringLiteral("simple-text-editor"));
+
+    // Apply pure-black dark palette globally so Fusion menus/dialogs stay consistent with FR-04.
+    QPalette appPalette;
+    appPalette.setColor(QPalette::Window, QColor(Qt::black));
+    appPalette.setColor(QPalette::WindowText, QColor(Qt::white));
+    appPalette.setColor(QPalette::Base, QColor(Qt::black));
+    appPalette.setColor(QPalette::AlternateBase, QColor(0x0D, 0x0D, 0x0D));
+    appPalette.setColor(QPalette::ToolTipBase, QColor(0x14, 0x14, 0x14));
+    appPalette.setColor(QPalette::ToolTipText, QColor(Qt::white));
+    appPalette.setColor(QPalette::Text, QColor(Qt::white));
+    appPalette.setColor(QPalette::Button, QColor(0x0D, 0x0D, 0x0D));
+    appPalette.setColor(QPalette::ButtonText, QColor(Qt::white));
+    appPalette.setColor(QPalette::BrightText, QColor(Qt::white));
+    appPalette.setColor(QPalette::Link, QColor(0x6E, 0xB5, 0xFF));
+    appPalette.setColor(QPalette::Highlight, QColor(0x48, 0x48, 0x48));
+    appPalette.setColor(QPalette::HighlightedText, QColor(Qt::white));
+    appPalette.setColor(QPalette::Disabled, QPalette::Text, QColor(0x66, 0x66, 0x66));
+    appPalette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(0x66, 0x66, 0x66));
+    appPalette.setColor(QPalette::Disabled, QPalette::WindowText, QColor(0x66, 0x66, 0x66));
+    app.setPalette(appPalette);
 
     // Disable all Qt UI transition effects globally (NFR-04, ADR 0005).
     QApplication::setEffectEnabled(Qt::UI_AnimateMenu, false);

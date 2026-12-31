@@ -197,10 +197,8 @@ NFR-09 - In-memory heading indexing:
 
 NFR-10 - Adaptive compression and downscaling with libwebp:
   - Library: libwebp (native C API, without relying on default QImage::save()).
-  - Pre-compression downscaling using QImage::scaled() with Qt::KeepAspectRatio and Qt::SmoothTransformation (suggested cap: max width 1280px; never upscale smaller images).
-  - Adaptive compression heuristic:
-      * Photos, large screenshots, and color-rich images: Lossy quality 78-82 with config.use_sharp_yuv = 1 (prevents blurring on text/thin edges).
-      * Small images (e.g., width < 600px) or simple diagrams: Near-Lossless (level 60) or Lossless to keep 100% sharpness at minimal size.
+  - Pre-compression downscaling using QImage::scaled() with Qt::KeepAspectRatio and Qt::SmoothTransformation capped at 960x540px (never upscale smaller images).
+  - Unified lossy WebP compression (default quality 80) applied to images of all sizes — including small images — to minimize encrypted storage and RAM footprint across the vault (with fast YUV conversion by default after A/B profiling; sharp YUV remains configurable in ImagePipeline::Options).
   - Background heuristic: When pasting/inserting an image with transparency, run a heuristic analyzing the image to decide whether to apply a white background so predominantly dark images do not become partially invisible on a black background.
 
 NFR-11 - Non-blocking asynchronous insertion:
@@ -209,8 +207,8 @@ NFR-11 - Non-blocking asynchronous insertion:
 NFR-12 - Viewport-based lazy loading and RAM image cache:
   - Always store width and height in the HTML tag (<img src="db://img/ID" width="W" height="H">) and intercept via QTextDocument::loadResource().
   - Return lightweight placeholders at the exact dimensions for all images when opening the page (preventing scrollbar jumps).
-  - Monitor scrolling (QScrollBar::valueChanged) to decode and load from SQLCipher only images inside the visible area (+ 1 screen margin), unloading distant images as needed.
-  - Decoded image RAM cache via QCache<ImageId, QImage> with a configurable hard cap (e.g., 30-50 MB), fully cleared when switching nodes.
+  - Monitor scrolling (QScrollBar::valueChanged) to decode and load from SQLCipher only images inside the visible area (+ 1 screen margin), using WebP display-scaled decoding when rendered smaller than stored dimensions and unloading distant images as needed.
+  - Decoded image RAM cache via QCache<ImageId, QImage> with a configurable hard cap of 15 MB (recommended range: 10-15 MB), fully cleared when switching nodes.
 
 NFR-13 - Hash-based image deduplication (optional/configurable):
   - Compute SHA-256 hash of image bytes (via OpenSSL EVP_Digest or QCryptographicHash, with no extra dependencies) before storing.

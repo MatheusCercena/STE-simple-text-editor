@@ -234,27 +234,25 @@ Result<EncodedImage> ImagePipeline::processAndEncode(const QImage& input, const 
     }
 
     QImage working = input;
-    if (opts.maxWidth > 0 && working.width() > opts.maxWidth) {
-        working = working.scaledToWidth(opts.maxWidth, Qt::SmoothTransformation);
+    const bool exceedsWidth = (opts.maxWidth > 0 && working.width() > opts.maxWidth);
+    const bool exceedsHeight = (opts.maxHeight > 0 && working.height() > opts.maxHeight);
+    if (exceedsWidth || exceedsHeight) {
+        const int capW = (opts.maxWidth > 0) ? opts.maxWidth : working.width();
+        const int capH = (opts.maxHeight > 0) ? opts.maxHeight : working.height();
+        working = working.scaled(capW, capH, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
 
     working = applyWhiteBackgroundIfNeeded(working);
 
-    if (working.format() != QImage::Format_RGBA8888) {
-        working = working.convertToFormat(QImage::Format_RGBA8888);
-    }
-
     if (working.isNull() || working.width() <= 0 || working.height() <= 0) {
-        return {std::nullopt, QStringLiteral("Failed to normalize image to RGBA8888")};
+        return {std::nullopt, QStringLiteral("Failed to normalize image before encoding")};
     }
 
-    const qsizetype stride = working.bytesPerLine();
-    if (stride <= 0 || stride > std::numeric_limits<int>::max()) {
-        return {std::nullopt, QStringLiteral("Image stride exceeds libwebp limits")};
-    }
+    const int outWidth = working.width();
+    const int outHeight = working.height();
 
     WebPConfig config{};
-    const bool useNearLossless = (working.width() < opts.smallThresholdPx);
+    const bool useNearLossless = (opts.smallThresholdPx > 0 && outWidth < opts.smallThresholdPx);
     if (useNearLossless) {
         if (WebPConfigInit(&config) == 0) {
             return {std::nullopt, QStringLiteral("Failed to initialize libwebp config")};
@@ -268,7 +266,7 @@ Result<EncodedImage> ImagePipeline::processAndEncode(const QImage& input, const 
             return {std::nullopt, QStringLiteral("Failed to initialize libwebp lossy preset")};
         }
         config.lossless = 0;
-        config.use_sharp_yuv = 1;
+        config.use_sharp_yuv = opts.useSharpYuv ? 1 : 0;
     }
 
     if (WebPValidateConfig(&config) == 0) {
@@ -280,17 +278,60 @@ Result<EncodedImage> ImagePipeline::processAndEncode(const QImage& input, const 
         return {std::nullopt, QStringLiteral("Failed to initialize WebPPicture")};
     }
 
-    scopedPic.pic.width = working.width();
-    scopedPic.pic.height = working.height();
-    scopedPic.pic.use_argb = 1;
+    scopedPic.pic.width = outWidth;
+    scopedPic.pic.height = outHeight;
+    // Lossy mode without sharp_yuv encodes directly from YUV420 without keeping an extra ARGB
+    // plane.
+    scopedPic.pic.use_argb = (useNearLossless || opts.useSharpYuv) ? 1 : 0;
 
     ScopedWebPMemoryWriter scopedWriter;
     scopedPic.pic.writer = WebPMemoryWrite;
     scopedPic.pic.custom_ptr = &scopedWriter.writer;
 
-    if (WebPPictureImportRGBA(&scopedPic.pic, working.constBits(), static_cast<int>(stride)) == 0) {
-        return {std::nullopt, QStringLiteral("Failed to import RGBA pixels into WebPPicture")};
+    // Import pixels directly from native QImage layouts when possible to avoid a redundant
+    // full-frame Format_RGBA8888 copy before WebPPictureImport*.
+    auto importDirect = [&](const QImage& src) -> int {
+        const qsizetype stride = src.bytesPerLine();
+        if (stride <= 0 || stride > std::numeric_limits<int>::max()) {
+            return 0;
+        }
+        const int intStride = static_cast<int>(stride);
+        switch (src.format()) {
+        case QImage::Format_RGBA8888:
+            return WebPPictureImportRGBA(&scopedPic.pic, src.constBits(), intStride);
+        case QImage::Format_RGBX8888:
+            return WebPPictureImportRGBX(&scopedPic.pic, src.constBits(), intStride);
+        case QImage::Format_RGB888:
+            return WebPPictureImportRGB(&scopedPic.pic, src.constBits(), intStride);
+        case QImage::Format_ARGB32:
+            if constexpr (std::endian::native == std::endian::little) {
+                return WebPPictureImportBGRA(&scopedPic.pic, src.constBits(), intStride);
+            }
+            return -1;
+        case QImage::Format_RGB32:
+            if constexpr (std::endian::native == std::endian::little) {
+                return WebPPictureImportBGRX(&scopedPic.pic, src.constBits(), intStride);
+            }
+            return -1;
+        default:
+            return -1;
+        }
+    };
+
+    int importRc = importDirect(working);
+    if (importRc < 0) {
+        working = working.convertToFormat(QImage::Format_RGBA8888);
+        if (working.isNull()) {
+            return {std::nullopt, QStringLiteral("Failed to normalize image to RGBA8888")};
+        }
+        importRc = importDirect(working);
     }
+    if (importRc == 0) {
+        return {std::nullopt, QStringLiteral("Failed to import pixels into WebPPicture")};
+    }
+
+    // Release the working QImage pixel buffer before WebPEncode allocates internal encoder buffers.
+    working = QImage{};
 
     if (WebPEncode(&config, &scopedPic.pic) == 0) {
         return {std::nullopt, QStringLiteral("libwebp encoding failed (error code %1)")
@@ -310,12 +351,16 @@ Result<EncodedImage> ImagePipeline::processAndEncode(const QImage& input, const 
     EncodedImage encoded;
     encoded.webpBlob = std::move(webpBlob);
     encoded.sha256 = std::move(sha256);
-    encoded.width = working.width();
-    encoded.height = working.height();
+    encoded.width = outWidth;
+    encoded.height = outHeight;
     return {std::move(encoded), {}};
 }
 
 Result<QImage> ImagePipeline::decodeWebP(const QByteArray& webpBlob) {
+    return decodeWebP(webpBlob, QSize{});
+}
+
+Result<QImage> ImagePipeline::decodeWebP(const QByteArray& webpBlob, const QSize& targetSize) {
     if (webpBlob.isEmpty()) {
         return {std::nullopt, QStringLiteral("Cannot decode empty WebP data")};
     }
@@ -323,13 +368,24 @@ Result<QImage> ImagePipeline::decodeWebP(const QByteArray& webpBlob) {
     const auto* data = reinterpret_cast<const std::uint8_t*>(webpBlob.constData());
     const auto dataSize = static_cast<std::size_t>(webpBlob.size());
 
-    int width = 0;
-    int height = 0;
-    if (WebPGetInfo(data, dataSize, &width, &height) == 0 || width <= 0 || height <= 0) {
+    int srcWidth = 0;
+    int srcHeight = 0;
+    if (WebPGetInfo(data, dataSize, &srcWidth, &srcHeight) == 0 || srcWidth <= 0 ||
+        srcHeight <= 0) {
         return {std::nullopt, QStringLiteral("Invalid or corrupt WebP header")};
     }
 
-    QImage image(width, height, QImage::Format_RGBA8888);
+    int decodeWidth = srcWidth;
+    int decodeHeight = srcHeight;
+    bool useScaling = false;
+    if (targetSize.isValid() && targetSize.width() > 0 && targetSize.height() > 0 &&
+        (targetSize.width() < srcWidth || targetSize.height() < srcHeight)) {
+        decodeWidth = std::clamp(targetSize.width(), 1, srcWidth);
+        decodeHeight = std::clamp(targetSize.height(), 1, srcHeight);
+        useScaling = (decodeWidth < srcWidth || decodeHeight < srcHeight);
+    }
+
+    QImage image(decodeWidth, decodeHeight, QImage::Format_RGBA8888);
     if (image.isNull()) {
         return {std::nullopt, QStringLiteral("Failed to allocate QImage for WebP decode")};
     }
@@ -338,6 +394,28 @@ Result<QImage> ImagePipeline::decodeWebP(const QByteArray& webpBlob) {
     const qsizetype bufferSize = image.sizeInBytes();
     if (stride <= 0 || stride > std::numeric_limits<int>::max() || bufferSize <= 0) {
         return {std::nullopt, QStringLiteral("Decoded image dimensions exceed buffer limits")};
+    }
+
+    if (useScaling) {
+        WebPDecoderConfig config{};
+        if (WebPInitDecoderConfig(&config) == 0) {
+            return {std::nullopt, QStringLiteral("Failed to initialize WebP decoder config")};
+        }
+        config.options.use_scaling = 1;
+        config.options.scaled_width = decodeWidth;
+        config.options.scaled_height = decodeHeight;
+        config.output.colorspace = MODE_RGBA;
+        config.output.is_external_memory = 1;
+        config.output.u.RGBA.rgba = image.bits();
+        config.output.u.RGBA.size = static_cast<std::size_t>(bufferSize);
+        config.output.u.RGBA.stride = static_cast<int>(stride);
+
+        const VP8StatusCode status = WebPDecode(data, dataSize, &config);
+        WebPFreeDecBuffer(&config.output);
+        if (status != VP8_STATUS_OK) {
+            return {std::nullopt, QStringLiteral("Failed to decode scaled WebP image data")};
+        }
+        return {std::move(image), {}};
     }
 
     std::uint8_t* decoded =

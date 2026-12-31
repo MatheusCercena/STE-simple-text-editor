@@ -246,6 +246,8 @@ void SpellChecker::unloadDictionary(bool clearWordCache) {
     if (clearWordCache) {
         m_wordCache.clear();
         m_wordCache.squeeze();
+        m_wordScratch = QString{};
+        m_lowerScratch = QString{};
         m_pendingBlocks.clear();
     }
     trimProcessHeap();
@@ -587,13 +589,24 @@ void SpellChecker::highlightBlock(const QString& text) {
                 continue;
             }
 
-            const QString word = text.mid(wordStart, wordLen);
-            if (!m_sessionWords.isEmpty() &&
-                (m_sessionWords.contains(word) || m_sessionWords.contains(word.toLower()))) {
-                continue;
+            const QStringView wordView = QStringView(text).sliced(wordStart, wordLen);
+            // Reuse scratch QString capacity to avoid per-word heap allocations in highlightBlock.
+            m_wordScratch.assign(wordView);
+            if (!m_sessionWords.isEmpty()) {
+                if (m_sessionWords.contains(m_wordScratch)) {
+                    continue;
+                }
+                m_lowerScratch.resize(wordLen);
+                for (qsizetype k = 0; k < wordLen; ++k) {
+                    m_lowerScratch[k] = wordView.at(k).toLower();
+                }
+                if (m_sessionWords.contains(m_lowerScratch)) {
+                    continue;
+                }
             }
 
-            if (const auto it = m_wordCache.constFind(word); it != m_wordCache.constEnd()) {
+            if (const auto it = m_wordCache.constFind(m_wordScratch);
+                it != m_wordCache.constEnd()) {
                 if (it.value()) {
                     setFormat(static_cast<int>(wordStart), static_cast<int>(wordLen),
                               m_misspelledFormat);
@@ -607,11 +620,11 @@ void SpellChecker::highlightBlock(const QString& text) {
             }
 
             touchActivity();
-            const bool misspelled = !m_hunspell->spell(encodeWord(word));
+            const bool misspelled = !m_hunspell->spell(encodeWord(m_wordScratch));
             if (m_wordCache.size() >= kMaxWordCacheEntries) {
                 m_wordCache.clear();
             }
-            m_wordCache.insert(word, misspelled);
+            m_wordCache.insert(wordView.toString(), misspelled);
             if (misspelled) {
                 setFormat(static_cast<int>(wordStart), static_cast<int>(wordLen),
                           m_misspelledFormat);

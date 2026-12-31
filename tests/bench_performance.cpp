@@ -909,10 +909,9 @@ int runFullBenchmarkSuite(bool quick, const QString& optionalVaultPath) {
         bool expectWhiteBg = false;
     };
     std::vector<ImageCase> imageCases = {
-        {"img_enc_480x320_near_lossless", "img_dec_480x320_near_lossless", makeSmallUiImage(),
-         false},
-        {"img_enc_2560x1440_downscale_lossy", "img_dec_1280x720_lossy", makeLargePhotoImage(),
-         false},
+        {"img_enc_480x320_lossy", "img_dec_480x320_lossy", makeSmallUiImage(), false},
+        {"img_enc_2560x1440_downscale_960x540_lossy", "img_dec_960x540_lossy",
+         makeLargePhotoImage(), false},
         {"img_enc_512x384_transparent_dark", "img_dec_512x384_transparent_dark",
          makeTransparentDarkImage(), true},
     };

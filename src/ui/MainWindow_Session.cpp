@@ -40,6 +40,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -120,8 +121,22 @@ void MainWindow::wireSessionController() {
     if (m_noteEditor != nullptr) {
         connect(m_noteEditor, &NoteEditor::imageInsertRequested, m_sessionController,
                 &SessionController::submitPendingImage);
-        connect(m_noteEditor, &NoteEditor::imageLoadRequested, m_sessionController,
-                &SessionController::requestImageLoad);
+        connect(m_noteEditor, &NoteEditor::imageLoadRequested, this, [this](ImageId id) {
+            if (m_sessionController == nullptr) {
+                return;
+            }
+            QSize targetSize;
+            if (m_noteEditor != nullptr && m_noteEditor->noteDocument() != nullptr) {
+                const QSize logical = m_noteEditor->noteDocument()->imageDimensionsForId(id);
+                if (logical.isValid()) {
+                    const qreal dpr = std::max<qreal>(1.0, m_noteEditor->devicePixelRatioF());
+                    targetSize =
+                        QSize(std::max(1, static_cast<int>(std::ceil(logical.width() * dpr))),
+                              std::max(1, static_cast<int>(std::ceil(logical.height() * dpr))));
+                }
+            }
+            m_sessionController->requestImageLoadScaled(id, targetSize);
+        });
         connect(m_noteEditor, &NoteEditor::imageZoomRequested, this,
                 [this](int docPosition, ImageId id) {
                     handleImageActionRequest(ImageActionKind::Zoom, docPosition, id);

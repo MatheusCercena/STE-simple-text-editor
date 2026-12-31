@@ -22,9 +22,9 @@ class NoteDocument : public QTextDocument {
     Q_OBJECT
 
 public:
-    static constexpr std::size_t kDefaultImageCacheLimitBytes = 40ULL * 1024ULL * 1024ULL;
-    static constexpr std::size_t kMinRecommendedImageCacheBytes = 30ULL * 1024ULL * 1024ULL;
-    static constexpr std::size_t kMaxRecommendedImageCacheBytes = 50ULL * 1024ULL * 1024ULL;
+    static constexpr std::size_t kDefaultImageCacheLimitBytes = 15ULL * 1024ULL * 1024ULL;
+    static constexpr std::size_t kMinRecommendedImageCacheBytes = 10ULL * 1024ULL * 1024ULL;
+    static constexpr std::size_t kMaxRecommendedImageCacheBytes = 15ULL * 1024ULL * 1024ULL;
 
     explicit NoteDocument(QObject* parent = nullptr);
 
@@ -32,8 +32,11 @@ public:
     std::size_t imageCacheUsedBytes() const noexcept;
     void setImageCacheLimitBytes(std::size_t bytes);
     void clearImageCache();
+    void clearCachedLayouts();
     void registerDecodedImage(ImageId id, const QImage& image);
     bool hasDecodedImage(ImageId id) const;
+    QSize decodedImageSize(ImageId id) const;
+    void evictDecodedImage(ImageId id);
     int decodedImageCount() const noexcept;
     bool retainOnlyDecodedImages(const QSet<ImageId>& keepIds);
 

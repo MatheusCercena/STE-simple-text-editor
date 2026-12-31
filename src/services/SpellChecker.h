@@ -30,7 +30,7 @@ class SpellChecker : public QSyntaxHighlighter {
     Q_OBJECT
 
 public:
-    static constexpr int kDefaultIdleUnloadMs = 45'000;
+    static constexpr int kDefaultIdleUnloadMs = 20'000;
     static constexpr int kMaxWordCacheEntries = 2048;
 
     explicit SpellChecker(QTextDocument* parent = nullptr);
@@ -94,6 +94,8 @@ private:
     mutable std::unique_ptr<Hunspell> m_hunspell;
     mutable bool m_isUtf8Dictionary = true;
     mutable QHash<QString, bool> m_wordCache;
+    mutable QString m_wordScratch;
+    mutable QString m_lowerScratch;
     mutable QSet<int> m_pendingBlocks;
     mutable std::uint64_t m_loadGeneration = 0;
     mutable QFutureWatcher<AsyncLoadResult>* m_loadWatcher = nullptr;

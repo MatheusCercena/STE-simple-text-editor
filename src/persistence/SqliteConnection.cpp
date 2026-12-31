@@ -173,9 +173,11 @@ Result<bool> SqliteConnection::validateOpenAndApplyPragmas() {
     }
 
     // Apply mandatory PRAGMAs immediately after validation (DATA_MODEL.md section 1).
+    // Cap page cache to 1 MiB (-1024 KiB) to bound resident SQLCipher pager heap.
     constexpr const char* kMandatoryPragmas[] = {
-        "PRAGMA page_size = 4096;",  "PRAGMA journal_mode = WAL;", "PRAGMA synchronous = NORMAL;",
-        "PRAGMA foreign_keys = ON;", "PRAGMA secure_delete = ON;", "PRAGMA busy_timeout = 3000;",
+        "PRAGMA page_size = 4096;",   "PRAGMA journal_mode = WAL;", "PRAGMA synchronous = NORMAL;",
+        "PRAGMA foreign_keys = ON;",  "PRAGMA secure_delete = ON;", "PRAGMA busy_timeout = 3000;",
+        "PRAGMA cache_size = -1024;",
     };
 
     for (const char* pragmaSql : kMandatoryPragmas) {

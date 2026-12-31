@@ -116,7 +116,7 @@ void TestImageInsertion::testPasteImageAndSilentResolution() {
 
     QSignalSpy insertSpy(&editor, &ste::NoteEditor::imageInsertRequested);
 
-    // Large image (> 1280px wide) must be capped to 1280px width in HTML without upscaling.
+    // Large image (> 960x540) must be capped within 960x540 in HTML without upscaling.
     const QImage largeImage = makeTestImage(2000, 1000, QColor(Qt::white), QColor(Qt::red));
     QApplication::clipboard()->setImage(largeImage);
     editor.paste();
@@ -127,13 +127,13 @@ void TestImageInsertion::testPasteImageAndSilentResolution() {
 
     const QString pendingHtml = editor.toLogicalHtml();
     QVERIFY(pendingHtml.contains(QStringLiteral("db://img/pending_%1").arg(token)));
-    QVERIFY(pendingHtml.contains(QStringLiteral("width=\"1280\"")));
-    QVERIFY(pendingHtml.contains(QStringLiteral("height=\"640\"")));
+    QVERIFY(pendingHtml.contains(QStringLiteral("width=\"960\"")));
+    QVERIFY(pendingHtml.contains(QStringLiteral("height=\"480\"")));
 
     const int cursorPosBefore = editor.textCursor().position();
     QVERIFY(editor.noteDocument()->isUndoAvailable());
 
-    QVERIFY(editor.resolvePendingImage(token, 101, 1280, 640));
+    QVERIFY(editor.resolvePendingImage(token, 101, 960, 480));
 
     // Silent replacement preserves cursor position and joins the image's undo block
     // without clearing history or adding an extra user-visible undo step.
@@ -396,11 +396,11 @@ void TestImageInsertion::testRapidBurstCoalescing() {
     const auto ids = ste::NoteDocument::extractImageIds(finalHtml);
     QCOMPARE(ids.size(), std::size_t{1});
 
-    // Cached/displayed image in NoteDocument is normalized to <= 1280px width,
+    // Cached/displayed image in NoteDocument is normalized to <= 960x540,
     // while the OS clipboard retains the untouched original 1920x1080 image.
     const QImage displayed = qvariant_cast<QImage>(window.noteEditor()->noteDocument()->resource(
         QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/%1").arg(ids.front()))));
-    QCOMPARE(displayed.width(), 1280);
+    QCOMPARE(displayed.size(), QSize(960, 540));
     QCOMPARE(QApplication::clipboard()->image().size(), QSize(1920, 1080));
 
     // Dark transparent PNG receives a white background immediately in the editor preview.
@@ -427,13 +427,13 @@ void TestImageInsertion::testRapidBurstCoalescing() {
 void TestImageInsertion::testTransientImageCacheBoundedAndReleased() {
     ste::NoteEditor editor;
 
-    // 1. Inserting a 1920x1080 image downscales to 1280x720 (~3.69 MB) for synchronous burst
+    // 1. Inserting a 1920x1080 image downscales to 960x540 (~2.07 MB) for synchronous burst
     //    reuse, and releases m_lastNormalizedImage on the next event-loop tick once settled.
     const QImage fullHd = makeTestImage(1920, 1080, QColor(Qt::white), QColor(Qt::darkGreen));
     const int token1 = editor.insertInlineImage(fullHd);
     QVERIFY(token1 > 0);
     QVERIFY(editor.transientImageCacheBytes() > 0);
-    QVERIFY(editor.transientImageCacheBytes() <= 4ULL * 1024ULL * 1024ULL);
+    QVERIFY(editor.transientImageCacheBytes() <= 2560ULL * 1024ULL);
 
     QCoreApplication::processEvents();
     QCOMPARE(editor.transientImageCacheBytes(), std::size_t{0});
@@ -446,11 +446,12 @@ void TestImageInsertion::testTransientImageCacheBoundedAndReleased() {
     editor.setActiveNoteDocument(&otherDoc);
     QCOMPARE(editor.transientImageCacheBytes(), std::size_t{0});
 
-    // 3. Oversized tall bitmap (> 4 MiB even at <= 1280px width) is never retained in the
-    //    transient cache.
-    const QImage oversizedTall = makeTestImage(1280, 1600, QColor(Qt::white), QColor(Qt::blue));
-    const int token3 = editor.insertInlineImage(oversizedTall);
+    // 3. Tall 1280x1600 bitmap is bounded to 432x540 (<= 960x540) and releases on next tick.
+    const QImage tallImage = makeTestImage(1280, 1600, QColor(Qt::white), QColor(Qt::blue));
+    const int token3 = editor.insertInlineImage(tallImage);
     QVERIFY(token3 > token2);
+    QVERIFY(editor.transientImageCacheBytes() <= 1024ULL * 1024ULL);
+    QCoreApplication::processEvents();
     QCOMPARE(editor.transientImageCacheBytes(), std::size_t{0});
 }
 

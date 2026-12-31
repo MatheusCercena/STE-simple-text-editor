@@ -112,10 +112,11 @@ public:
     QAction* numberedListAction() const noexcept { return m_numberedListAction; }
     QAction* removeListAction() const noexcept { return m_removeListAction; }
 
-    // FR-16: Curated special-character picker.
+    // FR-16: Curated special-character picker (lazily instantiated on first open/access).
     QToolButton* specialCharButton() const noexcept { return m_specialCharButton; }
     QMenu* specialCharMenu() const noexcept { return m_specialCharMenu; }
-    SpecialCharPicker* specialCharPicker() const noexcept { return m_specialCharPicker; }
+    SpecialCharPicker* specialCharPicker() const;
+    bool hasSpecialCharPicker() const noexcept { return m_specialCharPicker != nullptr; }
 
     // FR-13 Section 6: Text zoom.
     QToolButton* zoomOutButton() const noexcept { return m_zoomOutButton; }
@@ -258,6 +259,7 @@ private:
     void buildParagraphSection();
     void buildListSection();
     void buildSpecialCharSection();
+    SpecialCharPicker* ensureSpecialCharPicker() const;
     void buildZoomSection();
     void buildSearchSection();
     void updateSearchScopeButtonVisuals();
@@ -326,7 +328,7 @@ private:
 
     QToolButton* m_specialCharButton = nullptr;
     QMenu* m_specialCharMenu = nullptr;
-    SpecialCharPicker* m_specialCharPicker = nullptr;
+    mutable SpecialCharPicker* m_specialCharPicker = nullptr;
 
     QToolButton* m_zoomOutButton = nullptr;
     QToolButton* m_zoomResetButton = nullptr;

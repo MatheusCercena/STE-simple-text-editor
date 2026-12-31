@@ -221,7 +221,7 @@ private:
         std::list<NodeId>::iterator lruIt;
     };
 
-    static constexpr std::size_t kMaxCachedDocuments = 10;
+    static constexpr std::size_t kMaxCachedDocuments = 5;
     static constexpr int kMinimizeSpellUnloadDelayMs = 10'000;
     static constexpr int kDefaultTrashRetentionDays = 30;
 

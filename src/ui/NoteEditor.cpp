@@ -41,9 +41,10 @@ namespace ste {
 
 namespace {
 
-constexpr int kMaxInlineImageWidthPx = 1280;
+constexpr int kMaxInlineImageWidthPx = 960;
+constexpr int kMaxInlineImageHeightPx = 540;
 constexpr int kClipboardImageCacheTtlMs = 500;
-constexpr qsizetype kMaxTransientImageCacheBytes = 4LL * 1024LL * 1024LL;
+constexpr qsizetype kMaxTransientImageCacheBytes = 2560LL * 1024LL;
 const QColor kSearchInactiveBg(0x5A, 0x45, 0x00);
 const QColor kSearchInactiveFg(Qt::white);
 const QColor kSearchActiveBg(0xD9, 0x77, 0x06);
@@ -79,14 +80,12 @@ QSize computeInlineDisplaySize(const QSize& originalSize) {
     if (!originalSize.isValid() || originalSize.width() <= 0 || originalSize.height() <= 0) {
         return {};
     }
-    if (originalSize.width() <= kMaxInlineImageWidthPx) {
+    if (originalSize.width() <= kMaxInlineImageWidthPx &&
+        originalSize.height() <= kMaxInlineImageHeightPx) {
         return originalSize;
     }
-    const int scaledHeight =
-        std::max(1, static_cast<int>(std::lround(static_cast<double>(originalSize.height()) *
-                                                 static_cast<double>(kMaxInlineImageWidthPx) /
-                                                 static_cast<double>(originalSize.width()))));
-    return {kMaxInlineImageWidthPx, scaledHeight};
+    return originalSize.scaled(kMaxInlineImageWidthPx, kMaxInlineImageHeightPx,
+                               Qt::KeepAspectRatio);
 }
 
 } // namespace
@@ -227,9 +226,11 @@ void NoteEditor::setActiveNoteDocument(NoteDocument* doc) {
         QObject::disconnect(m_docLayoutSizeChangedConn);
     }
 
-    // NFR-12: fully clear decoded image RAM cache when switching away from a node document.
+    // NFR-12: fully clear decoded image RAM cache and transient block layouts when switching away
+    // from a node document (preserves text, formatting, and per-node Undo/Redo history for FR-13).
     if (m_noteDocument != nullptr && m_noteDocument != target) {
         m_noteDocument->clearImageCache();
+        m_noteDocument->clearCachedLayouts();
     }
     clearClipboardImageCache();
     clearImageSelection();
@@ -822,8 +823,10 @@ QImage NoteEditor::normalizeInlineImage(const QImage& image) {
         return {};
     }
     QImage normalized = image;
-    if (normalized.width() > kMaxInlineImageWidthPx) {
-        normalized = normalized.scaledToWidth(kMaxInlineImageWidthPx, Qt::SmoothTransformation);
+    if (normalized.width() > kMaxInlineImageWidthPx ||
+        normalized.height() > kMaxInlineImageHeightPx) {
+        normalized = normalized.scaled(kMaxInlineImageWidthPx, kMaxInlineImageHeightPx,
+                                       Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     return ImagePipeline::applyWhiteBackgroundIfNeeded(normalized);
 }

@@ -324,11 +324,12 @@ void TestToolbarFormatting::typographyFontSizeAndHeadingLevels() {
     QCOMPARE(editor->currentFormatState().fontPointSize, 20);
     QCOMPARE(editor->currentCharFormat().fontPointSize(), 30.0);
 
-    // Changing zoom rescales already-loaded HTML spans while keeping logical size steady.
+    // Changing zoom rescales already-loaded HTML spans while keeping logical size steady
+    // (and leaves literal CSS-like user text untouched during zero-clone toLogicalHtml).
     editor->resetZoom();
     editor->loadLogicalHtml(
-        QStringLiteral("<body style=\"font-size:11pt;\"><p><span style=\"font-size:11pt;\">Body"
-                       "</span></p></body>"));
+        QStringLiteral("<body style=\"font-size:11pt;\"><p><span style=\"font-size:11pt;\">Body "
+                       "font-size:13.2pt</span></p></body>"));
     editor->selectAll();
     QCOMPARE(editor->currentFormatState().fontPointSize, 11);
     toolbar->zoomInButton()->click(); // 110%
@@ -337,7 +338,9 @@ void TestToolbarFormatting::typographyFontSizeAndHeadingLevels() {
     QCOMPARE(editor->currentFormatState().fontPointSize, 11);
     QCOMPARE(toolbar->fontSizeComboBox()->currentData().toInt(), 11);
     QVERIFY(qFuzzyCompare(editor->currentCharFormat().fontPointSize(), 11.0 * 1.2));
-    QVERIFY(editor->toLogicalHtml().contains(QStringLiteral("11pt")));
+    const QString logicalHtml = editor->toLogicalHtml();
+    QVERIFY(logicalHtml.contains(QStringLiteral("11pt")));
+    QVERIFY(logicalHtml.contains(QStringLiteral("Body font-size:13.2pt")));
     QVERIFY(!editor->noteDocument()->isModified());
 }
 

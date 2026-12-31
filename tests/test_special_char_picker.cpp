@@ -110,12 +110,15 @@ private slots:
         ste::MainToolbar toolbar;
         QVERIFY(toolbar.specialCharButton() != nullptr);
         QVERIFY(toolbar.specialCharMenu() != nullptr);
-        QVERIFY(toolbar.specialCharPicker() != nullptr);
+        // Picker widget tree must be lazily deferred until opened or explicitly accessed.
+        QVERIFY(!toolbar.hasSpecialCharPicker());
         QCOMPARE(toolbar.specialCharButton()->menu(), toolbar.specialCharMenu());
 
         QSignalSpy spy(&toolbar, &ste::MainToolbar::specialCharacterSelected);
         toolbar.specialCharMenu()->popup(QPoint(10, 10));
         QVERIFY(toolbar.specialCharMenu()->isVisible());
+        QVERIFY(toolbar.hasSpecialCharPicker());
+        QVERIFY(toolbar.specialCharPicker() != nullptr);
 
         QToolButton* arrowBtn = nullptr;
         for (QToolButton* btn : toolbar.specialCharPicker()->characterButtons()) {

@@ -91,7 +91,7 @@ private slots:
         QTextDocument doc;
         ste::SpellChecker checker(&doc);
         QCOMPARE(checker.idleUnloadIntervalMs(), ste::SpellChecker::kDefaultIdleUnloadMs);
-        QCOMPARE(checker.idleUnloadIntervalMs(), 45'000);
+        QCOMPARE(checker.idleUnloadIntervalMs(), 20'000);
         QVERIFY(!checker.isDictionaryLoaded());
         QVERIFY(!checker.isEnabled());
         QVERIFY(checker.document() == nullptr);

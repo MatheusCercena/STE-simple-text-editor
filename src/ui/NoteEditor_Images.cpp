@@ -654,6 +654,24 @@ void NoteEditor::commitImageResize() {
     editCursor.setPosition(m_selectedImagePosition + 1, QTextCursor::KeepAnchor);
     editCursor.setCharFormat(updatedFormat);
     editCursor.endEditBlock();
+
+    // If the user enlarged an inline image beyond its display-scaled decoded bitmap, evict it
+    // so viewport lazy-loading re-decodes at the sharper target size from the stored WebP BLOB.
+    if (const std::optional<ImageId> id = NoteDocument::parseImageId(QUrl(updatedFormat.name()));
+        id.has_value()) {
+        const QSize cachedSize = m_noteDocument->decodedImageSize(*id);
+        const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
+        const int neededW =
+            std::max(1, static_cast<int>(std::ceil(m_resizePreviewSize.width() * dpr)));
+        const int neededH =
+            std::max(1, static_cast<int>(std::ceil(m_resizePreviewSize.height() * dpr)));
+        if (cachedSize.isValid() &&
+            (cachedSize.width() < neededW || cachedSize.height() < neededH)) {
+            m_noteDocument->evictDecodedImage(*id);
+            m_requestedImageIds.remove(*id);
+            triggerVisibleImagesLoad();
+        }
+    }
 }
 
 void NoteEditor::appendImageContextMenuActions(QMenu* menu, const QPoint& pos) {

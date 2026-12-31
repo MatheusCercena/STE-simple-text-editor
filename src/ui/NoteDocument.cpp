@@ -28,7 +28,7 @@ constexpr QLatin1StringView kInternalScheme("db");
 constexpr QLatin1StringView kImageHost("img");
 constexpr QLatin1StringView kPendingUnderscorePrefix("pending_");
 constexpr QLatin1StringView kPendingSlashPrefix("pending/");
-constexpr qsizetype kPlaceholderCacheLimitBytes = 512LL * 1024LL;
+constexpr qsizetype kPlaceholderCacheLimitBytes = 256LL * 1024LL;
 constexpr int kFallbackPlaceholderSizePx = 64;
 
 bool isExactPositiveDigits(QStringView view) {
@@ -124,6 +124,12 @@ void NoteDocument::clearImageCache() {
     m_attachedPendingTokens.clear();
 }
 
+void NoteDocument::clearCachedLayouts() {
+    for (QTextBlock block = begin(); block.isValid(); block = block.next()) {
+        block.clearLayout();
+    }
+}
+
 void NoteDocument::registerDecodedImage(ImageId id, const QImage& image) {
     if (id <= 0 || image.isNull()) {
         return;
@@ -155,6 +161,25 @@ void NoteDocument::registerDecodedImage(ImageId id, const QImage& image) {
 
 bool NoteDocument::hasDecodedImage(ImageId id) const {
     return id > 0 && m_decodedImages.contains(id);
+}
+
+QSize NoteDocument::decodedImageSize(ImageId id) const {
+    if (id <= 0) {
+        return {};
+    }
+    if (const QImage* cached = m_decodedImages.object(id); cached != nullptr) {
+        return cached->size();
+    }
+    return {};
+}
+
+void NoteDocument::evictDecodedImage(ImageId id) {
+    if (id <= 0) {
+        return;
+    }
+    if (m_decodedImages.remove(id)) {
+        syncAttachedResources();
+    }
 }
 
 int NoteDocument::decodedImageCount() const noexcept {
@@ -471,6 +496,9 @@ void NoteDocument::ensureImageDimensionsIndexed() const {
             auto existing = m_imageDimensions.find(*id);
             if (existing == m_imageDimensions.end() || !existing.value().isValid()) {
                 m_imageDimensions.insert(*id, dims);
+            } else if (dims.isValid()) {
+                existing.value() = QSize(std::max(existing.value().width(), dims.width()),
+                                         std::max(existing.value().height(), dims.height()));
             }
         }
     }

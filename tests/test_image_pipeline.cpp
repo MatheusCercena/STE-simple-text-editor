@@ -75,14 +75,31 @@ private slots:
         const QImage wide = makeGradientPhoto(2560, 1280);
         const auto wideRes = ste::ImagePipeline::processAndEncode(wide);
         QVERIFY2(wideRes.ok(), qPrintable(wideRes.error));
-        QCOMPARE(wideRes.value->width, 1280);
-        QCOMPARE(wideRes.value->height, 640);
+        QCOMPARE(wideRes.value->width, 960);
+        QCOMPARE(wideRes.value->height, 480);
         QCOMPARE(wideRes.value->sha256.size(), 32);
 
         const auto decodedWide = ste::ImagePipeline::decodeWebP(wideRes.value->webpBlob);
         QVERIFY2(decodedWide.ok(), qPrintable(decodedWide.error));
-        QCOMPARE(decodedWide.value->width(), 1280);
-        QCOMPARE(decodedWide.value->height(), 640);
+        QCOMPARE(decodedWide.value->width(), 960);
+        QCOMPARE(decodedWide.value->height(), 480);
+
+        // Tall image exceeding 540px height must also downscale within 960x540 keeping aspect.
+        const QImage tall = makeGradientPhoto(800, 1080);
+        const auto tallRes = ste::ImagePipeline::processAndEncode(tall);
+        QVERIFY2(tallRes.ok(), qPrintable(tallRes.error));
+        QCOMPARE(tallRes.value->width, 400);
+        QCOMPARE(tallRes.value->height, 540);
+
+        // Display-scaled decode must scale down without upscaling.
+        const auto decodedScaled =
+            ste::ImagePipeline::decodeWebP(wideRes.value->webpBlob, QSize(320, 160));
+        QVERIFY2(decodedScaled.ok(), qPrintable(decodedScaled.error));
+        QCOMPARE(decodedScaled.value->size(), QSize(320, 160));
+        const auto decodedNoUpscale =
+            ste::ImagePipeline::decodeWebP(wideRes.value->webpBlob, QSize(1600, 800));
+        QVERIFY2(decodedNoUpscale.ok(), qPrintable(decodedNoUpscale.error));
+        QCOMPARE(decodedNoUpscale.value->size(), QSize(960, 480));
 
         const QImage small = makeGradientPhoto(400, 300);
         const auto smallRes = ste::ImagePipeline::processAndEncode(small);
@@ -190,7 +207,8 @@ private slots:
     }
 
     void adaptiveEncodingPathsAndSha256Determinism() {
-        // Small image (< 600px) -> lossless/near-lossless path.
+        // Small image (< 600px) now also receives unified lossy WebP optimization (NFR-10),
+        // producing a compact lossy BLOB (much smaller than raw RGBA / near-lossless).
         const QImage smallImg = makeGradientPhoto(200, 150);
         const auto smallA = ste::ImagePipeline::processAndEncode(smallImg);
         const auto smallB = ste::ImagePipeline::processAndEncode(smallImg);
@@ -201,11 +219,24 @@ private slots:
         QCOMPARE(smallA.value->sha256, smallB.value->sha256);
         QCOMPARE(smallA.value->webpBlob, smallB.value->webpBlob);
 
+        ste::ImagePipeline::Options nearLosslessOpts;
+        nearLosslessOpts.smallThresholdPx = 600;
+        const auto smallNearLossless =
+            ste::ImagePipeline::processAndEncode(smallImg, nearLosslessOpts);
+        QVERIFY2(smallNearLossless.ok(), qPrintable(smallNearLossless.error));
+        QVERIFY(smallA.value->webpBlob.size() < smallNearLossless.value->webpBlob.size());
+
         const auto decodedSmall = ste::ImagePipeline::decodeWebP(smallA.value->webpBlob);
         QVERIFY2(decodedSmall.ok(), qPrintable(decodedSmall.error));
         QCOMPARE(decodedSmall.value->size(), QSize(200, 150));
 
-        // Large image (>= 600px) -> lossy + sharp YUV path.
+        // Direct native-format import parity (ARGB32 / RGB32 / RGB888 without RGBA8888 copy).
+        const QImage argb32 = smallImg.convertToFormat(QImage::Format_ARGB32);
+        const auto argbRes = ste::ImagePipeline::processAndEncode(argb32);
+        QVERIFY2(argbRes.ok(), qPrintable(argbRes.error));
+        QCOMPARE(argbRes.value->sha256, smallA.value->sha256);
+
+        // Large image within 960x540 cap.
         const QImage largeImg = makeGradientPhoto(800, 500);
         const auto largeA = ste::ImagePipeline::processAndEncode(largeImg);
         const auto largeB = ste::ImagePipeline::processAndEncode(largeImg);

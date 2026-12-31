@@ -3,6 +3,7 @@
 #include "ui/NoteEditor_Internal.h"
 
 #include <QFont>
+#include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QString>
 #include <QTextBlock>
@@ -14,7 +15,6 @@
 #include <QtGlobal>
 
 #include <algorithm>
-#include <memory>
 #include <vector>
 
 namespace ste {
@@ -41,50 +41,75 @@ QString NoteEditor::toLogicalHtml() const {
     if (m_noteDocument == nullptr) {
         return {};
     }
-    if (m_zoomPercent == kDefaultZoomPercent) {
-        return m_noteDocument->toHtml();
+    QString html = m_noteDocument->toHtml();
+    if (m_zoomPercent == kDefaultZoomPercent || m_zoomPercent <= 0) {
+        return html;
     }
 
-    std::unique_ptr<QTextDocument> clone(m_noteDocument->clone());
-    QFont baseFont = FontRegistry::createFont(m_defaultFontCategory, kDefaultFontPointSize);
-    baseFont.setPointSizeF(m_baseFontPointSize);
-    clone->setDefaultFont(baseFont);
+    // Rewrite zoomed CSS font-size:<N>pt strictly inside HTML tags (<...>) instead of calling
+    // m_noteDocument->clone(), avoiding a full duplicate QTextDocument allocation on save.
+    static const QRegularExpression kFontSizePtRegex(
+        QStringLiteral(R"re((font-size\s*:\s*)([0-9]+(?:\.[0-9]+)?)pt)re"),
+        QRegularExpression::CaseInsensitiveOption);
 
-    struct ScaleSpan {
-        int start = 0;
-        int length = 0;
-        int baseSize = kDefaultFontPointSize;
-    };
-    std::vector<ScaleSpan> spans;
-    for (QTextBlock block = clone->begin(); block.isValid(); block = block.next()) {
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment frag = it.fragment();
-            if (!frag.isValid()) {
-                continue;
+    QString out;
+    out.reserve(html.size());
+    qsizetype cursor = 0;
+    const qsizetype len = html.size();
+
+    while (cursor < len) {
+        const qsizetype tagStart = html.indexOf(QLatin1Char('<'), cursor);
+        if (tagStart < 0) {
+            out.append(QStringView(html).sliced(cursor));
+            break;
+        }
+        if (tagStart > cursor) {
+            out.append(QStringView(html).sliced(cursor, tagStart - cursor));
+        }
+
+        const qsizetype tagEnd = html.indexOf(QLatin1Char('>'), tagStart + 1);
+        if (tagEnd < 0) {
+            out.append(QStringView(html).sliced(tagStart));
+            break;
+        }
+
+        const QString tag = html.mid(tagStart, tagEnd - tagStart + 1);
+        if (!tag.contains(QStringLiteral("font-size"), Qt::CaseInsensitive)) {
+            out.append(tag);
+        } else {
+            const bool isBodyTag = tag.startsWith(QStringLiteral("<body"), Qt::CaseInsensitive);
+            qsizetype tagPos = 0;
+            QRegularExpressionMatchIterator it = kFontSizePtRegex.globalMatch(tag);
+            while (it.hasNext()) {
+                const QRegularExpressionMatch match = it.next();
+                if (match.capturedStart() > tagPos) {
+                    out.append(QStringView(tag).sliced(tagPos, match.capturedStart() - tagPos));
+                }
+                bool ok = false;
+                const qreal scaledPt = match.captured(2).toDouble(&ok);
+                if (ok && scaledPt > 0.0) {
+                    const qreal logicalPt =
+                        isBodyTag
+                            ? m_baseFontPointSize
+                            : static_cast<qreal>(std::clamp(
+                                  qRound(scaledPt * 100.0 / static_cast<qreal>(m_zoomPercent)),
+                                  kMinFontPointSize, kMaxFontPointSize));
+                    out.append(match.captured(1));
+                    out.append(QString::number(logicalPt, 'g', 6));
+                    out.append(QStringLiteral("pt"));
+                } else {
+                    out.append(match.captured(0));
+                }
+                tagPos = match.capturedEnd();
             }
-            const QTextCharFormat fmt = frag.charFormat();
-            if (fmt.hasProperty(kBasePointSizeProperty)) {
-                spans.push_back(ScaleSpan{frag.position(), frag.length(),
-                                          fmt.intProperty(kBasePointSizeProperty)});
-            } else if (fmt.fontPointSize() > 0.0 && m_zoomPercent > 0) {
-                const int baseSize = std::clamp(
-                    qRound(fmt.fontPointSize() * 100.0 / static_cast<qreal>(m_zoomPercent)),
-                    kMinFontPointSize, kMaxFontPointSize);
-                spans.push_back(ScaleSpan{frag.position(), frag.length(), baseSize});
+            if (tagPos < tag.size()) {
+                out.append(QStringView(tag).sliced(tagPos));
             }
         }
+        cursor = tagEnd + 1;
     }
 
-    QTextCursor cursor(clone.get());
-    for (const ScaleSpan& span : spans) {
-        cursor.setPosition(span.start);
-        cursor.setPosition(span.start + span.length, QTextCursor::KeepAnchor);
-        QTextCharFormat fmt;
-        fmt.setFontPointSize(static_cast<qreal>(span.baseSize));
-        cursor.mergeCharFormat(fmt);
-    }
-
-    return clone->toHtml();
+    return out;
 }
 
 int NoteEditor::zoomPercent() const noexcept {

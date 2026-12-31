@@ -66,6 +66,7 @@ public:
     void invalidateNode(NodeId id);
     void submitPendingImage(int tempToken, const QImage& image);
     void requestImageLoad(ImageId imageId);
+    void requestImageLoadScaled(ImageId imageId, const QSize& targetSize);
     [[nodiscard]] bool hasInFlightImagesForNode(NodeId nodeId) const noexcept;
     void handleMinimized();
     void handleRestored();
@@ -135,7 +136,7 @@ private:
     std::map<std::pair<NodeId, int>, InFlightImageJob> m_inFlightImages;
     std::map<std::pair<NodeId, qint64>, int> m_inFlightByCacheKey;
     std::unordered_map<NodeId, NodeContent> m_pendingBackgroundNodes;
-    std::unordered_set<ImageId> m_inFlightImageLoads;
+    std::unordered_map<ImageId, QSize> m_inFlightImageLoads;
     std::uint64_t m_imageLoadGeneration = 0;
 
     std::optional<NodeId> m_activeNodeId;

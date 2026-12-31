@@ -110,18 +110,38 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     darkPalette.setColor(QPalette::AlternateBase, QColor(0x0D, 0x0D, 0x0D));
     darkPalette.setColor(QPalette::WindowText, QColor(Qt::white));
     darkPalette.setColor(QPalette::Text, QColor(Qt::white));
+    darkPalette.setColor(QPalette::Button, QColor(Qt::black));
+    darkPalette.setColor(QPalette::ButtonText, QColor(Qt::white));
     darkPalette.setColor(QPalette::Highlight, QColor(0x48, 0x48, 0x48));
     darkPalette.setColor(QPalette::HighlightedText, QColor(Qt::white));
     setPalette(darkPalette);
     setAutoFillBackground(true);
 
-    setStyleSheet(QStringLiteral(
-        "QMainWindow,"
+    // Single top toolbar without any traditional menu bar (FR-01, FR-02, FR-05, FR-08).
+    m_mainToolbar = new MainToolbar(this);
+    addToolBar(Qt::TopToolBarArea, m_mainToolbar);
+    connect(m_mainToolbar, &MainToolbar::saveFileRequested, this, [this]() {
+        if (m_sessionController != nullptr) {
+            m_sessionController->flushNow();
+        }
+    });
+    connect(m_mainToolbar, &MainToolbar::trashRequested, this, &MainWindow::openTrashDialog);
+    connect(m_mainToolbar, &MainToolbar::pinToggled, this, &MainWindow::setToolbarPinned);
+
+    m_splitter = new QSplitter(Qt::Horizontal, this);
+    m_splitter->setObjectName(QStringLiteral("mainSplitter"));
+    m_splitter->setChildrenCollapsible(false);
+    m_splitter->setStyleSheet(QStringLiteral(
+        "QSplitter#mainSplitter::handle:horizontal { background-color: #1F1F1F; width: 2px; }"));
+
+    // Left sidebar: upper node tree + hidden-by-default lower heading container (FR-08).
+    // Scope stylesheets to leaf containers instead of MainWindow so QStyleSheetStyle does not
+    // propagate CSS rule tables across the entire widget hierarchy.
+    m_sidebarWidget = new SidebarWidget(m_splitter);
+    m_sidebarWidget->setStyleSheet(QStringLiteral(
         "QSplitter#sidebarSplitter,"
-        "QWidget#headingIndexContainer,"
-        "QTextEdit#noteEditor { background-color: #000000; color: #FFFFFF; border: none; }"
-        "QSplitter::handle:horizontal { background-color: #1F1F1F; width: 2px; }"
-        "QSplitter::handle:vertical { background-color: #1F1F1F; height: 2px; }"
+        "QWidget#headingIndexContainer { background-color: #000000; color: #FFFFFF; border: none; }"
+        "QSplitter#sidebarSplitter::handle:vertical { background-color: #1F1F1F; height: 2px; }"
         "QTreeView#sidebarTreeView {"
         "  background-color: #000000;"
         "  color: #FFFFFF;"
@@ -163,26 +183,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         "  background-color: #484848;"
         "  color: #FFFFFF;"
         "}"
-        "QToolButton#toolbarRevealButton {"
-        "  background-color: #0D0D0D;"
-        "  color: #FFFFFF;"
-        "  border: 1px solid #2A2A2A;"
-        "  border-radius: 3px;"
-        "}"
-        "QToolButton#toolbarRevealButton:hover {"
-        "  background-color: #222222;"
-        "  border-color: #444444;"
-        "}"
-        "QToolButton#sidebarToggleButton {"
-        "  background-color: rgba(13, 13, 13, 210);"
-        "  color: #FFFFFF;"
-        "  border: 1px solid #2A2A2A;"
-        "  border-radius: 3px;"
-        "}"
-        "QToolButton#sidebarToggleButton:hover {"
-        "  background-color: #222222;"
-        "  border-color: #444444;"
-        "}"
         "QMenu {"
         "  background-color: #0D0D0D;"
         "  color: #FFFFFF;"
@@ -190,24 +190,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         "}"
         "QMenu::item:selected { background-color: #222222; }"
         "QMenu::item:disabled { color: #666666; }"));
-
-    // Single top toolbar without any traditional menu bar (FR-01, FR-02, FR-05, FR-08).
-    m_mainToolbar = new MainToolbar(this);
-    addToolBar(Qt::TopToolBarArea, m_mainToolbar);
-    connect(m_mainToolbar, &MainToolbar::saveFileRequested, this, [this]() {
-        if (m_sessionController != nullptr) {
-            m_sessionController->flushNow();
-        }
-    });
-    connect(m_mainToolbar, &MainToolbar::trashRequested, this, &MainWindow::openTrashDialog);
-    connect(m_mainToolbar, &MainToolbar::pinToggled, this, &MainWindow::setToolbarPinned);
-
-    m_splitter = new QSplitter(Qt::Horizontal, this);
-    m_splitter->setObjectName(QStringLiteral("mainSplitter"));
-    m_splitter->setChildrenCollapsible(false);
-
-    // Left sidebar: upper node tree + hidden-by-default lower heading container (FR-08).
-    m_sidebarWidget = new SidebarWidget(m_splitter);
     connect(m_sidebarWidget, &SidebarWidget::addSiblingRequested, this,
             &MainWindow::addSiblingRequested);
     connect(m_sidebarWidget, &SidebarWidget::addChildRequested, this,
@@ -234,6 +216,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     });
 
     m_noteEditor = new NoteEditor(m_splitter);
+    m_noteEditor->setStyleSheet(QStringLiteral(
+        "QTextEdit#noteEditor { background-color: #000000; color: #FFFFFF; border: none; }"
+        "QMenu {"
+        "  background-color: #0D0D0D;"
+        "  color: #FFFFFF;"
+        "  border: 1px solid #2A2A2A;"
+        "}"
+        "QMenu::item:selected { background-color: #222222; }"
+        "QMenu::item:disabled { color: #666666; }"));
     m_sessionController = new SessionController(nullptr, this);
 
     m_splitter->addWidget(m_sidebarWidget);
@@ -247,6 +238,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     // Discreet corner button shown only when the toolbar is unpinned/hidden (FR-05).
     m_toolbarRevealButton = new QToolButton(this);
     m_toolbarRevealButton->setObjectName(QStringLiteral("toolbarRevealButton"));
+    m_toolbarRevealButton->setStyleSheet(QStringLiteral("QToolButton#toolbarRevealButton {"
+                                                        "  background-color: #0D0D0D;"
+                                                        "  color: #FFFFFF;"
+                                                        "  border: 1px solid #2A2A2A;"
+                                                        "  border-radius: 3px;"
+                                                        "}"
+                                                        "QToolButton#toolbarRevealButton:hover {"
+                                                        "  background-color: #222222;"
+                                                        "  border-color: #444444;"
+                                                        "}"));
     m_toolbarRevealButton->setIcon(makeRevealToolbarIcon());
     m_toolbarRevealButton->setIconSize(QSize(14, 14));
     m_toolbarRevealButton->setFixedSize(kRevealButtonSize, kRevealButtonSize);
@@ -261,6 +262,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     // when open, or the top-left of the editor when closed (zero animation).
     m_sidebarToggleButton = new QToolButton(this);
     m_sidebarToggleButton->setObjectName(QStringLiteral("sidebarToggleButton"));
+    m_sidebarToggleButton->setStyleSheet(QStringLiteral("QToolButton#sidebarToggleButton {"
+                                                        "  background-color: rgba(13, 13, 13, 210);"
+                                                        "  color: #FFFFFF;"
+                                                        "  border: 1px solid #2A2A2A;"
+                                                        "  border-radius: 3px;"
+                                                        "}"
+                                                        "QToolButton#sidebarToggleButton:hover {"
+                                                        "  background-color: #222222;"
+                                                        "  border-color: #444444;"
+                                                        "}"));
     m_sidebarToggleButton->setAttribute(Qt::WA_StyledBackground, true);
     m_sidebarToggleButton->setIconSize(QSize(14, 14));
     m_sidebarToggleButton->setFixedSize(kSidebarToggleSize, kSidebarToggleSize);

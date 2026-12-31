@@ -345,3 +345,41 @@ QT_QPA_PLATFORM=offscreen ./build/profile/tests/test_memory_tuning
 ./scripts/profile_perf.sh --skip-strace
 ctest --preset debug --output-on-failure
 ```
+
+---
+
+## 9. Post-Memory-Audit Optimizations (P0–P3, Pre-`v0.5.0-beta.1`)
+
+> **Change Summary (P0–P3):**
+> * **P0.1 (`src/main.cpp`, `src/ui/MainToolbar.{h,_Sections.cpp}`, `src/ui/SpecialCharPicker.cpp`, `src/ui/MainWindow.cpp`):** Forced CPU-first `Fusion` style + pure-black global `QPalette` before `QApplication` initialization (eliminating `breeze6.so`, `KF6ConfigCore`/`KIconTheme`, and 2,054 per-button `QPropertyAnimation` allocations on KDE Plasma); deferred `SpecialCharPicker` construction to `QMenu::aboutToShow` / on-demand access (`-204` startup QObjects); replaced dynamic-property QSS selectors; scoped stylesheets off `MainWindow` onto leaf containers (`-59.3%` `QStyleSheetStyle` peak heap).
+> * **P0.2 (`src/services/ImagePipeline.{h,cpp}`, `src/app/SessionController.cpp`):** Added direct native-format `libwebp` import (`BGRA`/`BGRX`/`RGBA`/`RGBX`/`RGB`) + early `working = QImage{}` release before `WebPEncode()`; serialized `m_imageThreadPool` and `m_decodeThreadPool` to `1` thread each; ran objective A/B on `config.use_sharp_yuv` (`1` vs `0` at `960×540`: `13.49 MB -> 11.48 MB` peak heap, `54.7 -> 29.5 ms` `-46.1%` encode latency, `-11.2%` photo BLOB size, `~0.45 dB` PSNR delta) and set `useSharpYuv = false` by default (`-100%` `libsharpyuv` peak).
+> * **P1 (`docs/living/SPEC.md`, `src/services/ImagePipeline.{h,cpp}`, `src/ui/NoteDocument.{h,cpp}`, `src/ui/NoteEditor.{cpp,_Images.cpp}`, `src/app/SessionController.{h,cpp}`, `src/ui/MainWindow_Session.cpp`):** Reduced max image cap from `1280×720` to `960×540` (`Qt::KeepAspectRatio`); unified lossy WebP compression across all image sizes (`smallThresholdPx = 0`); lowered `NFR-12` decoded image cache cap from `40 MiB` (`30–50 MiB`) to **`15 MiB`** (`10–15 MiB` recommended) and placeholder cache cap to `256 KiB`; added display-scaled WebP decoding (`WebPDecoderConfig` `options.use_scaling = 1`) with automatic re-decode when resizing an inline image larger.
+> * **P2 (`src/ui/NoteEditor_Zoom.cpp`, `src/ui/NoteDocument.{h,cpp}`, `src/ui/NoteEditor.cpp`, `src/ui/MainWindow.h`, `src/persistence/SqliteConnection.cpp`, `src/persistence/DatabaseWorker.cpp`):** Replaced `m_noteDocument->clone()` in `NoteEditor::toLogicalHtml()` with tag-scoped CSS `font-size` unscaling; added `NoteDocument::clearCachedLayouts()` on inactive documents when switching notes (preserving Undo/Redo `FR-13`); reduced `kMaxCachedDocuments` from `10` to `5`; capped SQLite `PRAGMA cache_size = -1024` (`1 MiB`) and added `releaseMemory()` + `trimProcessHeap()` right after `openDatabase()` (`runQuickCheck()`).
+> * **P3 (`src/services/SpellChecker.{h,cpp}`):** Eliminated per-word `QString::mid()` heap allocations in `highlightBlock()` via reusable `m_wordScratch` / `m_lowerScratch` buffers; reduced `kDefaultIdleUnloadMs` from `45 s` to `20 s`.
+
+### 9.1 `test_qa_soak` Before vs. After (`profile` Preset, `seed=42`, `iterations=60`)
+
+| Metric | Post-M5.4b (`f596340`) | **Post-P0–P3** | Delta |
+| :--- | ---: | ---: | ---: |
+| **`heaptrack` Peak Heap (total)** | `42.90 MB` | **`23.14 MB`** | **`-19.76 MB` (`-46.1%`)** |
+| **`heaptrack` Peak Heap (app only, excl. `8.29M` harness + `4.10M` offscreen)** | `30.51 MB` | **`10.75 MB`** | **`-19.76 MB` (`-64.8%`)** |
+| `libwebp.so.7` Peak Heap | `6.59 MB` | **`1.37 MB`** | **`-5.22 MB` (`-79.2%`)** |
+| `libsharpyuv.so.0` Peak Heap | `6.48 MB` | **`0.00 MB`** | **`-6.48 MB` (`-100%`)** |
+| `libQt6Widgets.so.6` (`QStyleSheetStyle`) Peak Heap | `3.00 MB` | **`1.22 MB`** | **`-1.78 MB` (`-59.3%`)** |
+| Peak `VmHWM` (no heaptrack) | `85,616 kB` (`83.6 MB`) | **`67,500 kB` (`65.9 MB`)** | **`-18,116 kB` (`-21.2%`)** |
+| `FINAL #60` `Private_Dirty` | `17,528 kB` (`17.1 MB`) | **`15,708 kB` (`15.3 MB`)** | **`-1,820 kB` (`-10.4%`)** |
+| `FINAL #60` `VmRSS` | `59,064 kB` (`57.7 MB`) | **`56,040 kB` (`54.7 MB`)** | **`-3,024 kB` (`-5.1%`)** |
+| Plateau Drift (`#0 -> #60`, cap `3,072 kB`) | `-1,004 kB` | **`+40 kB` (PASS, `1.3%` of cap)** | Stable |
+| Open FDs / Threads / QObjects (`MainWindow` / `Editor`) | `20` / `10` / `428` / `25` | **`19` / `9` / `224` / `25`** | **`-204` QObjects (`-47.7%`), `-1` thread, `-1` FD** |
+| ASan / UBSan / LSan (`debug-asan`) | `0` errors / `0` leaks | **`0` errors / `0` leaks** (`7.43 s`) | Clean |
+
+### 9.2 `bench_performance` Before vs. After (`profile` Preset)
+
+| Benchmark | Post-M5.4b (`f596340`) | **Post-P0–P3** | Delta |
+| :--- | ---: | ---: | ---: |
+| `startup_mainwindow_wall` (offscreen, median) | `82.89 ms` | **`61.28 ms`** (`min 48.32 ms`) | **`-26.1%`** |
+| `startup_mainwindow_main` (offscreen, median) | `62.02 ms` | **`43.59 ms`** (`min 36.22 ms`) | **`-29.7%`** |
+| `img_enc_2560x1440_downscale` (median / WebP bytes) | `110.83 ms` / `136,676 B` (`1280×720`) | **`36.89 ms` / `52,770 B`** (`960×540`) | **`-66.7%` latency / `-61.4%` BLOB size** |
+| `img_dec` downscaled lossy (median) | `8.01 ms` (`1280×720`) | **`4.09 ms`** (`960×540`) | **`-48.9%`** |
+| `fts5_common_encrypted` (`3,350` hits, median / `Private_Dirty`) | `22.66 ms` / `10,120 kB` | **`25.48 ms` / `8,456 kB`** | `+2.82 ms` / **`-1,664 kB`** |
+| SQLite `cache_before` (`1,000` scanned nodes) | `2,102,680 B` (`2.05 MB`) | **`1,075,648 B` (`1.05 MB`)** | **`-48.8%`** |
