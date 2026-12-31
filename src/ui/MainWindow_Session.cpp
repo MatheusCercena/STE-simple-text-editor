@@ -759,6 +759,7 @@ void MainWindow::closeCurrentVault() {
     m_activeDbPath.clear();
     m_hasOpenDatabase = false;
     m_activeDbEncrypted = false;
+    updateWindowTitle();
 }
 
 void MainWindow::runNewVaultWizard(bool isInitialSetup) {
@@ -1059,6 +1060,7 @@ void MainWindow::handleDatabaseOpened(bool ok, const QString& error,
         m_hasOpenDatabase = false;
         m_activeDbEncrypted = false;
         m_activeDbPath.clear();
+        updateWindowTitle();
         emit vaultOpened(false, dbPath, error);
         emit databaseErrorOccurred(QStringLiteral("openDatabase"), error);
 
@@ -1089,6 +1091,7 @@ void MainWindow::handleDatabaseOpened(bool ok, const QString& error,
     m_activeDbPath = dbPath;
     m_hasOpenDatabase = true;
     m_activeDbEncrypted = isEncrypted;
+    updateWindowTitle();
     saveLastDatabasePath(m_activeDbPath);
 
     if (m_settingsDialog != nullptr) {

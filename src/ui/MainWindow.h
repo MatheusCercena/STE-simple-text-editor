@@ -198,6 +198,7 @@ private:
     void clearCachedDocuments();
     void removeCachedDocument(NodeId id);
     void handleNodeInvalidated(NodeId id);
+    void updateWindowTitle();
     void updateRevealButtonGeometry();
     void updateSidebarToggleGeometry();
     void updateSidebarToggleIcon();

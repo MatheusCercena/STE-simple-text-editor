@@ -66,6 +66,9 @@ class TestVaultLifecycle : public QObject {
 private slots:
     void testUnboundWorkerGuardsDoNotHang() {
         ste::MainWindow window;
+        const QString expectedIdleTitle =
+            QStringLiteral("Simple Text Editor %1").arg(QString::fromUtf8(STE_APP_VERSION));
+        QCOMPARE(window.windowTitle(), expectedIdleTitle);
         QSignalSpy vaultSpy(&window, &ste::MainWindow::vaultOpened);
         QSignalSpy exportSpy(&window, &ste::MainWindow::databaseExportCompleted);
 
@@ -113,6 +116,13 @@ private slots:
 
         const QString expectedDbPath = defaultDir + QStringLiteral("/notebook.db");
         QCOMPARE(fx.window.activeDatabasePath(), expectedDbPath);
+        const QFileInfo expectedDbInfo(expectedDbPath);
+        const QString expectedTitle =
+            QStringLiteral("%1 - %2 - Simple Text Editor %3")
+                .arg(expectedDbInfo.fileName(),
+                     QDir::toNativeSeparators(expectedDbInfo.absolutePath()),
+                     QString::fromUtf8(STE_APP_VERSION));
+        QCOMPARE(fx.window.windowTitle(), expectedTitle);
         QVERIFY(!fx.window.isActiveDatabaseEncrypted());
         QVERIFY(QFileInfo::exists(expectedDbPath));
         QVERIFY(!ste::SqliteConnection::isEncryptedDatabaseFile(expectedDbPath));
@@ -366,6 +376,9 @@ private slots:
 
             // Closing/locking the vault must route atomic backups to testPaths.backupsDir().
             window.lockSession();
+            QCOMPARE(
+                window.windowTitle(),
+                QStringLiteral("Simple Text Editor %1").arg(QString::fromUtf8(STE_APP_VERSION)));
             QMetaObject::invokeMethod(&worker, []() {}, Qt::BlockingQueuedConnection);
             const QStringList backups =
                 QDir(testPaths.backupsDir()).entryList(QDir::Files, QDir::Name);

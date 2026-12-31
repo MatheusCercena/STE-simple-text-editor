@@ -14,8 +14,10 @@
 #include <QCloseEvent>
 #include <QColor>
 #include <QColorDialog>
+#include <QDir>
 #include <QEvent>
 #include <QEventLoop>
+#include <QFileInfo>
 #include <QIcon>
 #include <QKeySequence>
 #include <QMessageBox>
@@ -43,6 +45,7 @@
 namespace ste {
 
 namespace {
+constexpr const char* kAppDisplayName = "Simple Text Editor";
 constexpr int kDefaultWindowWidth = 1024;
 constexpr int kDefaultWindowHeight = 640;
 constexpr int kDefaultSidebarWidth = 260;
@@ -125,7 +128,7 @@ QIcon makeRevealToolbarIcon() {
 } // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-    setWindowTitle(QStringLiteral("Simple Text Editor"));
+    updateWindowTitle();
     resize(kDefaultWindowWidth, kDefaultWindowHeight);
     setAnimated(false);
 
@@ -348,6 +351,20 @@ MainWindow::MainWindow(const AppPaths& paths, AppConfig* config, QWidget* parent
 
 MainWindow::~MainWindow() {
     clearCachedDocuments();
+}
+
+void MainWindow::updateWindowTitle() {
+    const QString appLabel = QStringLiteral("%1 %2").arg(QString::fromUtf8(kAppDisplayName),
+                                                         QString::fromUtf8(STE_APP_VERSION));
+    if (m_activeDbPath.isEmpty()) {
+        setWindowTitle(appLabel);
+        return;
+    }
+
+    const QFileInfo fileInfo(m_activeDbPath);
+    const QString fileName = fileInfo.fileName();
+    const QString dirPath = QDir::toNativeSeparators(fileInfo.absolutePath());
+    setWindowTitle(QStringLiteral("%1 - %2 - %3").arg(fileName, dirPath, appLabel));
 }
 
 MainToolbar* MainWindow::mainToolbar() const noexcept {

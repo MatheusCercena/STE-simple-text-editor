@@ -53,6 +53,7 @@ void MainWindow::bindDatabaseWorker(DatabaseWorker* worker) {
     m_activeDbEncrypted = false;
     m_pendingOpenIsEncrypted = false;
     m_pendingOpenAllowPasswordRetry = false;
+    updateWindowTitle();
     if (hadWorker) {
         clearEditorContent();
     }
