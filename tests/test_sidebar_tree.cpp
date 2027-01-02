@@ -7,6 +7,7 @@
 #include <QAbstractItemView>
 #include <QAction>
 #include <QColor>
+#include <QImage>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMetaObject>
@@ -68,6 +69,7 @@ private slots:
     void deleteConfirmationsSingleAndDouble();
     void preservesExpandedBranchesAcrossMutations();
     void contextMenuCopyCutPasteAndCycleProtection();
+    void hidesGuideLinesForParentsAndKeepsLeafGuides();
     void endToEndWorkerPersistenceAndTrashRoundTrip();
 };
 
@@ -854,6 +856,97 @@ void TestSidebarTree::endToEndWorkerPersistenceAndTrashRoundTrip() {
                                       Q_ARG(QString, QString{})));
     workerThread.quit();
     QVERIFY(workerThread.wait(5000));
+}
+
+void TestSidebarTree::hidesGuideLinesForParentsAndKeepsLeafGuides() {
+    ste::MainWindow window;
+    window.resize(420, 480);
+    ste::NodeTreeModel* model = window.nodeTreeModel();
+    QTreeView* treeView = window.sidebarTreeView();
+    QVERIFY(model != nullptr);
+    QVERIFY(treeView != nullptr);
+
+    model->resetFromMetadata({
+        makeNode(1, std::nullopt, 0, QStringLiteral("IFSC")),
+        makeNode(2, 1, 0, QStringLiteral("521")),
+        makeNode(3, 2, 0, QStringLiteral("521-child")),
+        makeNode(4, 1, 1, QStringLiteral("621")),
+        makeNode(5, 4, 0, QStringLiteral("Leaf A")),
+        makeNode(6, 4, 1, QStringLiteral("Leaf B")),
+        makeNode(7, 1, 2, QStringLiteral("721")),
+        makeNode(8, 7, 0, QStringLiteral("721-child")),
+        makeNode(9, 1, 3, QStringLiteral("821")),
+        makeNode(10, 9, 0, QStringLiteral("821-child")),
+        makeNode(11, 1, 4, QStringLiteral("Leaf After Collapsed")),
+    });
+
+    const QModelIndex rootIdx = model->indexForNodeId(1);
+    const QModelIndex idx521 = model->indexForNodeId(2);
+    const QModelIndex idx621 = model->indexForNodeId(4);
+    const QModelIndex idxLeafA = model->indexForNodeId(5);
+    const QModelIndex idxLeafB = model->indexForNodeId(6);
+    const QModelIndex idx721 = model->indexForNodeId(7);
+    const QModelIndex idx821 = model->indexForNodeId(9);
+    const QModelIndex idxLeafAfter = model->indexForNodeId(11);
+
+    treeView->expand(rootIdx);
+    treeView->expand(idx621);
+    treeView->collapse(idx521);
+    treeView->collapse(idx721);
+    treeView->collapse(idx821);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QApplication::processEvents();
+
+    QImage img(treeView->viewport()->size(), QImage::Format_ARGB32);
+    img.fill(Qt::black);
+    treeView->viewport()->render(&img);
+
+    const auto isLit = [&img](int x, int y) {
+        if (x < 0 || y < 0 || x >= img.width() || y >= img.height()) {
+            return false;
+        }
+        const QColor c = img.pixelColor(x, y);
+        return c.red() > 80 || c.green() > 80 || c.blue() > 80;
+    };
+    const int indent = treeView->indentation();
+    const auto branchCenterX = [treeView, indent](const QModelIndex& idx) {
+        return (treeView->visualRect(idx).left() - 1) - (indent / 2);
+    };
+
+    const int depth1X = branchCenterX(idx521);
+    const int depth2X = branchCenterX(idxLeafA);
+
+    const QRect r521 = treeView->visualRect(idx521);
+    const QRect r621 = treeView->visualRect(idx621);
+    const QRect rLeafA = treeView->visualRect(idxLeafA);
+    const QRect rLeafB = treeView->visualRect(idxLeafB);
+    const QRect r721 = treeView->visualRect(idx721);
+    const QRect r821 = treeView->visualRect(idx821);
+    const QRect rLeafAfter = treeView->visualRect(idxLeafAfter);
+
+    // 1. Collapsed parent (521) -> expanded parent (621): NO vertical line across boundary.
+    QVERIFY(!isLit(depth1X, r521.bottom()));
+    QVERIFY(!isLit(depth1X, r621.top()));
+
+    // 2. Expanded parent (621) -> next sibling (721): NO guide line along children or into 721.
+    QVERIFY(!isLit(depth1X, r621.bottom()));
+    QVERIFY(!isLit(depth1X, rLeafA.center().y()));
+    QVERIFY(!isLit(depth1X, rLeafB.center().y()));
+    QVERIFY(!isLit(depth1X, r721.top()));
+
+    // 3. Leaf siblings (Leaf A -> Leaf B): guide line KEPT across boundary.
+    QVERIFY(isLit(depth2X, rLeafA.bottom()));
+    QVERIFY(isLit(depth2X, rLeafB.top()));
+
+    // 4. Collapsed parent (721) -> collapsed parent (821): NO vertical line across boundary.
+    QVERIFY(!isLit(depth1X, r721.bottom()));
+    QVERIFY(!isLit(depth1X, r821.top()));
+
+    // 5. Collapsed parent (821) -> leaf (Leaf After Collapsed): NO dangling upper stub above leaf.
+    QVERIFY(!isLit(depth1X, r821.bottom()));
+    QVERIFY(!isLit(depth1X, rLeafAfter.top()));
+    QVERIFY(isLit(depth1X, rLeafAfter.center().y()));
 }
 
 QTEST_MAIN(TestSidebarTree)

@@ -74,41 +74,29 @@ protected:
         const bool isLastChild = (parentIdx.isValid() && model() != nullptr &&
                                   index.row() == model()->rowCount(parentIdx) - 1);
 
-        if (parentIdx.isValid()) {
-            if (hasChildren) {
-                // Leave a clean gap around the expand/collapse chevron so guide lines never
-                // overlap or cross through the chevron glyph.
-                constexpr int kChevronClearanceY = 6;
-                const int upperEndY = midY - kChevronClearanceY;
-                if (upperEndY >= rect.top()) {
-                    painter->drawLine(rightCenterX, rect.top(), rightCenterX, upperEndY);
-                }
-                if (!isLastChild) {
-                    const int lowerStartY = midY + kChevronClearanceY;
-                    if (lowerStartY <= rect.bottom()) {
-                        painter->drawLine(rightCenterX, lowerStartY, rightCenterX, rect.bottom());
-                    }
-                }
-            } else {
-                // Vertical stem for this leaf branch slot (full height if more siblings follow).
-                painter->drawLine(rightCenterX, rect.top(), rightCenterX,
-                                  isLastChild ? midY : rect.bottom());
-                // Horizontal tick connecting the vertical stem to this leaf item.
-                painter->drawLine(rightCenterX, midY, rect.right() - 2, midY);
-            }
-        }
+        // Draw guide lines only for leaf items (nodes without children). Parent nodes
+        // (both collapsed and expanded) render only their expand/collapse chevron with
+        // no vertical connector lines between them or along their ancestor column.
+        if (parentIdx.isValid() && !hasChildren) {
+            const QModelIndex prevSibling =
+                (index.row() > 0 && model() != nullptr)
+                    ? model()->index(index.row() - 1, index.column(), parentIdx)
+                    : QModelIndex{};
+            const QModelIndex nextSibling =
+                (!isLastChild && model() != nullptr)
+                    ? model()->index(index.row() + 1, index.column(), parentIdx)
+                    : QModelIndex{};
+            const bool drawUpper = !prevSibling.isValid() || !model()->hasChildren(prevSibling);
+            const bool drawLower =
+                !isLastChild && (!nextSibling.isValid() || !model()->hasChildren(nextSibling));
 
-        // Draw vertical continuation lines for ancestor levels that still have later siblings.
-        QModelIndex ancestor = parentIdx;
-        int levelRightX = rightCenterX - indent;
-        while (ancestor.isValid() && levelRightX >= rect.left()) {
-            const QModelIndex grandParent = ancestor.parent();
-            if (grandParent.isValid() && model() != nullptr &&
-                ancestor.row() < model()->rowCount(grandParent) - 1) {
-                painter->drawLine(levelRightX, rect.top(), levelRightX, rect.bottom());
+            const int stemTopY = drawUpper ? rect.top() : midY;
+            const int stemBottomY = drawLower ? rect.bottom() : midY;
+            if (stemBottomY > stemTopY) {
+                painter->drawLine(rightCenterX, stemTopY, rightCenterX, stemBottomY);
             }
-            ancestor = grandParent;
-            levelRightX -= indent;
+            // Horizontal tick connecting the vertical stem to this leaf item.
+            painter->drawLine(rightCenterX, midY, rect.right() - 2, midY);
         }
 
         // White chevron indicator when the node has children.
