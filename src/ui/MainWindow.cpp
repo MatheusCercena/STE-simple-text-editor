@@ -252,6 +252,29 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     m_noteEditor = new NoteEditor(m_splitter);
     m_noteEditor->setPasteMode(m_defaultPasteMode);
+    m_noteEditor->setPasteNoticeShown(m_pasteNoticeShown);
+    m_noteEditor->setFirstPasteNoticeCallback([this]() {
+        m_pasteNoticeShown = true;
+        if (m_persistLastDatabasePath && m_appConfig != nullptr) {
+            m_appConfig->setPasteNoticeShown(true);
+        }
+        QMessageBox box(this);
+        box.setWindowTitle(tr("External Paste Settings"));
+        box.setText(tr("You can configure how external rich text is pasted in "
+                       "Settings \u2192 Editor:\n\n"
+                       "\u2022 Always plain text (default)\n"
+                       "\u2022 Always rich text (sanitized)\n"
+                       "\u2022 Ask every time\n\n"
+                       "This notice is shown only once."));
+        box.setStyleSheet(QStringLiteral(
+            "QMessageBox { background-color: #000000; color: #FFFFFF; }"
+            "QLabel { color: #E0E0E0; }"
+            "QPushButton { background-color: #1A1A1A; color: #FFFFFF; border: 1px solid #333333; "
+            "padding: 6px 14px; border-radius: 3px; }"
+            "QPushButton:hover { background-color: #2A2A2A; }"));
+        box.addButton(QMessageBox::Ok);
+        box.exec();
+    });
     m_noteEditor->setRichPasteConfirmCallback([this]() {
         QMessageBox box(this);
         box.setWindowTitle(tr("Paste Rich Content"));
@@ -369,6 +392,12 @@ MainWindow::MainWindow(const AppPaths& paths, AppConfig* config, QWidget* parent
     : MainWindow(parent) {
     m_appPaths = paths;
     m_appConfig = config;
+    if (m_appConfig != nullptr && m_noteEditor != nullptr) {
+        m_defaultPasteMode = m_appConfig->defaultPasteMode();
+        m_pasteNoticeShown = m_appConfig->pasteNoticeShown();
+        m_noteEditor->setPasteMode(m_defaultPasteMode);
+        m_noteEditor->setPasteNoticeShown(m_pasteNoticeShown);
+    }
 }
 
 MainWindow::~MainWindow() {

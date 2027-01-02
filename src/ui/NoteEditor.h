@@ -106,6 +106,9 @@ public:
 
     void setPasteMode(PasteMode mode) noexcept;
     PasteMode pasteMode() const noexcept;
+    void setPasteNoticeShown(bool shown) noexcept;
+    bool pasteNoticeShown() const noexcept;
+    void setFirstPasteNoticeCallback(std::function<void()> callback);
     void setPromptForRichPasteEnabled(bool enabled) noexcept;
     bool promptForRichPasteEnabled() const noexcept;
     // Optional confirmation callback invoked when pasteMode() is PasteMode::Prompt
@@ -194,7 +197,14 @@ private:
     void rescaleDocumentFontSizes(int fromZoomPercent, int toZoomPercent);
     void applyCharFormat(const QTextCharFormat& format);
     void emitFormatStateChanged();
-    bool insertRichHtmlWithOfflineImages(const QString& rawHtml);
+    struct PendingHtmlImage {
+        int token = 0;
+        QImage image;
+    };
+    QString ingestHtmlEmbeddedImages(const QString& rawHtml,
+                                     std::vector<PendingHtmlImage>& pendingOut);
+    bool insertSanitizedHtml(const QString& rawHtml);
+    void normalizePastedBlocks(QTextCursor& editCursor, int startBlockNum, int endBlockNum);
     std::optional<int> endOfLinePositionForEmptyClick(const QPointF& viewportPos) const;
     void triggerInsertImageFromFile();
     void clearClipboardImageCache();
@@ -229,6 +239,7 @@ private:
     bool m_internalFormatUpdate = false;
     bool m_updatingVisibleImages = false;
     PasteMode m_pasteMode = PasteMode::PlainText;
+    bool m_pasteNoticeShown = false;
     bool m_promptForRichPasteEnabled = false;
     int m_nextPendingImageToken = 1;
     QImage m_cachedClipboardImage;
@@ -250,6 +261,7 @@ private:
     std::vector<std::pair<int, int>> m_searchMatches;
     int m_currentSearchMatchIndex = -1;
     bool m_navigatingSearchMatch = false;
+    std::function<void()> m_firstPasteNoticeCallback;
     std::function<bool()> m_richPasteConfirmCallback;
     std::function<QString()> m_imageFilePickerCallback;
 };

@@ -33,6 +33,8 @@ private slots:
     void noteEditorPastesPlainTextByDefaultEvenWithHtmlMime();
     void noteEditorRichPastePromptAcceptsSanitizedHtmlOrFallsBackToPlainText();
     void noteEditorRichPasteModeImportsOfflineDataImagesAndBlocksRemoteUrls();
+    void noteEditorRichPasteNormalizesParagraphMarginsAndHeadings();
+    void noteEditorFirstPasteNoticeFiresOnce();
 };
 
 void TestHtmlSanitizer::stripsScriptsStylesEmbedsCommentsAndEventHandlers() {
@@ -76,7 +78,8 @@ void TestHtmlSanitizer::filtersExternalImageSourcesAndAllowsInternalDbImages() {
                        "<img src=\"db://img/42#frag\">"
                        "<img src=\"db://img/notanumber\">"
                        "<img src=\"db://img/42\" alt=\"Saved\" width=\"320\" onerror=\"alert(1)\">"
-                       "<img src=\"DB://IMG/pending/7\">");
+                       "<img src=\"DB://IMG/pending/7\">"
+                       "<img src=\"db://img/pending_8\">");
 
     const QString output = ste::HtmlSanitizer::sanitize(input);
     QVERIFY(!output.contains(QStringLiteral("evil.invalid")));
@@ -87,7 +90,8 @@ void TestHtmlSanitizer::filtersExternalImageSourcesAndAllowsInternalDbImages() {
     QVERIFY(!output.contains(QStringLiteral("#frag")));
     QVERIFY(!output.contains(QStringLiteral("onerror")));
     QCOMPARE(output, QStringLiteral("<img src=\"db://img/42\" alt=\"Saved\" width=\"320\">"
-                                    "<img src=\"db://img/pending/7\">"));
+                                    "<img src=\"db://img/pending/7\">"
+                                    "<img src=\"db://img/pending_8\">"));
 }
 
 void TestHtmlSanitizer::stripsDarkModeBreakingAndExternalCssWhileKeepingSafeStyles() {
@@ -242,6 +246,103 @@ void TestHtmlSanitizer::noteEditorRichPasteModeImportsOfflineDataImagesAndBlocks
     QTextCursor boldCursor = editor.textCursor();
     boldCursor.setPosition(1);
     QVERIFY(boldCursor.charFormat().fontWeight() >= QFont::Bold);
+}
+
+void TestHtmlSanitizer::noteEditorRichPasteNormalizesParagraphMarginsAndHeadings() {
+    TestableNoteEditor editor;
+    editor.setPasteMode(ste::PasteMode::RichText);
+    editor.setZoomPercent(120);
+
+    QMimeData mime;
+    mime.setHtml(QStringLiteral(
+        "<p style=\"margin-top:24px; margin-bottom:36px; line-height:200%\">First paragraph</p>"
+        "<p>Second paragraph</p>"
+        "<div>Div line</div>"
+        "<h2>Heading Two</h2>"
+        "<ul><li>Item one</li><li>Item two</li></ul>"));
+    mime.setText(QStringLiteral("fallback"));
+
+    editor.insertFromMimeData(&mime);
+
+    QCOMPARE(editor.document()->blockCount(), 6);
+    for (QTextBlock block = editor.document()->begin(); block.isValid(); block = block.next()) {
+        const QTextBlockFormat fmt = block.blockFormat();
+        QVERIFY2(qFuzzyIsNull(fmt.topMargin()), qPrintable(QStringLiteral("Block %1 topMargin=%2")
+                                                               .arg(block.blockNumber())
+                                                               .arg(fmt.topMargin())));
+        QVERIFY2(qFuzzyIsNull(fmt.bottomMargin()),
+                 qPrintable(QStringLiteral("Block %1 bottomMargin=%2")
+                                .arg(block.blockNumber())
+                                .arg(fmt.bottomMargin())));
+        QCOMPARE(fmt.lineHeightType(), QTextBlockFormat::ProportionalHeight);
+        QVERIFY(qFuzzyCompare(fmt.lineHeight(), 125.0));
+    }
+
+    // H2 should be normalized to editor's 16pt base size scaled by 120% zoom (19.2pt).
+    const QTextBlock h2Block = editor.document()->findBlockByNumber(3);
+    QCOMPARE(h2Block.blockFormat().headingLevel(), 2);
+    QTextCursor h2Cursor(h2Block);
+    h2Cursor.movePosition(QTextCursor::Right);
+    QVERIFY(qFuzzyCompare(h2Cursor.charFormat().fontPointSize(), 16.0 * 1.2));
+    QVERIFY(h2Cursor.charFormat().fontWeight() >= QFont::Bold);
+
+    // Pressing Enter after a pasted paragraph inherits zero margins.
+    const int undoAfterPaste = editor.document()->availableUndoSteps();
+    editor.moveCursor(QTextCursor::End);
+    QTest::keyClick(&editor, Qt::Key_Return);
+    const QTextBlock afterEnter = editor.textCursor().block();
+    QVERIFY(qFuzzyIsNull(afterEnter.blockFormat().topMargin()));
+    QVERIFY(qFuzzyIsNull(afterEnter.blockFormat().bottomMargin()));
+
+    // Undo Enter (in Qt 6, Return inside a list item pushes 2 internal commands), then verify
+    // a single Undo removes the entire pasted rich HTML atomically.
+    while (editor.document()->availableUndoSteps() > undoAfterPaste) {
+        editor.undo();
+    }
+    editor.undo();
+    QVERIFY2(editor.toPlainText().isEmpty(),
+             qPrintable(QStringLiteral("remaining='%1' undoSteps=%2")
+                            .arg(editor.toPlainText())
+                            .arg(editor.document()->availableUndoSteps())));
+    QVERIFY(!editor.document()->isUndoAvailable());
+}
+
+void TestHtmlSanitizer::noteEditorFirstPasteNoticeFiresOnce() {
+    TestableNoteEditor editor;
+    int noticeCount = 0;
+    editor.setFirstPasteNoticeCallback([&noticeCount]() { ++noticeCount; });
+
+    // Image-only HTML wrapper (e.g., browser "Copy image") must NOT trigger the rich-text notice.
+    QMimeData imageWrapperMime;
+    imageWrapperMime.setHtml(QStringLiteral("<meta charset='utf-8'><img src=\"db://img/1\">"));
+    editor.insertFromMimeData(&imageWrapperMime);
+    QCOMPARE(noticeCount, 0);
+
+    // First external rich text paste triggers notice once.
+    QMimeData richMime;
+    richMime.setHtml(QStringLiteral("<p><b>Formatted</b></p>"));
+    richMime.setText(QStringLiteral("Formatted"));
+
+    editor.insertFromMimeData(&richMime);
+    QCOMPARE(noticeCount, 1);
+    QVERIFY(editor.pasteNoticeShown());
+    QCOMPARE(editor.toPlainText(), QStringLiteral("Formatted"));
+    {
+        QTextCursor c = editor.textCursor();
+        c.setPosition(1);
+        QVERIFY(c.charFormat().fontWeight() < QFont::Bold); // Default PlainText mode.
+    }
+
+    // Subsequent pastes never fire the notice again.
+    editor.clear();
+    editor.setPasteMode(ste::PasteMode::RichText);
+    editor.insertFromMimeData(&richMime);
+    QCOMPARE(noticeCount, 1);
+    {
+        QTextCursor c = editor.textCursor();
+        c.setPosition(1);
+        QVERIFY(c.charFormat().fontWeight() >= QFont::Bold); // RichText mode.
+    }
 }
 
 QTEST_MAIN(TestHtmlSanitizer)

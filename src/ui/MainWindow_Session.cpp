@@ -562,8 +562,10 @@ void MainWindow::loadPersistedPreferences() {
     m_trashRetentionDays = m_appConfig->trashRetentionDays();
     m_maxBackups = m_appConfig->maxBackups();
     m_defaultPasteMode = m_appConfig->defaultPasteMode();
+    m_pasteNoticeShown = m_appConfig->pasteNoticeShown();
     if (m_noteEditor != nullptr) {
         m_noteEditor->setPasteMode(m_defaultPasteMode);
+        m_noteEditor->setPasteNoticeShown(m_pasteNoticeShown);
     }
     const QString savedLocale = m_appConfig->spellCheckLanguage();
     if (!savedLocale.isEmpty()) {
@@ -585,6 +587,10 @@ int MainWindow::maxBackups() const noexcept {
 
 PasteMode MainWindow::defaultPasteMode() const noexcept {
     return m_defaultPasteMode;
+}
+
+bool MainWindow::pasteNoticeShown() const noexcept {
+    return m_pasteNoticeShown;
 }
 
 QString MainWindow::selectedSpellLocale() const {

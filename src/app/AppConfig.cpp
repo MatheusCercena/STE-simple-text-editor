@@ -15,6 +15,7 @@ const QString kKeySpellLanguage = QStringLiteral("spell/language");
 const QString kKeySpellEnabled = QStringLiteral("spell/enabled");
 const QString kKeyPasteRichPrompt = QStringLiteral("editor/pasteRichPrompt");
 const QString kKeyDefaultPasteMode = QStringLiteral("editor/defaultPasteMode");
+const QString kKeyPasteNoticeShown = QStringLiteral("editor/pasteNoticeShown");
 const QString kKeyMaxBackups = QStringLiteral("storage/maxBackups");
 const QString kKeyTrashRetentionDays = QStringLiteral("storage/trashRetentionDays");
 const QString kKeyToolbarPinned = QStringLiteral("ui/toolbarPinned");
@@ -105,6 +106,14 @@ void AppConfig::setDefaultPasteMode(PasteMode mode) {
         m_settings.setValue(kKeyPasteRichPrompt, false);
         break;
     }
+}
+
+bool AppConfig::pasteNoticeShown() const {
+    return readBool(kKeyPasteNoticeShown, kDefaultPasteNoticeShown);
+}
+
+void AppConfig::setPasteNoticeShown(bool shown) {
+    m_settings.setValue(kKeyPasteNoticeShown, shown);
 }
 
 int AppConfig::maxBackups() const {

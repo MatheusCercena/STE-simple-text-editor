@@ -30,6 +30,9 @@ constexpr QLatin1StringView kPendingUnderscorePrefix("pending_");
 constexpr QLatin1StringView kPendingSlashPrefix("pending/");
 constexpr qsizetype kPlaceholderCacheLimitBytes = 256LL * 1024LL;
 constexpr int kFallbackPlaceholderSizePx = 64;
+// Match ~25% of 11pt Noto Sans line height (21px * 0.25 = 5.25px) without multiplying inline
+// image heights by 1.25x (which would add 75-135px of empty space below images).
+constexpr qreal kImageBlockLineDistancePx = 5.0;
 
 bool isExactPositiveDigits(QStringView view) {
     if (view.isEmpty()) {
@@ -43,15 +46,34 @@ bool isExactPositiveDigits(QStringView view) {
     return true;
 }
 
-bool hasDefaultLineSpacing(const QTextBlockFormat& format) {
+bool blockContainsImage(const QTextBlock& block) {
+    for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+        const QTextFragment frag = it.fragment();
+        if (frag.isValid() && frag.charFormat().isImageFormat()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool hasExpectedLineSpacing(const QTextBlock& block) {
+    const QTextBlockFormat format = block.blockFormat();
+    if (blockContainsImage(block)) {
+        return format.lineHeightType() == QTextBlockFormat::LineDistanceHeight &&
+               qFuzzyCompare(format.lineHeight(), kImageBlockLineDistancePx);
+    }
     return format.lineHeightType() == QTextBlockFormat::ProportionalHeight &&
            qFuzzyCompare(format.lineHeight(), static_cast<qreal>(kDefaultLineHeightPercent));
 }
 
-QTextBlockFormat defaultLineSpacingFormat() {
+QTextBlockFormat expectedLineSpacingFormat(const QTextBlock& block) {
     QTextBlockFormat format;
-    format.setLineHeight(static_cast<qreal>(kDefaultLineHeightPercent),
-                         QTextBlockFormat::ProportionalHeight);
+    if (blockContainsImage(block)) {
+        format.setLineHeight(kImageBlockLineDistancePx, QTextBlockFormat::LineDistanceHeight);
+    } else {
+        format.setLineHeight(static_cast<qreal>(kDefaultLineHeightPercent),
+                             QTextBlockFormat::ProportionalHeight);
+    }
     return format;
 }
 
@@ -94,7 +116,8 @@ NoteDocument::NoteDocument(QObject* parent) : QTextDocument(parent) {
     // the imported content, so ensure bulk loads (empty undo/redo stacks) also enforce NFR-21.
     connect(this, &QTextDocument::contentsChanged, this, [this]() {
         m_imageDimensionsIndexed = false;
-        if (!m_applyingLineSpacing && availableUndoSteps() == 0 && availableRedoSteps() == 0) {
+        if (!m_applyingLineSpacing && m_autoLineSpacingEnabled && availableUndoSteps() == 0 &&
+            availableRedoSteps() == 0) {
             applyDefaultLineSpacing();
         }
     });
@@ -308,7 +331,7 @@ void NoteDocument::applyDefaultLineSpacing() {
 
     bool needsUpdate = false;
     for (QTextBlock block = begin(); block.isValid(); block = block.next()) {
-        if (!hasDefaultLineSpacing(block.blockFormat())) {
+        if (!hasExpectedLineSpacing(block)) {
             needsUpdate = true;
             break;
         }
@@ -322,13 +345,12 @@ void NoteDocument::applyDefaultLineSpacing() {
     const bool wasModified = isModified();
     setUndoRedoEnabled(false);
 
-    const QTextBlockFormat lineSpacing = defaultLineSpacingFormat();
     QTextCursor editCursor(this);
     editCursor.beginEditBlock();
     for (QTextBlock block = begin(); block.isValid(); block = block.next()) {
-        if (!hasDefaultLineSpacing(block.blockFormat())) {
+        if (!hasExpectedLineSpacing(block)) {
             editCursor.setPosition(block.position());
-            editCursor.mergeBlockFormat(lineSpacing);
+            editCursor.mergeBlockFormat(expectedLineSpacingFormat(block));
         }
     }
     editCursor.endEditBlock();
@@ -407,8 +429,26 @@ QVariant NoteDocument::loadResource(int type, const QUrl& name) {
     return QVariant::fromValue(placeholderForSize(targetSize));
 }
 
+void NoteDocument::applyLineSpacingToBlocks(QTextCursor& editCursor, int startBlockNum,
+                                            int endBlockNum) {
+    const int lastValid = std::max(0, blockCount() - 1);
+    const int first = std::clamp(startBlockNum, 0, lastValid);
+    const int last = std::clamp(endBlockNum, first, lastValid);
+
+    const bool prevApplying = m_applyingLineSpacing;
+    m_applyingLineSpacing = true;
+    for (int blockNum = first; blockNum <= last; ++blockNum) {
+        const QTextBlock block = findBlockByNumber(blockNum);
+        if (block.isValid() && !hasExpectedLineSpacing(block)) {
+            editCursor.setPosition(block.position());
+            editCursor.mergeBlockFormat(expectedLineSpacingFormat(block));
+        }
+    }
+    m_applyingLineSpacing = prevApplying;
+}
+
 void NoteDocument::applyDefaultLineSpacingToRange(int position, int charsAdded) {
-    if (m_applyingLineSpacing) {
+    if (m_applyingLineSpacing || !m_autoLineSpacingEnabled) {
         return;
     }
 
@@ -424,7 +464,7 @@ void NoteDocument::applyDefaultLineSpacingToRange(int position, int charsAdded) 
 
     bool needsUpdate = false;
     for (QTextBlock block = firstBlock; block.isValid(); block = block.next()) {
-        if (!hasDefaultLineSpacing(block.blockFormat())) {
+        if (!hasExpectedLineSpacing(block)) {
             needsUpdate = true;
             break;
         }
@@ -441,15 +481,14 @@ void NoteDocument::applyDefaultLineSpacingToRange(int position, int charsAdded) 
     const bool wasUndoEnabled = isUndoRedoEnabled();
     const bool wasModified = isModified();
 
-    const QTextBlockFormat lineSpacing = defaultLineSpacingFormat();
     if (noHistoryYet) {
         setUndoRedoEnabled(false);
         QTextCursor editCursor(this);
         editCursor.beginEditBlock();
         for (QTextBlock block = firstBlock; block.isValid(); block = block.next()) {
-            if (!hasDefaultLineSpacing(block.blockFormat())) {
+            if (!hasExpectedLineSpacing(block)) {
                 editCursor.setPosition(block.position());
-                editCursor.mergeBlockFormat(lineSpacing);
+                editCursor.mergeBlockFormat(expectedLineSpacingFormat(block));
             }
             if (block == lastBlock) {
                 break;
@@ -462,9 +501,9 @@ void NoteDocument::applyDefaultLineSpacingToRange(int position, int charsAdded) 
         QTextCursor editCursor(firstBlock);
         editCursor.joinPreviousEditBlock();
         for (QTextBlock block = firstBlock; block.isValid(); block = block.next()) {
-            if (!hasDefaultLineSpacing(block.blockFormat())) {
+            if (!hasExpectedLineSpacing(block)) {
                 editCursor.setPosition(block.position());
-                editCursor.mergeBlockFormat(lineSpacing);
+                editCursor.mergeBlockFormat(expectedLineSpacingFormat(block));
             }
             if (block == lastBlock) {
                 break;

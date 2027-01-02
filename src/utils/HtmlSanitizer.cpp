@@ -193,7 +193,7 @@ QString normalizeSafeDbImageUrl(const QString& rawDecodedValue) {
 
     const QString path = url.path(QUrl::FullyEncoded);
     static const QRegularExpression kImagePathPattern(
-        QStringLiteral(R"(^/(?:pending/)?[1-9][0-9]*$)"));
+        QStringLiteral(R"(^/(?:pending[/_])?[1-9][0-9]*$)"));
     if (!kImagePathPattern.match(path).hasMatch()) {
         return {};
     }

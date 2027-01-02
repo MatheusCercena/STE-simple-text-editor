@@ -7,6 +7,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
 #include <QClipboard>
 #include <QColor>
 #include <QDir>
@@ -56,6 +57,7 @@ private slots:
     void testAsyncPipelineAndDeduplicationEndToEnd();
     void testRapidBurstCoalescing();
     void testTransientImageCacheBoundedAndReleased();
+    void testRichPasteWithEmbeddedImagesUsesWebPPipeline();
 };
 
 void TestImageInsertion::testExtractImageIds() {
@@ -453,6 +455,121 @@ void TestImageInsertion::testTransientImageCacheBoundedAndReleased() {
     QVERIFY(editor.transientImageCacheBytes() <= 1024ULL * 1024ULL);
     QCoreApplication::processEvents();
     QCOMPARE(editor.transientImageCacheBytes(), std::size_t{0});
+}
+
+void TestImageInsertion::testRichPasteWithEmbeddedImagesUsesWebPPipeline() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString dbPath = tempDir.filePath(QStringLiteral("rich_images.db"));
+
+    // Create a local PNG file for <img src="file:///..."> ingestion.
+    const QString localFilePath = tempDir.filePath(QStringLiteral("local_embed.png"));
+    const QImage localImg = makeTestImage(220, 140, QColor(Qt::white), QColor(Qt::darkYellow));
+    QVERIFY(localImg.save(localFilePath, "PNG"));
+
+    // Create an oversized dark transparent PNG encoded as data:image/png;base64,...
+    QImage darkTransparent(1600, 900, QImage::Format_RGBA8888);
+    darkTransparent.fill(Qt::transparent);
+    {
+        QPainter p(&darkTransparent);
+        p.fillRect(200, 150, 1200, 600, QColor(12, 12, 12, 255));
+    }
+    QByteArray pngBytes;
+    {
+        QBuffer buf(&pngBytes);
+        QVERIFY(buf.open(QIODevice::WriteOnly));
+        QVERIFY(darkTransparent.save(&buf, "PNG"));
+    }
+    const QString dataUri =
+        QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64());
+
+    QThread workerThread;
+    auto* worker = new ste::DatabaseWorker();
+    worker->moveToThread(&workerThread);
+    QObject::connect(&workerThread, &QThread::finished, worker, &QObject::deleteLater);
+    workerThread.start();
+
+    QSignalSpy openedSpy(worker, &ste::DatabaseWorker::databaseOpened);
+    QSignalSpy treeSpy(worker, &ste::DatabaseWorker::treeNodesUpdated);
+    QMetaObject::invokeMethod(
+        worker,
+        [worker, dbPath]() { worker->openDatabase(dbPath, makePassphrase("rich-pass-123"), 30); },
+        Qt::QueuedConnection);
+    QVERIFY(openedSpy.wait(5000));
+    QVERIFY(openedSpy.at(0).at(0).toBool());
+
+    QMetaObject::invokeMethod(
+        worker, [worker]() { worker->createNode(std::nullopt, 0, QStringLiteral("Rich Note")); },
+        Qt::QueuedConnection);
+    QVERIFY(treeSpy.wait(5000));
+    const auto activeNodes = treeSpy.at(0).at(0).value<std::vector<ste::NodeMeta>>();
+    QVERIFY(!activeNodes.empty());
+    const ste::NodeId nodeId = activeNodes.front().id;
+
+    ste::MainWindow window;
+    window.resize(1024, 640);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.bindDatabaseWorker(worker);
+    window.setDefaultPasteMode(ste::PasteMode::RichText);
+    window.noteEditor()->setPasteNoticeShown(true);
+
+    QSignalSpy contentReadySpy(window.sessionController(),
+                               &ste::SessionController::noteContentReady);
+    QSignalSpy imageReadySpy(window.sessionController(), &ste::SessionController::imageReady);
+
+    window.sessionController()->selectNode(nodeId);
+    QVERIFY(contentReadySpy.wait(5000));
+
+    auto* mixedMime = new QMimeData();
+    const QString html =
+        QStringLiteral("<p><b>Header</b> text</p>"
+                       "<p><img src=\"%1\" alt=\"DataImg\"></p>"
+                       "<p><img src=\"%2\" alt=\"LocalImg\"></p>"
+                       "<p><img src=\"https://evil.invalid/blocked.png\" alt=\"Remote\"></p>")
+            .arg(dataUri, QUrl::fromLocalFile(localFilePath).toString());
+    mixedMime->setHtml(html);
+    mixedMime->setText(QStringLiteral("Header text"));
+    // Simulate Word/LibreOffice/browser placing imageData alongside text/html.
+    mixedMime->setImageData(localImg);
+
+    QApplication::clipboard()->setMimeData(mixedMime);
+    window.noteEditor()->paste();
+
+    // Wait for both embedded images to flow through ImagePipeline (WebP) and SQLCipher.
+    QTRY_COMPARE_WITH_TIMEOUT(imageReadySpy.count(), 2, 5000);
+
+    const QString finalHtml = window.noteEditor()->toLogicalHtml();
+    QVERIFY(window.noteEditor()->toPlainText().contains(QStringLiteral("Header text")));
+    QVERIFY(!finalHtml.contains(QStringLiteral("evil.invalid")));
+    QVERIFY(!finalHtml.contains(QStringLiteral("data:image/")));
+    QVERIFY(!finalHtml.contains(QStringLiteral("file://")));
+    QVERIFY(!finalHtml.contains(QStringLiteral("db://img/pending_")));
+
+    const std::vector<ste::ImageId> ids = ste::NoteDocument::extractImageIds(finalHtml);
+    QCOMPARE(ids.size(), std::size_t{2});
+
+    // First image (1600x900 dark transparent PNG) must be resized to <= 960x540 with white bg.
+    const QImage stored1 = qvariant_cast<QImage>(window.noteEditor()->noteDocument()->resource(
+        QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/%1").arg(ids[0]))));
+    QCOMPARE(stored1.size(), QSize(960, 540));
+    QCOMPARE(stored1.pixelColor(0, 0), QColor(255, 255, 255, 255));
+
+    // Pasting the exact same embedded data URI again must deduplicate via SHA-256.
+    auto* repeatMime = new QMimeData();
+    repeatMime->setHtml(QStringLiteral("<p>Repeat <img src=\"%1\"></p>").arg(dataUri));
+    repeatMime->setText(QStringLiteral("Repeat"));
+    QApplication::clipboard()->setMimeData(repeatMime);
+    window.noteEditor()->paste();
+    QTRY_COMPARE_WITH_TIMEOUT(imageReadySpy.count(), 3, 5000);
+    QCOMPARE(imageReadySpy.at(2).at(2).value<ste::ImageId>(), ids[0]);
+
+    window.bindDatabaseWorker(nullptr);
+    QMetaObject::invokeMethod(
+        worker, [worker]() { worker->closeDatabase(false, 0, QString{}); },
+        Qt::BlockingQueuedConnection);
+    workerThread.quit();
+    workerThread.wait();
 }
 
 QTEST_MAIN(TestImageInsertion)

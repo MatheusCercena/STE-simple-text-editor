@@ -56,8 +56,12 @@ public:
     // Extracts unique, ordered ImageIds from <img src="db://img/<id>"> tags (ignoring pending_*).
     static std::vector<ImageId> extractImageIds(const QString& html);
 
-    // Enforces NFR-21 default 1.25x proportional line spacing on all blocks.
+    // Enforces NFR-21 default 1.25x proportional line spacing on text blocks and
+    // compact LineDistanceHeight on image-bearing blocks.
     void applyDefaultLineSpacing();
+    void applyLineSpacingToBlocks(QTextCursor& editCursor, int startBlockNum, int endBlockNum);
+    void setAutoLineSpacingEnabled(bool enabled) noexcept { m_autoLineSpacingEnabled = enabled; }
+    bool isAutoLineSpacingEnabled() const noexcept { return m_autoLineSpacingEnabled; }
 
     int appliedZoomPercent() const noexcept { return m_appliedZoomPercent; }
     void setAppliedZoomPercent(int percent) noexcept { m_appliedZoomPercent = percent; }
@@ -84,6 +88,7 @@ private:
     mutable bool m_imageDimensionsIndexed = false;
     QHash<int, QImage> m_pendingImages;
     bool m_applyingLineSpacing = false;
+    bool m_autoLineSpacingEnabled = true;
     int m_appliedZoomPercent = 100;
 };
 

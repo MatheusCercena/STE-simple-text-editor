@@ -4,6 +4,7 @@
 #include "ui/NoteEditor.h"
 #include "utils/FontRegistry.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QColor>
 #include <QFont>
 #include <QImage>
@@ -15,6 +16,7 @@
 #include <QTextBlock>
 #include <QTextBlockFormat>
 #include <QTextCursor>
+#include <QTextImageFormat>
 #include <QUrl>
 #include <QWheelEvent>
 #include <QtTest>
@@ -74,6 +76,7 @@ private slots:
     void noteDocumentBlocksExternalSchemesAndServesCachedImages();
     void noteDocumentEvictsDecodedImagesByByteLimit();
     void noteDocumentEnforces125PercentLineSpacing();
+    void noteDocumentRemovesExtraSpaceBelowInlineImages();
     void noteEditorDefaultsAndZoomClampingWithTenPercentSteps();
     void noteEditorCtrlWheelZoomAndEnterExtendsDocument();
     void noteEditorJumpToBlockAndSafePlainTextPaste();
@@ -240,6 +243,67 @@ void TestNoteEditor::noteDocumentEnforces125PercentLineSpacing() {
 
     doc.clear();
     verifyAllBlocksHaveDefaultLineSpacing(doc, "clear");
+}
+
+void TestNoteEditor::noteDocumentRemovesExtraSpaceBelowInlineImages() {
+    ste::NoteDocument doc;
+    doc.setTextWidth(600);
+
+    const QImage tallImg = makeSolidImage(400, 540, Qt::red);
+    doc.addResource(QTextDocument::ImageResource, QUrl(QStringLiteral("db://img/1")), tallImg);
+
+    QTextCursor cursor(&doc);
+    cursor.insertText(QStringLiteral("Line above image"));
+    cursor.insertBlock();
+    const int imagePos = cursor.position();
+    QTextImageFormat imgFmt;
+    imgFmt.setName(QStringLiteral("db://img/1"));
+    imgFmt.setWidth(400);
+    imgFmt.setHeight(540);
+    cursor.insertImage(imgFmt);
+    cursor.insertBlock();
+    cursor.insertText(QStringLiteral("Line below image"));
+
+    QAbstractTextDocumentLayout* layout = doc.documentLayout();
+    (void)layout->documentSize();
+
+    const QTextBlock aboveBlock = doc.findBlockByNumber(0);
+    const QTextBlock imgBlock = doc.findBlockByNumber(1);
+    const QTextBlock belowBlock = doc.findBlockByNumber(2);
+
+    QCOMPARE(aboveBlock.blockFormat().lineHeightType(), QTextBlockFormat::ProportionalHeight);
+    QVERIFY(qFuzzyCompare(aboveBlock.blockFormat().lineHeight(),
+                          static_cast<qreal>(ste::kDefaultLineHeightPercent)));
+
+    QCOMPARE(imgBlock.blockFormat().lineHeightType(), QTextBlockFormat::LineDistanceHeight);
+    QVERIFY(qFuzzyCompare(imgBlock.blockFormat().lineHeight(), 5.0));
+
+    QCOMPARE(belowBlock.blockFormat().lineHeightType(), QTextBlockFormat::ProportionalHeight);
+    QVERIFY(qFuzzyCompare(belowBlock.blockFormat().lineHeight(),
+                          static_cast<qreal>(ste::kDefaultLineHeightPercent)));
+
+    const QRectF imgRect = layout->blockBoundingRect(imgBlock);
+    const QRectF belowRect = layout->blockBoundingRect(belowBlock);
+    const qreal gapBelow = belowRect.top() - imgRect.bottom();
+    QVERIFY2(
+        gapBelow <= 6.0 && gapBelow >= 0.0,
+        qPrintable(QStringLiteral("Expected compact gap below image, got %1px").arg(gapBelow)));
+
+    // Pressing Enter at the end of an image block creates a text-only block with 125% spacing.
+    cursor.setPosition(imgBlock.position() + imgBlock.length() - 1);
+    cursor.insertBlock();
+    const QTextBlock newTextBlock = cursor.block();
+    QCOMPARE(newTextBlock.blockFormat().lineHeightType(), QTextBlockFormat::ProportionalHeight);
+    QVERIFY(qFuzzyCompare(newTextBlock.blockFormat().lineHeight(),
+                          static_cast<qreal>(ste::kDefaultLineHeightPercent)));
+
+    // Deleting the image restores 125% ProportionalHeight on the previously image-bearing block.
+    cursor.setPosition(imagePos);
+    cursor.deleteChar();
+    const QTextBlock restoredBlock = doc.findBlockByNumber(1);
+    QCOMPARE(restoredBlock.blockFormat().lineHeightType(), QTextBlockFormat::ProportionalHeight);
+    QVERIFY(qFuzzyCompare(restoredBlock.blockFormat().lineHeight(),
+                          static_cast<qreal>(ste::kDefaultLineHeightPercent)));
 }
 
 void TestNoteEditor::noteEditorDefaultsAndZoomClampingWithTenPercentSteps() {

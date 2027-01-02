@@ -151,12 +151,15 @@ void TestToolbarFormatting::basicActionsCutCopyPasteUndoRedo() {
     toolbar->redoButton()->click();
     QVERIFY(editor->toPlainText().isEmpty());
 
-    // Paste safe plain text from clipboard.
+    // Paste safe plain text from clipboard (suppress modal first-paste notice in headless test).
+    int firstPasteNoticeCount = 0;
+    editor->setFirstPasteNoticeCallback([&firstPasteNoticeCount]() { ++firstPasteNoticeCount; });
     auto* mime = new QMimeData();
     mime->setText(QStringLiteral("pasted"));
     mime->setHtml(QStringLiteral("<b>pasted</b>"));
     QApplication::clipboard()->setMimeData(mime);
     toolbar->pasteButton()->click();
+    QCOMPARE(firstPasteNoticeCount, 1);
     QCOMPARE(editor->toPlainText(), QStringLiteral("pasted"));
     QVERIFY(editor->currentCharFormat().fontWeight() < QFont::Bold);
 }

@@ -99,6 +99,7 @@ public:
     int trashRetentionDays() const noexcept;
     int maxBackups() const noexcept;
     PasteMode defaultPasteMode() const noexcept;
+    bool pasteNoticeShown() const noexcept;
     QString selectedSpellLocale() const;
     bool isToolbarPinned() const noexcept;
     bool isSidebarVisible() const noexcept;
@@ -280,6 +281,7 @@ private:
     int m_trashRetentionDays = kDefaultTrashRetentionDays;
     int m_maxBackups = 2;
     PasteMode m_defaultPasteMode = PasteMode::PlainText;
+    bool m_pasteNoticeShown = false;
     QString m_spellLocale;
     int m_lastSidebarWidth = 260;
     bool m_toolbarPinned = true;

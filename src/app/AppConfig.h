@@ -24,6 +24,7 @@ public:
     static constexpr bool kDefaultSpellCheckEnabled = false;
     static constexpr bool kDefaultPasteRichPrompt = false;
     static constexpr PasteMode kDefaultPasteMode = PasteMode::PlainText;
+    static constexpr bool kDefaultPasteNoticeShown = false;
     static constexpr bool kDefaultToolbarPinned = true;
 
     explicit AppConfig(const AppPaths& paths);
@@ -55,6 +56,10 @@ public:
     // editor/defaultPasteMode ("plain", "rich", "prompt")
     PasteMode defaultPasteMode() const;
     void setDefaultPasteMode(PasteMode mode);
+
+    // editor/pasteNoticeShown (one-time first external rich paste notice)
+    bool pasteNoticeShown() const;
+    void setPasteNoticeShown(bool shown);
 
     // storage/maxBackups (clamped to [0, 2])
     int maxBackups() const;

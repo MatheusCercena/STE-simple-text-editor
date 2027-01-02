@@ -204,6 +204,7 @@ void TestAppPathsConfig::configDefaultsOnEmptyFile() {
     QCOMPARE(cfg.spellCheckEnabled(), ste::AppConfig::kDefaultSpellCheckEnabled);
     QCOMPARE(cfg.pasteRichPrompt(), ste::AppConfig::kDefaultPasteRichPrompt);
     QCOMPARE(cfg.defaultPasteMode(), ste::AppConfig::kDefaultPasteMode);
+    QCOMPARE(cfg.pasteNoticeShown(), ste::AppConfig::kDefaultPasteNoticeShown);
     QCOMPARE(cfg.maxBackups(), ste::AppConfig::kDefaultMaxBackups);
     QCOMPARE(cfg.trashRetentionDays(), ste::AppConfig::kDefaultTrashRetentionDays);
     QCOMPARE(cfg.toolbarPinned(), ste::AppConfig::kDefaultToolbarPinned);
@@ -226,6 +227,7 @@ void TestAppPathsConfig::configRoundTripAndReloadInNewInstance() {
         writer.setSpellCheckEnabled(true);
         writer.setPasteRichPrompt(true);
         writer.setDefaultPasteMode(ste::PasteMode::RichText);
+        writer.setPasteNoticeShown(true);
         writer.setMaxBackups(1);
         writer.setTrashRetentionDays(90);
         writer.setToolbarPinned(false);
@@ -242,6 +244,7 @@ void TestAppPathsConfig::configRoundTripAndReloadInNewInstance() {
         QCOMPARE(reader.spellCheckEnabled(), true);
         QCOMPARE(reader.pasteRichPrompt(), false);
         QCOMPARE(reader.defaultPasteMode(), ste::PasteMode::RichText);
+        QCOMPARE(reader.pasteNoticeShown(), true);
         QCOMPARE(reader.maxBackups(), 1);
         QCOMPARE(reader.trashRetentionDays(), 90);
         QCOMPARE(reader.toolbarPinned(), false);
@@ -327,6 +330,7 @@ void TestAppPathsConfig::configFallsBackToDefaultsOnCorruptOrEmptyKeys() {
     QCOMPARE(cfg.spellCheckEnabled(), ste::AppConfig::kDefaultSpellCheckEnabled);
     QCOMPARE(cfg.pasteRichPrompt(), ste::AppConfig::kDefaultPasteRichPrompt);
     QCOMPARE(cfg.defaultPasteMode(), ste::AppConfig::kDefaultPasteMode);
+    QCOMPARE(cfg.pasteNoticeShown(), ste::AppConfig::kDefaultPasteNoticeShown);
     QCOMPARE(cfg.maxBackups(), ste::AppConfig::kDefaultMaxBackups);
     QCOMPARE(cfg.trashRetentionDays(), ste::AppConfig::kDefaultTrashRetentionDays);
     QCOMPARE(cfg.toolbarPinned(), ste::AppConfig::kDefaultToolbarPinned);
