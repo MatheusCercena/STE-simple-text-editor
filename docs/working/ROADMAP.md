@@ -92,3 +92,8 @@
 > Deferred to post-`v1.0.0` per `docs/living/adr/0009-defer-welcome-content-and-quick-guide.md`.
 - [ ] Review default welcome note text (`src/app/WelcomeContent.cpp`) and decide which default starter nodes should appear on a fresh vault.
 - [ ] Evaluate bundling an optional quick-guide `.db` save inside the program folder explaining how to use the app.
+> External note importers (non-binding backlog TODO; architecture locked in `docs/living/adr/0013-external-importers-native-cpp.md`, `FR-30`, `NFR-23`).
+- [ ] Add standalone decoupled converter scripts in `scripts/` as reference/utility tools as needed (CherryTree `.ctb` already done in `scripts/convert_cherry_tree_ctb_to_simple_text_editor_db.py`; next candidates: Obsidian/Markdown folder, Joplin `.jex`, Evernote `.enex`, optionally Notion `.zip`).
+- [ ] Implement native C++20 importer framework under `src/services/importers/` (shared `IImporter` / `ImporterRegistry` contract, streaming writer reusing `ImagePipeline`, `DatabaseRepository`, `HtmlSanitizer`, and `PlatformFs` atomic `.tmp` + `rename`, plus synthetic test fixtures).
+- [ ] Implement native C++20 importers for prioritized formats (Tier 1: CherryTree `.ctb`, Obsidian/Markdown folder, Joplin `.jex`, Evernote `.enex`; Tier 2: Notion `.zip`) and remove/keep Python scripts strictly decoupled from CMake.
+- [ ] Add *File → Import...* GUI dialog (`ImportDialog`) with format selection, destination/encryption options, async progress + cancel, and final conversion summary report.

@@ -137,6 +137,14 @@ FR-28 - Export database:
 FR-29 - Portable release mode [Deferred to post-v1.0 — see ADR 0008]:
   Deferred from `v1.0.0` (native Arch Linux release only). When resumed post-`v1.0.0` (target: `v1.1.0`), the application will provide a self-contained portable version where the executable, required libraries, settings, dictionaries, and backups all reside inside the program root directory (for USB drives), in addition to native builds integrated into Arch Linux. See `docs/working/archive/M6_PORTABLE_HANDOFF.md`.
 
+FR-30 - External note importers and import GUI [Deferred / Backlog TODO — see ADR 0013]:
+  Allow importing external note databases/exports into a new Simple Text Editor `.db` vault (optionally encrypted) through native C++20 importers (`src/services/importers/`) and a single *File → Import...* GUI dialog:
+  - Preserve node hierarchy, sibling order, titles, timestamps (when available), and safe rich-text formatting, falling back cleanly to escaped plain text for unsupported syntaxes.
+  - Route all embedded/local images through `ImagePipeline` (max `960×540`, white-background heuristic, lossy WebP `q80`, SHA-256 deduplication) and populate `node_image_refs` and `nodes_fts` atomically.
+  - Candidate formats (non-binding backlog): CherryTree (`.ctb`), Obsidian / generic Markdown folder, Joplin (`.jex`), Evernote (`.enex`), and optionally Notion export (`.zip`).
+  - Show progress, allow cooperative cancellation, and display a summary report (nodes converted, images stored/deduplicated/skipped, warnings).
+  - Decoupled Python CLI scripts under `scripts/` (starting with `convert_cherry_tree_ctb_to_simple_text_editor_db.py`) remain standalone utilities/reference implementations and are not invoked by the app binary.
+
 ================================================================================
 4. NON-FUNCTIONAL REQUIREMENTS (NFR) AND ARCHITECTURE GUIDELINES
 ================================================================================
@@ -273,3 +281,10 @@ NFR-22 - Hardware instrumentation and benchmarking during development:
   - Disk I/O: iotop, strace (fsync/write counts during auto-save), and SQLite internal metrics (sqlite3_db_status).
   - GPU/VRAM: radeontop / intel_gpu_top / nvidia-smi to validate residual usage of the Qt Widgets raster backend.
   - Automated microbenchmarks using `Qt6::Test` (`tests/bench_performance.cpp`, see ADR 0010; avoids external benchmark packages) for libwebp compression, opening a 10,000+ node tree, and FTS5 search latency.
+
+NFR-23 - External import safety, offline isolation, and streaming constraints [Deferred / Backlog TODO — see ADR 0013]:
+  - 100% offline: never fetch remote images or external URLs during import (`FR-23`, `NFR-18`).
+  - Zero extra runtime dependencies: in-app importers run natively in C++20 and must not shell out to Python or external converter binaries (`NFR-03`, `ADR 0013`).
+  - Non-blocking and bounded RAM: execute off the UI thread with cooperative cancellation, processing nodes and images sequentially (streaming) so large source databases (100+ MiB) do not exhaust RAM.
+  - Atomic integrity: write to `<destination>.tmp`, verify `PRAGMA integrity_check`, and atomically promote via `PlatformFs` rename; never mutate the source file or corrupt an existing vault on error/cancel.
+  - Input hardening: sanitize imported HTML via `HtmlSanitizer`, reject archive path traversal (`../`), and ignore symlinks escaping the selected root directory.
